@@ -250,6 +250,8 @@ tools/                    cgui launcher + release/promote scripts
 Upgrading from Tessera uses your existing profile. The app keeps the original storage and
 credential identifiers so your workspaces, website logins, paired PCs, and provider credentials
 carry over on the same Windows account.
+If you previously enabled panel messaging in Antigravity, open **Settings → Antigravity → MCP tools**
+and select **Update** if the entry still points to the old executable.
 
 - App data (local SQLite DB, generated MCP config, the bundled plugin) lives in `~/.tessera/`;
   Preview uses `~/.tessera-preview/`. Coding-agent conversations also use their CLI's own storage.

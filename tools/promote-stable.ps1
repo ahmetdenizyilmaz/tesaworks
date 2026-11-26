@@ -81,13 +81,7 @@ foreach ($tool in @('cgui.cmd', 'claude-or.cmd', 'claude-local.cmd', 'tessera-ke
 }
 
 $info = Get-Item $target
-$desktop = [Environment]::GetFolderPath('Desktop')
-$shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $desktop 'TesaWorks.lnk'))
-$shortcut.TargetPath = $target
-$shortcut.WorkingDirectory = $dest
-$shortcut.IconLocation = "$target,0"
-$shortcut.Description = 'TesaWorks - desktop workspace for AI agents, terminals, and apps'
-$shortcut.Save()
+. (Join-Path $PSScriptRoot 'install-app-shortcut.ps1')
+Install-AppShortcut $target (Join-Path $env:USERPROFILE 'Apps\Tessera\Tessera.exe') 'Desktop workspace for AI agents, terminals, and apps'
 Write-Host ("Promoted: {0:N0} MB, built {1}" -f ($info.Length / 1MB), $info.LastWriteTime)
 Write-Host "Launch it from the 'TesaWorks' desktop shortcut."

@@ -18,12 +18,7 @@ Get-ChildItem -LiteralPath (Split-Path -Parent $source) -Filter '*.dll' | ForEac
 }
 . (Join-Path $PSScriptRoot 'copy-codex-terminal.ps1')
 Copy-CodexTerminalRuntime (Split-Path -Parent $source) $dest
-$desktop = [Environment]::GetFolderPath('Desktop')
-$shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $desktop 'TesaWorks Preview.lnk'))
-$shortcut.TargetPath = $target
-$shortcut.WorkingDirectory = $dest
-$shortcut.Description = 'TesaWorks preview with Claude and Codex; separate workspace and settings'
-$shortcut.Save()
+. (Join-Path $PSScriptRoot 'install-app-shortcut.ps1')
+Install-AppShortcut $target (Join-Path $env:USERPROFILE 'Apps\Tessera-Preview\Tessera Preview.exe') 'TesaWorks Preview with separate workspaces and settings'
 Write-Host "Installed: $target"
 Write-Host 'Launch the TesaWorks Preview desktop shortcut.'

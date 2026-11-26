@@ -250,11 +250,10 @@ checks the binary identity and never stops or replaces stable TesaWorks. The sta
 promotion script rejects preview binaries. No automatic updater, stable shortcut,
 or `cgui` launcher is changed by preview installation.
 
-The repository lives at `Desktop/Projects/tessera`; `claude_gui_v2` is a Windows
-junction to the same folder for compatibility with existing paths. Codex support
-and its follow-up fixes are merged into the default `master` branch. Preview and
-stable builds still have separate app identities and state; returning to the
-stable installed app requires no Git operation.
+Codex support ships on the default `main` branch of the
+[TesaWorks repository](https://github.com/ahmetdenizyilmaz/tesaworks). An existing
+clone can point to the new URL with `git remote set-url origin https://github.com/ahmetdenizyilmaz/tesaworks.git`.
+Stable and Preview each use their own profile.
 
 Panel messaging runs inside TesaWorks's Rust backend; its complete server source
 and bundled Claude instructions are in this repository. It needs no separate

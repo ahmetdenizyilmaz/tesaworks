@@ -1,4 +1,4 @@
-# A public app library for Tessera
+# A public app library for TesaWorks
 
 Open **Apps → App library → Get apps**, enter your public repository URL, and
 choose **Load catalog**. Leave the branch field empty to use the repository's
@@ -13,7 +13,7 @@ assets. See [the HTML app guide](html-panel-plugins.md) and `examples/html-apps/
 Build the distribution files into your new repository:
 
 ```powershell
-python tools/build-app-catalog.py examples/html-apps --output C:/projects/tessera-apps
+python tools/build-app-catalog.py examples/html-apps --output C:/projects/tesaworks-apps
 ```
 
 Review and commit `tessera-apps.json` and `packages/*.zip` to that public repo.
@@ -49,7 +49,7 @@ use a bundled PNG icon. Catalogs support up to 128 apps, 1 MB of JSON, and
 
 ## Downloads and updates
 
-Tessera resolves the selected branch to one commit before reading its catalog.
+TesaWorks resolves the selected branch to one commit before reading its catalog.
 It downloads the chosen ZIP from that same commit and checks its SHA-256 before
 opening the install preview. Catalog entries cannot redirect to another host or
 read files from the computer. SHA-256 checks consistency with the selected

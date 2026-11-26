@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/nickel-org/nickel.rs/master/schema/tauri.conf.json",
-  "productName": "Tessera",
-  "version": "0.4.5",
+  "productName": "TesaWorks",
+  "version": "0.4.6",
   "identifier": "com.tessera.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "create": false,
-        "title": "Tessera",
+        "title": "TesaWorks",
         "width": 1400,
         "height": 900,
         "resizable": true,
@@ -34,7 +34,7 @@
   "bundle": {
     "active": true,
     "shortDescription": "One workspace for AI agents, terminals, and apps",
-    "longDescription": "Tessera is a desktop workspace for multiple AI providers. Arrange Claude Code, Codex, OpenCode, Antigravity, cloud and local model chats, terminals, and panel apps in a flexible tiled layout.",
+    "longDescription": "TesaWorks is a desktop workspace for multiple AI providers. Arrange Claude Code, Codex, OpenCode, Antigravity, cloud and local model chats, terminals, and panel apps in a flexible tiled layout.",
     "targets": ["nsis"],
     "resources": { "resources/codex-terminal/": "codex-terminal/" },
     "icon": [

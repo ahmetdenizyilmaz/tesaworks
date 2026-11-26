@@ -17,7 +17,7 @@ export function GeneralSettings() {
           <option value={120}>After 2 hours</option>
           <option value={240}>After 4 hours</option>
         </select>
-        <span className="form-hint">Frees idle agent processes and their MCP servers, keeping a dimmed preview. Wake resumes the conversation. Time with Tessera closed or your computer asleep does not count. Focused panels, active tasks, pending answers and drafts stay awake. Terminals without reliable activity reporting can be hibernated manually from Panel controls. Auto-save preserves sleeping panels across restarts.</span>
+        <span className="form-hint">Frees idle agent processes and their MCP servers, keeping a dimmed preview. Wake resumes the conversation. Time with TesaWorks closed or your computer asleep does not count. Focused panels, active tasks, pending answers and drafts stay awake. Terminals without reliable activity reporting can be hibernated manually from Panel controls. Auto-save preserves sleeping panels across restarts.</span>
       </div>
       <div className="form-group">
         <label className="form-label">Default Model</label>

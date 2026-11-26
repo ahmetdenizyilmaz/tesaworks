@@ -1,4 +1,4 @@
-// Synthetic sessions only; never connects to the user's live Tessera.
+// Synthetic sessions only; never connects to the user's live TesaWorks.
 import { chromium, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 const out=new URL('../../tessera-office-validation/',import.meta.url).pathname.replace(/^\/(\w:)/,'$1');

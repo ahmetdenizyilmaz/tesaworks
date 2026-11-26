@@ -1,7 +1,7 @@
 import type { ClaudeInstance } from '../types/instance';
 
 export interface PanelHibernation {
-  /** Accumulated idle time while Tessera runs, never a wall-clock timestamp. */
+  /** Accumulated idle time while TesaWorks runs, never a wall-clock timestamp. */
   idleMs: number;
   sleeping: boolean;
   previewId?: string;

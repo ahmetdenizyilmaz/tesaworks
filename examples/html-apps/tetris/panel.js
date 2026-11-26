@@ -1,4 +1,4 @@
-/* Tessera panel adapter for Jake Gordon's MIT-licensed Tetris. */
+/* TesaWorks panel adapter for Jake Gordon's MIT-licensed Tetris. */
 (async () => {
   const info = window.Tessera ? await Tessera.ready : { instanceId: 'standalone' };
   const stateKey = 'tessera-tetris:board:' + info.instanceId, bestKey = 'tessera-tetris:best';
@@ -43,7 +43,7 @@
   function toggle() { playing && !paused ? pause() : resume(); }
   play = resume;
   lose = function () { playing = false; setVisualScore(); pause(); };
-  // Keep a stable logical board when a Tessera split or window changes size.
+  // Keep a stable logical board when a TesaWorks split or window changes size.
   function fit() {
     const w = Math.max(70, Math.min(300,(innerWidth - 52) / 1.5,(innerHeight - 250) / 2));
     document.documentElement.style.setProperty('--board', w + 'px');

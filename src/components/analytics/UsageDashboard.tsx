@@ -171,7 +171,7 @@ export default function UsageDashboard() {
         </tr>)}
         totals={report.projects.length > 0 && <tr><td style={{ ...cell, fontWeight: 700, color: 'var(--text-primary)' }}>Total</td><td style={num}>{report.sessions.length}</td><TokenCells t={report.totals} strong /></tr>} />}
       {report && <p style={{ margin: 0, fontSize: 11, color: 'var(--text-muted)' }}>
-        Claude Code and Codex are read from their own session files ({report.files} files, days in {report.timezone}), de-duplicated per response like <code>ccusage</code>; Antigravity from the turns Tessera recorded (chat panels, since recording began). Costs are what the tokens would cost at Anthropic's list prices; subscriptions are not billed per token. Codex, Antigravity, gateway and local models have no list price here and count as tokens only{report.totals.unpriced > 0 ? ` (${formatTokens(report.totals.unpriced)} tokens)` : ''}.
+        Claude Code and Codex are read from their own session files ({report.files} files, days in {report.timezone}), de-duplicated per response like <code>ccusage</code>; Antigravity from the turns TesaWorks recorded (chat panels, since recording began). Costs are what the tokens would cost at Anthropic's list prices; subscriptions are not billed per token. Codex, Antigravity, gateway and local models have no list price here and count as tokens only{report.totals.unpriced > 0 ? ` (${formatTokens(report.totals.unpriced)} tokens)` : ''}.
       </p>}
     </div>
   </div>;

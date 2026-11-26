@@ -4,7 +4,7 @@ type Permissions = Required<
   Pick<CodexConfig, "sandbox" | "approvalPolicy" | "approvalsReviewer">
 >;
 
-/** Only persist policies Tessera can faithfully pass back on resume. */
+/** Only persist policies TesaWorks can faithfully pass back on resume. */
 export function permissionsFromThreadSettings(value: unknown): Permissions | undefined {
   if (!value || typeof value !== "object") return;
   const settings = value as Record<string, unknown>;

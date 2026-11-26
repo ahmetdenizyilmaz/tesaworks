@@ -47,11 +47,11 @@ export function AntigravityOptionsForm({ value, onChange, disabled = false, view
       {discovery && <>
         <span><strong>CLI found</strong> · agy {discovery.version} · {discovery.path}</span>
         <span className={`antigravity-auth antigravity-auth--${discovery.auth.state}`}><strong>{AUTH_LABELS[discovery.auth.state]}</strong> · {discovery.auth.detail}</span>
-        {discovery.auth.state === 'signed-out' && <span>Sign in once with agy's own browser flow: open an Antigravity <strong>Terminal</strong> panel (or run <code>agy</code> in any terminal) and follow its prompt, then check again. Tessera never sees or stores your Google credentials.</span>}
+        {discovery.auth.state === 'signed-out' && <span>Sign in once with agy's own browser flow: open an Antigravity <strong>Terminal</strong> panel (or run <code>agy</code> in any terminal) and follow its prompt, then check again. TesaWorks never sees or stores your Google credentials.</span>}
       </>}
       {problem && <>
         <span className="antigravity-auth antigravity-auth--signed-out"><strong>CLI not available</strong> · {problem}</span>
-        <span>Install it in PowerShell with <code>{ANTIGRAVITY_INSTALL_COMMAND}</code> (other systems: {ANTIGRAVITY_INSTALL_URL}), run <code>agy</code> once to sign in, then check again. Tessera does not install or update it for you.</span>
+        <span>Install it in PowerShell with <code>{ANTIGRAVITY_INSTALL_COMMAND}</code> (other systems: {ANTIGRAVITY_INSTALL_URL}), run <code>agy</code> once to sign in, then check again. TesaWorks does not install or update it for you.</span>
       </>}
       <button type="button" className="btn btn-secondary" onClick={() => void check(true)} disabled={checking}>{checking ? 'Checking…' : 'Check again'}</button>
     </div>

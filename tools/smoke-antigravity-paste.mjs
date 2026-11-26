@@ -8,8 +8,8 @@ const [endpoint, project] = process.argv.slice(2);
 if (!endpoint || !project) throw new Error('Provide the preview CDP endpoint and a project folder agy already trusts.');
 const browser = await chromium.connectOverCDP(endpoint);
 const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().includes('tauri.localhost'));
-if (!page) throw new Error('No Tessera WebView found.');
-if (await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:app|name')) !== 'Tessera Preview') { await browser.close(); throw new Error('Only Tessera Preview may be used for this test.'); }
+if (!page) throw new Error('No TesaWorks WebView found.');
+if (await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:app|name')) !== 'TesaWorks Preview') { await browser.close(); throw new Error('Only TesaWorks Preview may be used for this test.'); }
 page.setDefaultTimeout(30000);
 const name = `Agy Paste ${randomUUID().slice(0, 8)}`;
 const panel = page.locator('.antigravity-panel').filter({ has: page.getByText(name, { exact: true }) });

@@ -9,7 +9,7 @@ rem
 rem Key lookup, in order:
 rem   1. OPENROUTER_API_KEY environment variable
 rem   2. %USERPROFILE%\.openrouter_key
-rem   3. the key saved in Tessera (Settings, LLM Providers, OpenRouter), read
+rem   3. the key saved in TesaWorks (Settings, LLM Providers, OpenRouter), read
 rem      from the Windows Credential Manager - save once, works everywhere
 rem
 rem NOTE: keep this file ASCII-only and keep redirect/pipe characters out of
@@ -26,7 +26,7 @@ if "%OPENROUTER_API_KEY%"=="" (
 )
 if "%OPENROUTER_API_KEY%"=="" (
   echo [claude-or] No OpenRouter key found.
-  echo   Easiest: open Tessera, Settings - LLM Providers - OpenRouter, save your key once.
+  echo   Easiest: open TesaWorks, Settings - LLM Providers - OpenRouter, save your key once.
   echo   Or: setx OPENROUTER_API_KEY sk-or-...
   echo   Or: save the key as the only line of %USERPROFILE%\.openrouter_key
   exit /b 1

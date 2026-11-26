@@ -1,6 +1,8 @@
 <div align="center">
 
-<img src="assets/tessera-banner.png" alt="Tessera — one workspace for AI agents, terminals, and apps" width="760">
+<img src="src/assets/tesaworks-icon.svg" alt="TesaWorks Split icon" width="96" height="96">
+<h1>TesaWorks</h1>
+<p>A desktop workspace for AI agents, terminals, and apps.</p>
 
 <p>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-6B7391?style=flat-square&logo=windows&logoColor=white">
@@ -10,23 +12,20 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-4C6EF5?style=flat-square"></a>
 </p>
 
-<strong>One workspace for AI agents, terminals, and apps.<br>Claude Code, Codex, OpenCode, Antigravity, cloud models, and local models, side by side.</strong>
-
 </div>
 
 ---
 
-**Tessera** is a native desktop workspace for multiple AI providers. Run Claude Code, Codex, OpenCode and
-Antigravity coding sessions, chat with cloud models, or use models running on your own machine, all in a
-resizable mosaic. Mix providers in the same window, group related work, and let coding-agent
-panels message each other. Keep HTML apps, games, and websites beside your work.
-Built with [Tauri 2](https://v2.tauri.app/) (Rust) + React 19.
+Run Claude Code, Codex, OpenCode, and Antigravity side by side. Give each agent a project folder,
+group panels by task, and pass work from one agent to another. You can also open a local model,
+a website, or a small HTML app in the same window.
 
-> **Status:** beta. Actively developed; expect rough edges.
+**Windows beta.** [Download an installer](https://github.com/ahmetdenizyilmaz/tesaworks/releases)
+or [build from source](#building-from-source). Earlier releases are listed under the former name **Tessera**.
 
 ## Supported providers
 
-| Provider or connection | How it works in Tessera | What you need |
+| Provider or connection | How it works in TesaWorks | What you need |
 | --- | --- | --- |
 | **Claude Code** | Coding-agent chat or native terminal, with tools and MCP | Claude Code CLI and its configured login |
 | **Codex** | Coding-agent chat or native terminal, with model/effort selection, permissions, and MCP | Codex CLI and its configured login |
@@ -46,7 +45,7 @@ A Claude Code panel routed to OpenRouter, Ollama, or a custom gateway runs again
 `CLAUDE_CONFIG_DIR` under `~/.tessera/claude-config/`, seeded once from your real config. The
 CLI's `/model` saves the model you pick as the default for every new session, so without the
 split a routed panel would leave a gateway-only model as the default for ordinary Claude panels
-and for `claude` in a terminal. Sessions started in routed panels still appear in Tessera's
+and for `claude` in a terminal. Sessions started in routed panels still appear in TesaWorks's
 session list, history, and usage totals.
 
 See the [Codex guide](docs/codex-provider.md) for login discovery, session resume, permission
@@ -79,7 +78,7 @@ agents, credentials, model discovery, permissions, and session storage.
   enter a name and web address, then choose an icon or upload an image. The shortcut stays in
   the App library for future sessions. Website panels follow the same grouping, resizing, detached-window,
   and small-panel click-to-focus behavior as Lichess. Each saved app keeps its own browser
-  profile, including cookies, when its panels close or Tessera restarts; a website can still
+  profile, including cookies, when its panels close or TesaWorks restarts; a website can still
   expire its own login. Workspace exports include the app definition, not its login data.
 - **Tiled multi-provider workspace** — open coding agents, cloud chats, and local models together. Focus a panel and it
   grows; the others yield space.
@@ -101,7 +100,7 @@ agents, credentials, model discovery, permissions, and session storage.
   message by default. An optional automatic opener can be set in Settings → General.
 - **Panel-to-panel messaging** — an in-app MCP server lets coding-agent sessions list the other open panels
   and message them (delegate, ask a peer, hand off a result), fire-and-forget or awaiting a reply.
-- **Encrypted LAN subgroups** — pair two Tessera computers on the same private subnet and use each
+- **Encrypted LAN subgroups** — pair two TesaWorks computers on the same private subnet and use each
   computer's existing Claude and Codex panels as a persistent remote group. No internet relay is involved.
 - **`cgui` command-line launcher** — run `cgui` in any directory to open a new tab rooted there,
   like `code .`; if the app is already running it just adds a tab.
@@ -110,6 +109,10 @@ agents, credentials, model discovery, permissions, and session storage.
 - **Activity replay** — switch between Flow, Timeline, and Bubbles to follow named chats and
   panel-to-panel messages. Browse 500 events per page, play history at a configurable pace,
   or smoothly follow the most recently active conversation. See [Activity history](docs/activity-history.md).
+- **Office View** — open it with `Ctrl+G` to see an agent at each workstation. Select an agent to
+  read its conversation, or use coins earned from recorded usage to furnish the office.
+- **Panel hibernation** — put idle panels to sleep to free their agent and MCP processes. Wake a
+  panel to resume it. See [panel hibernation](docs/panel-hibernation.md).
 - **Cloud and local models** — configure API keys and local server addresses in **Settings → LLM Providers**.
   Discover models from OpenRouter, Ollama, and LM Studio.
 - **MCP server manager** — add and toggle MCP servers for coding-agent panels.
@@ -117,22 +120,22 @@ agents, credentials, model discovery, permissions, and session storage.
   per-panel permissions, with separate Claude and Codex defaults.
 - **Usage dashboard, workspaces & plugins** — `ccusage`-style daily/monthly/session/model token
   reports across Claude Code, Codex and Antigravity (Claude and Codex read from their own session
-  files, Antigravity from Tessera's Activity records; list-price costs for Claude models), save/reload
+  files, Antigravity from TesaWorks's Activity records; list-price costs for Claude models), save/reload
   whole layouts, and small built-in tools (notepad, timer).
 
 ---
 
 ## Install
 
-**Grab an installer from the [Releases page](../../releases)** — no Rust or Node needed to install
-Tessera itself. Run the Windows setup executable. Check the release notes for the features included
+**Grab an installer from the [Releases page](https://github.com/ahmetdenizyilmaz/tesaworks/releases)** — no Rust or Node needed to install
+TesaWorks itself. Run the Windows setup executable. Check the release notes for the features included
 in that build; the source instructions below build the code in this checkout.
 
 Set up the connections you want to use:
 
-- **Claude Code:** install the Claude Code CLI and configure its login. Tessera discovers it on
+- **Claude Code:** install the Claude Code CLI and configure its login. TesaWorks discovers it on
   `PATH` or in supported install locations such as `~/.local/bin`.
-- **Codex:** install the Codex CLI and configure its login. Tessera reuses that login; the
+- **Codex:** install the Codex CLI and configure its login. TesaWorks reuses that login; the
   [Codex guide](docs/codex-provider.md) covers detection and executable overrides.
 - **Cloud API chat:** enter the provider's API key in **Settings → LLM Providers**.
 - **OpenCode:** install the OpenCode CLI, then configure **Settings → OpenCode**.
@@ -152,7 +155,7 @@ Set up the connections you want to use:
 
 ## Getting started
 
-1. Open Tessera and click **+** to create a session.
+1. Open TesaWorks and click **+** to create a session.
 2. Choose **Chat** or **Terminal**, then choose a provider or gateway. The choices reflect the
    selected view; direct API and local chat providers appear under **Chat**.
 3. Select a model and, for coding agents, a project folder and permissions. Add the panel.
@@ -161,7 +164,7 @@ Set up the connections you want to use:
 For API keys and local connection settings, open **Settings → LLM Providers**. Codex's starting
 permission mode is under **Settings → General → Default Codex permissions**.
 
-To connect another Tessera computer, click **+ → Local PC** and enter the other PC's LAN IP address.
+To connect another TesaWorks computer, click **+ → Local PC** and enter the other PC's LAN IP address.
 That PC shows a **Connection request** prompt; once approved, its open panels appear as a subgroup.
 Windows may ask for firewall access; allow **Private networks** only. Paired devices reconnect
 automatically and remain visible as offline groups when unavailable. See
@@ -171,7 +174,7 @@ automatically and remain visible as offline groups when unavailable. See
 
 ## Building from source
 
-Only needed if you want to hack on Tessera itself:
+Only needed if you want to hack on TesaWorks itself:
 
 - **[Node.js](https://nodejs.org/)** 18+ and npm.
 - **[Rust](https://www.rust-lang.org/tools/install)** (stable) with the
@@ -181,19 +184,21 @@ Only needed if you want to hack on Tessera itself:
   [MSYS2](https://www.msys2.org/), add `C:\msys64\mingw64\bin` before building.
 
 ```bash
-npm install            # install frontend dependencies
+git clone https://github.com/ahmetdenizyilmaz/tesaworks.git
+cd tesaworks
+npm ci                 # install frontend dependencies
 npm run tauri dev      # run the app (hot-reloads the UI)
-npm run build:stable   # regular Tessera app + installer
+npm run build:stable   # regular TesaWorks app + installer
 ```
 
 Build output and the NSIS installer land under `src-tauri/target/release/`.
 
 `main` is the production branch. For a Windows build with the bundled Codex
 history-rendering fix, prepare the renderer with
-`tools/build-codex-terminal.ps1` before building Tessera. The release workflow
+`tools/build-codex-terminal.ps1` before building TesaWorks. The release workflow
 does this automatically. See [renderer build instructions](patches/codex-terminal/README.md).
 
-Use `npm run build:preview` to build **Tessera Preview**, which has its own app identity and state
+Use `npm run build:preview` to build **TesaWorks Preview**, which has its own app identity and state
 directory. See [Preview build and installation](docs/codex-provider.md) for details.
 
 **Handy scripts (Windows):** `build_dev.bat` for a quick `cargo build`, and
@@ -204,7 +209,7 @@ directory. See [Preview build and installation](docs/codex-provider.md) for deta
 
 ## The `cgui` launcher
 
-Once promoted, `cgui` behaves like `code .` for Tessera:
+Once promoted, `cgui` behaves like `code .` for TesaWorks:
 
 ```bash
 cd path/to/project
@@ -242,6 +247,10 @@ tools/                    cgui launcher + release/promote scripts
 
 ## Data & privacy
 
+Upgrading from Tessera uses your existing profile. The app keeps the original storage and
+credential identifiers so your workspaces, website logins, paired PCs, and provider credentials
+carry over on the same Windows account.
+
 - App data (local SQLite DB, generated MCP config, the bundled plugin) lives in `~/.tessera/`;
   Preview uses `~/.tessera-preview/`. Coding-agent conversations also use their CLI's own storage.
 - Cloud connections send requests to the selected provider. Local chat uses the configured
@@ -253,7 +262,7 @@ tools/                    cgui launcher + release/promote scripts
   its connection request on screen; unanswered requests expire after two minutes.
 - LAN sharing accepts only directly connected private IPv4 subnets. It has no discovery broadcast,
   cloud relay, UPnP, or automatic router configuration. Paired devices can see panel metadata, read
-  recent transcripts and terminal screens, and deliver messages. With Tessera 0.4.3+ on both PCs,
+  recent transcripts and terminal screens, and deliver messages. With TesaWorks 0.4.3+ on both PCs,
   remote chats keep their chat composer and remote terminals accept direct typing (no extra composer).
   A paired computer's user can control running terminals, including commands and permission prompts;
   pair only trusted computers. Disconnect or forget a peer to revoke access. Agent-to-agent messages
@@ -265,7 +274,7 @@ tools/                    cgui launcher + release/promote scripts
 
 ## Trademark
 
-Tessera is an independent, unofficial desktop client and is not affiliated with or endorsed by
+TesaWorks is an independent, unofficial desktop client and is not affiliated with or endorsed by
 the providers it supports. Provider names and logos belong to their respective owners.
 
 ---

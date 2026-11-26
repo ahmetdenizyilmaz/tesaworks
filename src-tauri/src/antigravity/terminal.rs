@@ -1,6 +1,6 @@
 use portable_pty::CommandBuilder;
 
-/// The native TUI runs in xterm.js, even when Tessera was opened from Explorer
+/// The native TUI runs in xterm.js, even when TesaWorks was opened from Explorer
 /// without a terminal environment. Keep this out of the headless JSON session.
 pub(super) fn configure(command: &mut CommandBuilder) {
     command.env("TERM", "xterm-256color");

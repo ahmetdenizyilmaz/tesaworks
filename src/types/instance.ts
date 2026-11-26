@@ -89,7 +89,7 @@ export interface ClaudeInstance {
   opencodeDataId?: string;
   /** agy's conversation ID, reported by its init event; resumed with --conversation. */
   antigravityConversationId?: string;
-  /** Names this panel's transcript file in Tessera's data directory. */
+  /** Names this panel's transcript file in TesaWorks's data directory. */
   antigravityDataId?: string;
 }
 

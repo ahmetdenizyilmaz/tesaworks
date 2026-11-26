@@ -43,7 +43,7 @@ fn validate(bytes:&[u8])->Result<Vec<Entry>,String>{
 async fn download(url:tauri::Url,max:usize)->Result<Vec<u8>,String>{
     // Fixed public hosts, no ambient proxy, cookies, credentials or redirects.
     if url.scheme()!="https"||!matches!(url.host_str(),Some("api.github.com"|"raw.githubusercontent.com"))||url.port().is_some()||!url.username().is_empty()||url.password().is_some(){return Err("Only GitHub catalog downloads are supported".into());}
-    let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(40)).user_agent("Tessera-App-Library").build().map_err(|e|e.to_string())?;
+    let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(40)).user_agent("TesaWorks-App-Library").build().map_err(|e|e.to_string())?;
     let mut response=client.get(url).header("Accept","application/vnd.github+json").header("X-GitHub-Api-Version","2022-11-28").send().await.map_err(|e|format!("Could not reach GitHub: {e}"))?;
     match response.status().as_u16(){
         200=>{},404=>return Err("Repository, branch, or catalog file not found. The repository must be public and contain tessera-apps.json at its root.".into()),

@@ -1,6 +1,6 @@
 {
-  "productName": "Tessera Preview",
+  "productName": "TesaWorks Preview",
   "identifier": "com.tessera.preview",
-  "app": { "windows": [{ "create": false, "title": "Tessera Preview", "width": 1400, "height": 900, "resizable": true, "decorations": true, "maximized": true, "visible": false, "backgroundColor": "#15161d" }] },
+  "app": { "windows": [{ "create": false, "title": "TesaWorks Preview", "width": 1400, "height": 900, "resizable": true, "decorations": true, "maximized": true, "visible": false, "backgroundColor": "#15161d" }] },
   "bundle": { "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"] }
 }

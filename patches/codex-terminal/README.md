@@ -1,6 +1,6 @@
 # Codex terminal history I/O
 
-Tessera uses the official installed Codex app-server and attaches a native terminal
+TesaWorks uses the official installed Codex app-server and attaches a native terminal
 client over an authenticated local WebSocket. On Windows, Codex 0.154.0 writes
 restored scrollback through line-buffered stdout. Newlines and subsequent formatting
 commands cause many small console writes during a large history insertion.
@@ -41,7 +41,7 @@ Only the terminal attachment uses this executable. Discovery, history operations
 the app-server, tools, approvals, and model execution use the installed official
 CLI. Explicit per-panel executable overrides take precedence. If the bundled
 renderer is absent, invalid, or a different version from the installed CLI,
-Tessera falls back to the official renderer. Updating the installed CLI can
+TesaWorks falls back to the official renderer. Updating the installed CLI can
 therefore require refreshing this patch to retain the performance improvement.
 
 ## Validation
@@ -58,7 +58,7 @@ is supporting evidence only; it does not establish end-to-end startup time.
 
 Local checks on Windows (2026-09-15):
 
-- Tessera Rust tests: 28 passed; 3 optional live tests ignored. The renderer's
+- TesaWorks Rust tests: 28 passed; 3 optional live tests ignored. The renderer's
   optional live version-match/fallback test was then run separately and passed.
 - Codex TUI tests: 4,234 passed, 35 failed, 6 skipped. All 20 history-insertion
   tests passed, including both new buffering tests and existing wrapping/link tests.

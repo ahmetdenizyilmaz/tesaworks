@@ -49,7 +49,7 @@ export function ensureDetachedView(workspace: DetachedWorkspace): Promise<Window
   const pending = opening.get(workspace.id);
   if (pending) return pending;
   const task = (async () => {
-    if (exiting) throw new Error('Tessera is closing');
+    if (exiting) throw new Error('TesaWorks is closing');
     const child = window.open(`/detached.html?id=${encodeURIComponent(workspace.id)}`, windowLabel(workspace.id), 'popup,width=1100,height=750');
     if (!child) throw new Error('The new window could not be opened. Your panel has stayed in its original window.');
     const started = Date.now();

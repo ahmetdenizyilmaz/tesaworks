@@ -53,7 +53,7 @@ try {
   await expect.poll(()=>probe(onoff,'panelGame.level'),{timeout:10000}).toBe(1);
   await probe(onoff,'panelGame.pause()');
   const another=await open('onoff');expect(await probe(another,'panelGame.level')).toBe(0);
-  expect((await probe(onoff,'Tessera.ready')).instanceId).not.toBe((await probe(another,'Tessera.ready')).instanceId);
+  expect((await probe(onoff,'TesaWorks.ready')).instanceId).not.toBe((await probe(another,'TesaWorks.ready')).instanceId);
 
   const raid=await open('radius-raid');
   await expect.poll(()=>probe(raid,'!!$.hero')).toBe(true);
@@ -65,11 +65,11 @@ try {
   expect(bounds.x).toBeGreaterThanOrEqual(-1);expect(bounds.right).toBeLessThanOrEqual(bounds.w+1);expect(bounds.bottom).toBeLessThanOrEqual(bounds.h+1);
 
   for(const [id,slug] of [[menja,'menja'],[onoff,'onoff'],[raid,'radius-raid']]) {
-    expect((await probe(id,'Tessera.ready')).permissions).toEqual({network:[],panels:[],targets:[]});
+    expect((await probe(id,'TesaWorks.ready')).permissions).toEqual({network:[],panels:[],targets:[]});
     expect(await probe(id,"fetch('./LICENSE.txt').then(r=>r.text())")).toContain(licenses[slug]);
     expect((await probe(id,"fetch('./UPSTREAM.json').then(r=>r.json())")).commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(await probe(id,"Tessera.panels.list().then(()=>false,e=>String(e))")).toMatch(/permission.*not enabled/);
-    expect(await probe(id,"Tessera.net.fetch('https://example.com').then(()=>false,e=>String(e))")).toMatch(/not been granted/);
+    expect(await probe(id,"TesaWorks.panels.list().then(()=>false,e=>String(e))")).toMatch(/permission.*not enabled/);
+    expect(await probe(id,"TesaWorks.net.fetch('https://example.com').then(()=>false,e=>String(e))")).toMatch(/not been granted/);
     await invoke('browser_panel_action',{id,action:'reload'});await ready(id);
   }
   expect(await probe(menja,'panelGame.best')).toBe(best);

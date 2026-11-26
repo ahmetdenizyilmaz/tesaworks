@@ -1,4 +1,4 @@
-// Tessera adaptation, 2026-10-14. MIT; see LICENSE.txt.
+// TesaWorks adaptation, 2026-10-14. MIT; see LICENSE.txt.
 (() => {
   const find = selector => document.querySelector(selector);
   function saveBest() {

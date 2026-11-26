@@ -19,7 +19,7 @@ fn from_path(path: PathBuf) -> Option<Executable> {
     })
 }
 
-/// The official installer's locations come before PATH: a running Tessera keeps
+/// The official installer's locations come before PATH: a running TesaWorks keeps
 /// the PATH it started with, so a CLI installed afterwards is otherwise invisible.
 fn candidate_dirs() -> Vec<PathBuf> {
     // Component-wise joins keep the path shown in the UI in native separators.

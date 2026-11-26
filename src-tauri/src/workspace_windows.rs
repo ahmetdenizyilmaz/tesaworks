@@ -16,7 +16,7 @@ pub fn create_main(app: &tauri::App) -> tauri::Result<()> {
             let label = format!("workspace-{id}");
             let expected_origin = origin.origin();
             match WebviewWindowBuilder::new(&handle, label, WebviewUrl::External("about:blank".parse().unwrap()))
-                .window_features(features).title("Tessera").inner_size(1100.0, 750.0)
+                .window_features(features).title("TesaWorks").inner_size(1100.0, 750.0)
                 .min_inner_size(460.0, 300.0).visible(false)
                 .on_navigation(move |next| next.as_str() == "about:blank" || (next.origin() == expected_origin && next.path() == "/detached.html"))
                 .on_new_window(|_, _| NewWindowResponse::Deny)

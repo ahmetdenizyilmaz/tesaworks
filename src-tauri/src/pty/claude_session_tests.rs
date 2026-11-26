@@ -50,7 +50,7 @@ async fn live_claude_tracks_resume_and_clear() {
     let rows = [
         json!({"type":"user", "uuid":user_id, "parentUuid":null, "sessionId":target,
             "cwd":cwd, "timestamp":"2026-10-11T10:00:00.000Z", "version":"2.1.296",
-            "message":{"role":"user", "content":"Tessera local session tracking fixture"}}),
+            "message":{"role":"user", "content":"TesaWorks local session tracking fixture"}}),
         json!({"type":"assistant", "uuid":uuid::Uuid::new_v4().to_string(), "parentUuid":user_id,
             "sessionId":target, "cwd":cwd, "timestamp":"2026-10-11T10:00:01.000Z", "version":"2.1.296",
             "message":{"role":"assistant", "id":"msg_fixture", "type":"message", "model":"claude-sonnet-4-5",

@@ -8,9 +8,9 @@ import { mkdir } from 'node:fs/promises';
 const endpoint = process.argv[2] || 'http://127.0.0.1:9222';
 const browser = await chromium.connectOverCDP(endpoint);
 const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().includes('tauri.localhost'));
-if (!page) throw new Error('No Tessera WebView found.');
+if (!page) throw new Error('No TesaWorks WebView found.');
 const invoke = (command, args) => page.evaluate(([command, args]) => window.__TAURI_INTERNALS__.invoke(command, args), [command, args]);
-if (await invoke('plugin:app|name') !== 'Tessera Preview') { await browser.close(); throw new Error('Only Tessera Preview may be used for this test.'); }
+if (await invoke('plugin:app|name') !== 'TesaWorks Preview') { await browser.close(); throw new Error('Only TesaWorks Preview may be used for this test.'); }
 page.setDefaultTimeout(30000);
 await mkdir('.tmp/usage', { recursive: true });
 try {

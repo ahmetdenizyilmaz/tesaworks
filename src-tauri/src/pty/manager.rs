@@ -300,7 +300,7 @@ pub async fn pty_spawn(
     tauri::async_runtime::spawn_blocking(move || {
         let gate = state.gate(&id)?;
         let _guard = gate.lock().map_err(|e| e.to_string())?;
-        if state.closing.load(Ordering::Acquire) { return Err("Tessera is closing".into()); }
+        if state.closing.load(Ordering::Acquire) { return Err("TesaWorks is closing".into()); }
         crate::hibernation::ensure_awake(&app, &id)?;
         // Finish the previous process before probing/spawning its replacement, or
         // its cleanup could stop the background worker we just attached to.
@@ -423,7 +423,7 @@ pub async fn pty_spawn(
 pub fn spawn_prepared(id: String, cmd: CommandBuilder, cols: u16, rows: u16, app: &AppHandle, state: &PtyManager, quiet_goal_resume: bool) -> Result<(), String> {
     let gate = state.gate(&id)?;
     let _guard = gate.lock().map_err(|e| e.to_string())?;
-    if state.closing.load(Ordering::Acquire) { return Err("Tessera is closing".into()); }
+    if state.closing.load(Ordering::Acquire) { return Err("TesaWorks is closing".into()); }
     crate::hibernation::ensure_awake(app, &id)?;
     state.stop_panel(&id)?;
     let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|e| e.to_string())?;
@@ -471,7 +471,7 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
             drop(instances);
             let _ = claude_background::stop_owned(instance.claude_background.iter().cloned().collect());
             kill_instance(&mut instance);
-            return Err("Tessera is closing".into());
+            return Err("TesaWorks is closing".into());
         }
         instances.insert(id.clone(), instance);
     }

@@ -1,4 +1,4 @@
-/* Tessera adaptation. Original game by Gabriele Cirulli; MIT, see LICENSE.txt. */
+/* TesaWorks adaptation. Original game by Gabriele Cirulli; MIT, see LICENSE.txt. */
 (async () => {
   const info = window.Tessera ? await Tessera.ready : { instanceId: 'standalone' };
   function PanelStorage() {

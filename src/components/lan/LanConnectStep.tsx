@@ -49,7 +49,7 @@ export function LanConnectStep({ onConnected }: LanConnectStepProps) {
       const next = await invoke<LanStatus>('lan_connect', { deviceId });
       useLanStore.getState().setStatus(next);
       if (!useLanStore.getState().status?.peers.some(peer => peer.deviceId === deviceId && peer.connected)) {
-        throw new Error('The computer is not connected. Check that Tessera is open there, then try again.');
+        throw new Error('The computer is not connected. Check that TesaWorks is open there, then try again.');
       }
       open(deviceId);
     } catch (err) {
@@ -66,7 +66,7 @@ export function LanConnectStep({ onConnected }: LanConnectStepProps) {
     <div className="nsw-step">
       <div className="nsw-step__label">2 · Other computer</div>
       <p className="form-hint" style={{ marginTop: 0, marginBottom: 8 }}>
-        Enter the LAN IP address of a computer running Tessera. The person there gets an approval prompt.
+        Enter the LAN IP address of a computer running TesaWorks. The person there gets an approval prompt.
         Once they approve, their open Claude and Codex panels appear here as a subgroup.
       </p>
       <div className="form-row" style={{ gap: 8 }}>

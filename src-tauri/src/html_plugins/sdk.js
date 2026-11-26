@@ -1,4 +1,4 @@
-/* Tessera HTML app SDK v1. Injected before the app's own scripts. */
+/* TesaWorks HTML app SDK v1. Injected before the app's own scripts. */
 (() => {
   // WebRTC bypasses normal HTTP/CSP routing and is outside the v1 app API.
   for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel']) {
@@ -10,7 +10,7 @@
   const call = (method, params = {}) => window.__TAURI_INTERNALS__.invoke('html_plugin_call', { method, params });
   const ready = Promise.resolve().then(() => call('ready'));
   // An app that does not use the SDK should not produce an unhandled rejection.
-  ready.catch(error => console.error('[Tessera app]', error));
+  ready.catch(error => console.error('[TesaWorks app]', error));
   const handlers = new Set();
   let polling = false;
   const api = {
@@ -49,7 +49,10 @@
     },
   };
   for (const value of Object.values(api)) if (value && typeof value === 'object') Object.freeze(value);
-  Object.defineProperty(window, 'Tessera', { value: Object.freeze(api), writable: false, configurable: false });
+  const sdk = Object.freeze(api);
+  for (const name of ['TesaWorks', 'Tessera']) {
+    Object.defineProperty(window, name, { value: sdk, writable: false, configurable: false });
+  }
   setInterval(async () => {
     if (!handlers.size || polling) return;
     polling = true;
@@ -57,9 +60,9 @@
       const messages = await call('panels.poll');
       for (const message of messages) for (const handler of handlers) {
         try { await handler(Object.freeze({ ...message, reply: text => api.panels.send(message.from, text) })); }
-        catch (error) { console.error('[Tessera message handler]', error); }
+        catch (error) { console.error('[TesaWorks message handler]', error); }
       }
-    } catch (error) { console.warn('[Tessera messages]', error); }
+    } catch (error) { console.warn('[TesaWorks messages]', error); }
     finally { polling = false; }
   }, 1000);
 })();

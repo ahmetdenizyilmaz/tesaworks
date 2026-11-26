@@ -1,6 +1,6 @@
 # LAN remote subgroups
 
-Tessera can pair directly with another Tessera installation on the same private IPv4 subnet. Each
+TesaWorks can pair directly with another TesaWorks installation on the same private IPv4 subnet. Each
 computer appears in the other's workspace as a group containing its currently open agent
 panels. The agents continue to run on the computer that owns them; only panel metadata, recent
 conversation reads, terminal output, message delivery, and explicit user terminal input cross the connection.
@@ -46,7 +46,7 @@ Install 0.4.3 or newer on **both computers**. Remote chat panels retain their tr
 composer. Remote terminal panels retain the host's xterm screen and accept typing, Enter, arrows,
 control keys and paste directly, with no extra message box. Paste respects the host's bracketed-paste
 mode and does not append Enter. Ctrl+C copies a selection or interrupts if nothing is selected;
-Ctrl+V/Shift+Insert paste. Tessera's assigned Ctrl+number/Alt+number shortcuts stay local.
+Ctrl+V/Shift+Insert paste. TesaWorks's assigned Ctrl+number/Alt+number shortcuts stay local.
 
 Human chat messages are delivered verbatim, without a `[panel-message ...]` header. Agent-to-agent
 messages still include their sender and hop metadata and retain their existing approval restrictions.
@@ -67,7 +67,7 @@ the user is viewing another group.
 
 In 0.3.8, the **×** button on a remote tile or tab closes that view **only on this computer**. It does not
 stop the host's terminal/chat, send a close command, disconnect the peer, or affect other viewers.
-Locally closed panels stay hidden across roster refreshes, reconnects and Tessera restarts.
+Locally closed panels stay hidden across roster refreshes, reconnects and TesaWorks restarts.
 Use **Settings → Local Network → Restore closed panels** under the paired computer to show them
 again. New host panels still appear automatically.
 
@@ -85,9 +85,9 @@ ungrouping them; any remote groups inside it are only hidden locally.
 3. The other computer shows a **Connection request** prompt with the requester's name, address, and
    device fingerprint. Selecting **Approve** pairs both computers; **Decline** or two minutes of
    silence rejects the request.
-4. If Windows Firewall asks, allow Tessera on **Private networks** only.
+4. If Windows Firewall asks, allow TesaWorks on **Private networks** only.
 
-After a successful connection, Tessera brings that computer's group into focus, including when
+After a successful connection, TesaWorks brings that computer's group into focus, including when
 the picker was opened inside another group or the computer's group was closed locally. Panels
 closed individually remain hidden until you restore them. Offline saved computers offer both
 **Reconnect** and **View offline**; failed connections keep the picker open with an error.
@@ -98,27 +98,27 @@ other later. Turning it off stops the listener and disconnects paired computers.
 
 The first connection uses a Noise XX handshake, so both computers learn each other's static public
 key before the request is shown. The person approving can compare the fingerprint in the prompt with
-the one displayed on the requesting computer. Tessera then stores its private device identity in the
+the one displayed on the requesting computer. TesaWorks then stores its private device identity in the
 operating-system keychain and pins the other computer's public key. Later connections use a Noise IK
 handshake and need no approval, and a computer with the wrong key cannot impersonate a paired device.
 
 ## Network boundary
 
-The listener uses the fixed TCP port `43721`. Before any handshake, Tessera verifies that the source
+The listener uses the fixed TCP port `43721`. Before any handshake, TesaWorks verifies that the source
 address belongs to one of the computer's directly connected private IPv4 subnets. Outgoing addresses
-are checked by the same rule. Tessera does not use its account relay, multicast discovery, UPnP,
+are checked by the same rule. TesaWorks does not use its account relay, multicast discovery, UPnP,
 port-forwarding, or any external service for this feature.
 
 Connections carry length-bounded, encrypted protocol frames. Remote panels use device-qualified IDs,
 which keeps identical panel names and IDs unambiguous. Direct peers are never forwarded through a
-third Tessera computer.
+third TesaWorks computer.
 
 ## Connection recovery
 
-Local Network settings report whether Tessera is actually listening, separately from the sharing
-toggle. If port 43721 is occupied, the error remains visible with **Retry listening**; Tessera also
+Local Network settings report whether TesaWorks is actually listening, separately from the sharing
+toggle. If port 43721 is occupied, the error remains visible with **Retry listening**; TesaWorks also
 retries automatically. Windows LAN sockets are non-inheritable so an agent subprocess cannot keep
-the listener alive after Tessera exits. An orphaned helper from an older build may still need closing
+the listener alive after TesaWorks exits. An orphaned helper from an older build may still need closing
 once to release a port it already inherited.
 
 Connection replies and events carry ordered status revisions. A delayed reply cannot replace a newer
@@ -134,7 +134,7 @@ screen in a large panel means that host needs updating. Conversation history rem
 
 A paired computer can list messageable open panels, see their provider/model/status/working-directory
 metadata, read up to 100 recent transcript messages or the current terminal screen, and deliver a user message. Delivery goes through
-the same local panel bus used inside one Tessera window, including Codex's automatic busy-turn queue.
+the same local panel bus used inside one TesaWorks window, including Codex's automatic busy-turn queue.
 
 From 0.4.3 onward, a paired computer's user can also control existing terminal panels directly,
 including commands, interrupts and answers to terminal permission prompts. That can cause agents
@@ -162,4 +162,4 @@ recovery, disconnect/reconnect, hidden-host resize/remount, history, and legacy-
 
 `cargo run --manifest-path src-tauri/Cargo.toml --example lan_pair_probe -- <private-ip>:43721`
 exercises a real encrypted first-contact request using a disposable identity. **Decline** the
-**Tessera LAN self-test** prompt on the host. The probe never reads panels or sends terminal input.
+**TesaWorks LAN self-test** prompt on the host. The probe never reads panels or sends terminal input.

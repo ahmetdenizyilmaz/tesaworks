@@ -1,6 +1,6 @@
 //! A disposable first-contact peer for checking a real incoming approval UI.
 //! No saved identity, panel reads or terminal input. Run with a private IP:port
-//! and decline "Tessera LAN self-test" in the host's approval prompt.
+//! and decline "TesaWorks LAN self-test" in the host's approval prompt.
 #![allow(dead_code)]
 #[path = "../src/lan/protocol.rs"] mod protocol;
 #[path = "../src/lan/transport.rs"] mod transport;
@@ -26,7 +26,7 @@ async fn main() -> Result<(), String> {
         .await.map_err(|_| "Handshake timed out")??;
     let hello = WireMessage::Hello { node: NodeInfo {
         device_id: Sha256::digest(&public)[..16].iter().map(|b| format!("{b:02x}")).collect(),
-        name: "Tessera LAN self-test".into(), protocol_version: protocol::PROTOCOL_VERSION,
+        name: "TesaWorks LAN self-test".into(), protocol_version: protocol::PROTOCOL_VERSION,
         listen_port: protocol::DEFAULT_PORT,
     }};
     let packets = transport::encrypt_message(&mut noise, &serde_json::to_vec(&hello).unwrap())?;
@@ -37,12 +37,12 @@ async fn main() -> Result<(), String> {
             .await.map_err(|_| "Approval timed out")??;
         let data = transport::decrypt_message(&mut noise, &packets)?;
         match serde_json::from_slice::<WireMessage>(&data).map_err(|e| e.to_string())? {
-            WireMessage::Hello { .. } => { identified = true; println!("Encrypted handshake complete; decline Tessera LAN self-test in the host UI."); }
+            WireMessage::Hello { .. } => { identified = true; println!("Encrypted handshake complete; decline TesaWorks LAN self-test in the host UI."); }
             WireMessage::PairDecision { accepted: false, .. } if identified => {
                 println!("PASS encrypted request reached the host; explicit decline received. No panels were accessed.");
                 return Ok(());
             }
-            WireMessage::PairDecision { accepted: true, .. } => return Err("Diagnostic was approved; forget Tessera LAN self-test in Local Network settings. No panels were accessed.".into()),
+            WireMessage::PairDecision { accepted: true, .. } => return Err("Diagnostic was approved; forget TesaWorks LAN self-test in Local Network settings. No panels were accessed.".into()),
             _ => return Err("Unexpected message before approval".into()),
         }
     }

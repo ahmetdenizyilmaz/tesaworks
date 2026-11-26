@@ -1,5 +1,5 @@
 // Replay the real ConPTY capture from test-rust.ps1 -AntigravityTerminal in
-// Tessera's xterm renderer, including resize and serialize/remount boundaries.
+// TesaWorks's xterm renderer, including resize and serialize/remount boundaries.
 // Set TESSERA_AGY_RENDER_CAPTURE when running that native test, then:
 //   node tools/test-antigravity-terminal.mjs path/to/capture.json
 import { chromium, expect } from '@playwright/test';

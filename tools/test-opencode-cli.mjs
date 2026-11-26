@@ -71,7 +71,7 @@ const ready = () => until(() => api('/global/health').catch(() => null), v => v?
 try {
   launch(); await ready();
   assert.equal((await fetch(`http://127.0.0.1:${port}/session`)).status, 401);
-  const session = await api('/session', { title: 'Tessera fixture', agent: 'build', model: { providerID: 'tessera-local', id: 'fixture' } });
+  const session = await api('/session', { title: 'TesaWorks fixture', agent: 'build', model: { providerID: 'tessera-local', id: 'fixture' } });
   const sid = session.id;
   const prompt = (text, extra = {}) => ({ model: { providerID: 'tessera-local', modelID: 'fixture' }, agent: 'build', parts: [{ type: 'text', text }], ...extra });
   await api(`/session/${sid}/message`, prompt('Inherited context, no summary needed', { noReply: true }));

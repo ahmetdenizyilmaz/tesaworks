@@ -198,7 +198,7 @@ function RequestCard({
             />
           ) : (
             <p>
-              This server requested a form Tessera cannot display yet. Decline
+              This server requested a form TesaWorks cannot display yet. Decline
               or cancel this request to continue.
             </p>
           )}

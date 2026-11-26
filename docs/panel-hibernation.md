@@ -8,11 +8,11 @@ same saved conversation, model and permissions without sending a prompt.
 
 Click the **RAM indicator** in the status bar for **Hibernate unused panels**.
 This one-off action hibernates eligible panels idle for at least 30 minutes of
-Tessera running time, even if automatic hibernation is disabled. The menu shows
+TesaWorks running time, even if automatic hibernation is disabled. The menu shows
 the eligible count and the result; active work, focus, approvals and drafts are
 still protected, and recently used panels are checked again before stopping.
 
-The idle clock accumulates only while Tessera runs. Closing Tessera or suspending
+The idle clock accumulates only while TesaWorks runs. Closing TesaWorks or suspending
 the computer does not add time. Auto-save stores each panel's accumulated idle
 duration and sleeping state with its normal conversation identity. Restoring a
 workspace never starts sleeping panels. Their layout positions and locks remain
@@ -28,15 +28,15 @@ Periodic account quota notifications do not count as work.
 Native cleanup closes both the PTY and the provider's background process. On
 Windows their owned child process trees, including stdio MCP children, are killed.
 Claude sessions that run in its background service are stopped with `claude stop`
-using full session identities recorded for Tessera panels. This also happens when
-you close a panel or exit Tessera; unrelated Claude sessions stay running. Reopening
+using full session identities recorded for TesaWorks panels. This also happens when
+you close a panel or exit TesaWorks; unrelated Claude sessions stay running. Reopening
 a previously backgrounded Claude terminal uses `claude attach` when that session
 is still hosted. A live attachment retains the worker's current model, permissions,
-and MCP setup; Tessera's launch settings apply when resuming a stopped conversation.
+and MCP setup; TesaWorks's launch settings apply when resuming a stopped conversation.
 Shared/external MCP services are not shut down. Suspended panels reject incoming
 panel messages instead of silently spawning an agent. Renderers, retained xterm
 parsers and provider pollers are released too. Preview files are bounded plain
-text stored in Tessera's data directory, outside browser localStorage; they are
+text stored in TesaWorks's data directory, outside browser localStorage; they are
 not screenshots or live terminal sessions. Full conversation history remains in
 the provider's usual storage.
 

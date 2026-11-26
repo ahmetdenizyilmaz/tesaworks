@@ -37,7 +37,7 @@ const invoke=(command,args={})=>page.evaluate(({command,args})=>window.htmlTest.
 async function probe(id,expression){const result=await invoke('validation_eval',{id,expression});if(!result.ok)throw Error(result.error);return result.value;}
 async function rejects(id,expression,pattern){expect(await probe(id,`(async()=>{try{await (${expression});return 'ALLOWED'}catch(e){return String(e)}})()`)).toMatch(pattern);}
 async function open(name){const id=await page.evaluate(name=>{window.htmlTest.creation.createPluginPanel(name);return window.htmlTest.layout.getState().activeTabId;},name);await ready(id);return id;}
-async function ready(id){await expect.poll(async()=>{try{return await probe(id,'!!window.Tessera && !!document.body');}catch{return false;}},{timeout:25000}).toBe(true);return probe(id,'Tessera.ready');}
+async function ready(id){await expect.poll(async()=>{try{return await probe(id,'!!window.TesaWorks && !!document.body');}catch{return false;}},{timeout:25000}).toBe(true);return probe(id,'TesaWorks.ready');}
 const close=id=>page.evaluate(id=>window.htmlTest.closePanel(id,false),id);
 async function sample(name){const p=await invoke('html_plugin_sample',{sample:name});const m=await invoke('html_plugin_install',{ticket:p.ticket,grants:{network:[],panels:[],targets:[]}});await page.evaluate(m=>window.htmlTest.plugins.getState().registerHtmlApp(m),m);return m.name;}
 const manager=()=>page.getByRole('dialog',{name:'App library',exact:true});
@@ -56,12 +56,12 @@ try{
   expect((await probe(calculator,"fetch('./manifest.json').then(r=>r.json())")).name).toBe('Calculator');
   expect(await probe(calculator,"fetch('/html-other/revision/index.html').then(r=>r.status)")).toBe(403);
   expect(await probe(calculator,`(()=>{document.querySelector('#display').value='(12+3)*2';document.querySelector('[data-key="="]').click();return document.querySelector('#display').value})()`)).toBe('30');
-  await rejects(calculator,"Tessera.panels.list()",/permission.*not enabled/i);
-  await rejects(calculator,"Tessera.panels.read('synthetic-agent')",/not been granted/);
-  await rejects(calculator,"Tessera.panels.send('synthetic-agent','hello')",/not been granted/);
-  await rejects(calculator,"Tessera.net.fetch('https://example.com')",/not been granted/);
-  await rejects(calculator,"window.__TAURI_INTERNALS__.invoke('validation_secret')",/cannot call Tessera/);
-  await rejects(calculator,"window.__TAURI_INTERNALS__.invoke('html_plugin_install',{ticket:'forged',grants:{}})",/cannot call Tessera/);
+  await rejects(calculator,"TesaWorks.panels.list()",/permission.*not enabled/i);
+  await rejects(calculator,"TesaWorks.panels.read('synthetic-agent')",/not been granted/);
+  await rejects(calculator,"TesaWorks.panels.send('synthetic-agent','hello')",/not been granted/);
+  await rejects(calculator,"TesaWorks.net.fetch('https://example.com')",/not been granted/);
+  await rejects(calculator,"window.__TAURI_INTERNALS__.invoke('validation_secret')",/cannot call TesaWorks/);
+  await rejects(calculator,"window.__TAURI_INTERNALS__.invoke('html_plugin_install',{ticket:'forged',grants:{}})",/cannot call TesaWorks/);
   await rejects(calculator,"window.__TAURI_INTERNALS__.invoke('plugin:fs|read_text_file',{path:'synthetic.txt',options:{}})",/not allowed|not permitted|denied/i);
   await rejects(calculator,"fetch('https://example.com')",/Failed to fetch|fetch/i);
   expect(await probe(calculator,'typeof RTCPeerConnection')).toBe('undefined');
@@ -77,21 +77,21 @@ try{
   await page.evaluate(({legacyKey,legacy})=>localStorage.setItem(legacyKey,JSON.stringify(legacy)),{legacyKey,legacy});
   const notesName=await sample('notes'),notes=await open('notepad'),noteText=`Native saved note ${Date.now()} ✓`;
   await expect.poll(()=>probe(notes,"!document.querySelector('#new').disabled")).toBe(true);
-  expect((await probe(notes,"Tessera.storage.entries('note:').then(items=>Object.values(items).filter(n=>n.content==='Kept from the old iframe').length)"))).toBeGreaterThan(0);
+  expect((await probe(notes,"TesaWorks.storage.entries('note:').then(items=>Object.values(items).filter(n=>n.content==='Kept from the old iframe').length)"))).toBeGreaterThan(0);
   expect(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),legacyKey)).toEqual(legacy);
   await probe(notes,"(()=>{document.querySelector('#new').click();return true})()");
   await expect.poll(()=>probe(notes,"!document.querySelector('#note').disabled")).toBe(true);
   await probe(notes,`(()=>{const n=document.querySelector('#note');n.value=${JSON.stringify(noteText)};n.dispatchEvent(new Event('input'));return true})()`);
   await expect.poll(()=>probe(notes,"document.querySelector('#status').textContent")).toBe('Saved');
-  expect(await probe(calculator,"Tessera.storage.get('notes','missing')")).toBe('missing');
-  await rejects(notes,"Tessera.storage.set('huge','x'.repeat(1100000))",/too large/);
+  expect(await probe(calculator,"TesaWorks.storage.get('notes','missing')")).toBe('missing');
+  await rejects(notes,"TesaWorks.storage.set('huge','x'.repeat(1100000))",/too large/);
   await close(notes);const notesAgain=await open(notesName);
   await expect.poll(()=>probe(notesAgain,"document.querySelector('#note').value")).toBe(noteText);
   await page.evaluate(id=>window.htmlTest.locks.getState().setLocked(id,true),notesAgain);
-  const before=await probe(notesAgain,'Tessera.ready');
+  const before=await probe(notesAgain,'TesaWorks.ready');
   await page.evaluate(id=>window.htmlTest.windows.detachPanel(id),notesAgain);
   await expect.poll(async()=>(await invoke('validation_info',{id:notesAgain})).parent,{timeout:15000}).toMatch(/^workspace-/);
-  expect((await probe(notesAgain,'Tessera.ready')).instanceId).toBe(before.instanceId);
+  expect((await probe(notesAgain,'TesaWorks.ready')).instanceId).toBe(before.instanceId);
   expect(await probe(notesAgain,"document.querySelector('#note').value")).toBe(noteText);
   await page.evaluate(id=>window.htmlTest.windows.movePanelToWindow(id,null),notesAgain);
   await expect.poll(async()=>(await invoke('validation_info',{id:notesAgain})).parent,{timeout:15000}).toBe('main');
@@ -106,17 +106,17 @@ try{
   await probe(timer,"(()=>{document.querySelector('#stopwatch').click();document.querySelector('#start').click();return true})()");
   await expect.poll(()=>probe(timer,"document.querySelector('#display').textContent"),{timeout:5000}).not.toBe('00:00');
   await probe(timer,"(()=>{document.querySelector('#lap').click();document.querySelector('#start').click();return true})()");
-  const elapsed=await probe(timer,"Tessera.storage.get('timer',null,'panel').then(s=>s.elapsed)");
+  const elapsed=await probe(timer,"TesaWorks.storage.get('timer',null,'panel').then(s=>s.elapsed)");
   expect(elapsed).toBeGreaterThan(0);
   expect(await probe(timer,"document.querySelectorAll('#laps li').length")).toBe(1);
   // Running countdown persists a deadline, not an interval count.
   await probe(timer,"(()=>{document.querySelector('#countdown').click();document.querySelector('#minutes').value=2;document.querySelector('#seconds').value=0;document.querySelector('#set').click();document.querySelector('#start').click();return true})()");
-  await expect.poll(()=>probe(timer,"Tessera.storage.get('timer',null,'panel').then(s=>s.running)")).toBe(true);
-  const timerDeadline=await probe(timer,"Tessera.storage.get('timer',null,'panel').then(s=>s.deadline)");
+  await expect.poll(()=>probe(timer,"TesaWorks.storage.get('timer',null,'panel').then(s=>s.running)")).toBe(true);
+  const timerDeadline=await probe(timer,"TesaWorks.storage.get('timer',null,'panel').then(s=>s.deadline)");
   const clockName=await sample('clock'),clock=await open(clockName);
   await expect.poll(()=>probe(clock,"!document.querySelector('#format').disabled")).toBe(true);
   await probe(clock,"(()=>{document.querySelector('#zone').value='Asia/Tokyo';document.querySelector('#add').requestSubmit();document.querySelector('#format').click();return true})()");
-  await expect.poll(()=>probe(clock,"Tessera.storage.get('clocks',null,'panel').then(s=>s.zones)")).toContain('Asia/Tokyo');
+  await expect.poll(()=>probe(clock,"TesaWorks.storage.get('clocks',null,'panel').then(s=>s.zones)")).toContain('Asia/Tokyo');
   expect(await probe(clock,"document.querySelector('#format').textContent")).toBe('12 hour');
   console.log('PASS old Notepad migration with originals retained, Timer countdown/pause/stopwatch/laps, and configurable world clocks');
 
@@ -133,22 +133,22 @@ try{
   await manager().getByLabel(/Synthetic Claude/).check();
   await manager().getByRole('button',{name:'Save permissions',exact:true}).click();
   await manager().getByRole('button',{name:'Close add-on manager'}).click();
-  expect((await probe(comm,'Tessera.panels.list()')).map(p=>p.id)).toEqual(['synthetic-agent']);
-  await rejects(comm,"Tessera.panels.read('synthetic-agent')",/not been granted/);
-  await rejects(comm,"Tessera.panels.send('unapproved-agent','blocked')",/not been granted/);
-  await rejects(comm,"Tessera.panels.send('synthetic-agent',{message:'blocked',waitForReply:true})",/requires read permission/);
-  await rejects(comm,"Tessera.net.fetch('https://127.0.0.1')",/not been granted/);
-  expect((await probe(comm,"Tessera.net.fetch('https://example.com')")).status).toBe(200);
+  expect((await probe(comm,'TesaWorks.panels.list()')).map(p=>p.id)).toEqual(['synthetic-agent']);
+  await rejects(comm,"TesaWorks.panels.read('synthetic-agent')",/not been granted/);
+  await rejects(comm,"TesaWorks.panels.send('unapproved-agent','blocked')",/not been granted/);
+  await rejects(comm,"TesaWorks.panels.send('synthetic-agent',{message:'blocked',waitForReply:true})",/requires read permission/);
+  await rejects(comm,"TesaWorks.net.fetch('https://127.0.0.1')",/not been granted/);
+  expect((await probe(comm,"TesaWorks.net.fetch('https://example.com')")).status).toBe(200);
   const receipt=await invoke('validation_tool',{caller:'synthetic-agent',tool:'send_to_panel',args:{panel:comm,message:'synthetic inbox message'}});
   expect(receipt.queued).toBe(true);
   const unapproved=await invoke('validation_tool',{caller:'unapproved-agent',tool:'list_panels',args:{}});
   expect(unapproved.panels.some(p=>p.id===comm)).toBe(false);
-  await probe(comm,"(()=>{window.received=[];window.stopMessages=Tessera.panels.onMessage(m=>window.received.push(m.message));return true})()");
+  await probe(comm,"(()=>{window.received=[];window.stopMessages=TesaWorks.panels.onMessage(m=>window.received.push(m.message));return true})()");
   await expect.poll(()=>probe(comm,'window.received')).toEqual(['synthetic inbox message']);
   const peer=await open(app.name);
   await invoke('html_plugin_permissions',{plugin:app.name,grants:{network:[],panels:['send','receive'],targets:[comm,peer]}});
-  await probe(peer,"(()=>{window.peerReceived=[];window.stopPeer=Tessera.panels.onMessage(async m=>{window.peerReceived.push(m.message);await m.reply('reply from HTML peer')});return true})()");
-  expect((await probe(comm,`Tessera.panels.send(${JSON.stringify(peer)},'SDK to panel bus')`)).queued).toBe(true);
+  await probe(peer,"(()=>{window.peerReceived=[];window.stopPeer=TesaWorks.panels.onMessage(async m=>{window.peerReceived.push(m.message);await m.reply('reply from HTML peer')});return true})()");
+  expect((await probe(comm,`TesaWorks.panels.send(${JSON.stringify(peer)},'SDK to panel bus')`)).queued).toBe(true);
   await expect.poll(()=>probe(peer,'window.peerReceived')).toEqual(['SDK to panel bus']);
   await expect.poll(()=>probe(comm,'window.received')).toEqual(['synthetic inbox message','reply from HTML peer']);
   await probe(peer,'window.stopPeer()');await close(peer);
@@ -156,8 +156,8 @@ try{
   await invoke('html_plugin_remap_targets',{mapping:{'old-restored-panel':'restored-panel','unapproved-agent':'new-unapproved'}});
   expect((await invoke('html_plugin_permissions',{plugin:app.name,grants:null})).targets).toEqual(['restored-panel','unchanged-panel']);
   await invoke('html_plugin_permissions',{plugin:app.name,grants:{network:[],panels:[],targets:[]}});
-  await rejects(comm,'Tessera.panels.list()',/permission.*not enabled/i);
-  await rejects(comm,"Tessera.net.fetch('https://example.com')",/not been granted/);
+  await rejects(comm,'TesaWorks.panels.list()',/permission.*not enabled/i);
+  await rejects(comm,"TesaWorks.net.fetch('https://example.com')",/not been granted/);
   await probe(comm,'window.stopMessages()');
   console.log('PASS optional network grant, scoped MCP inbox, bidirectional SDK/bus messaging, prohibited reads/sends, exact restore mapping and immediate revocation');
 
@@ -170,7 +170,7 @@ try{
   const gameName=await sample('memory'),game=await open(gameName);
   expect(await probe(game,"document.querySelectorAll('.card').length")).toBe(16);
   expect(await probe(game,"(async()=>{const pairs=new Map();cards.forEach((s,i)=>pairs.set(s,[...(pairs.get(s)||[]),i]));for(const [a,b] of pairs.values()){await flip(a);await flip(b)}return matched.size})()")).toBe(16);
-  expect(await probe(game,"Tessera.storage.get('best')")).toBe(8);
+  expect(await probe(game,"TesaWorks.storage.get('best')")).toBe(8);
   const names={timer:timerName,clock:clockName,notes:notesName,calculator:calculatorInfo.pluginName,game:gameName};
   const saved=await page.evaluate(()=>window.htmlTest.serializeWorkspace());
   saved.plugins.find(p=>p.id===timer).pluginName='timer'; // Legacy saved workspace alias.
@@ -182,12 +182,12 @@ try{
   const restartedNotes=restoredIds.find(p=>p.name===names.notes).id;
   await ready(restartedNotes);await expect.poll(()=>probe(restartedNotes,"document.querySelector('#note').value")).toBe(noteText);
   const restartedGame=restoredIds.find(p=>p.name===names.game).id;
-  await ready(restartedGame);expect(await probe(restartedGame,"Tessera.storage.get('best')")).toBe(8);
+  await ready(restartedGame);expect(await probe(restartedGame,"TesaWorks.storage.get('best')")).toBe(8);
   const restartedTimer=restoredIds.find(p=>p.name===names.timer).id;
   expect(restartedTimer).toBe(timer);await ready(restartedTimer);
-  expect(await probe(restartedTimer,"Tessera.storage.get('timer',null,'panel').then(s=>s.deadline)")).toBe(timerDeadline);
+  expect(await probe(restartedTimer,"TesaWorks.storage.get('timer',null,'panel').then(s=>s.deadline)")).toBe(timerDeadline);
   const restartedClock=restoredIds.find(p=>p.name===names.clock).id;await ready(restartedClock);
-  expect(await probe(restartedClock,"Tessera.storage.get('clocks',null,'panel').then(s=>s.zones)")).toContain('Asia/Tokyo');
+  expect(await probe(restartedClock,"TesaWorks.storage.get('clocks',null,'panel').then(s=>s.zones)")).toContain('Asia/Tokyo');
   expect((await invoke('html_plugin_permissions',{plugin:app.name,grants:null})).targets).toEqual([]);
   expect(errors.filter(e=>!e.includes('WebSocket closed'))).toEqual([]);
   console.log('PASS full native app restart restores app panels, notes, scores, and revoked permissions');

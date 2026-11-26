@@ -1,5 +1,5 @@
 // LIVE contract test: drives the real, signed-in Antigravity CLI and makes a few
-// small model calls. It pins the behavior Tessera's integration relies on, so a
+// small model calls. It pins the behavior TesaWorks's integration relies on, so a
 // CLI update that changes it fails here instead of inside a panel.
 //   node tools/test-antigravity-cli.mjs [path/to/agy] [model-slug]
 import { spawn, spawnSync } from 'node:child_process';
@@ -126,7 +126,7 @@ try {
   // An unknown conversation is NOT an error for agy: it warns and opens a different one.
   const unknown = session('b', ['--conversation', '00000000-0000-4000-8000-000000000000']);
   const other = await unknown.init();
-  assert.notEqual(other.conversation_id, '00000000-0000-4000-8000-000000000000', 'Tessera must compare the ID itself');
+  assert.notEqual(other.conversation_id, '00000000-0000-4000-8000-000000000000', 'TesaWorks must compare the ID itself');
   assert.match(unknown.stderr(), /not found/);
   await unknown.end();
 
@@ -142,7 +142,7 @@ try {
   assert.equal(bad.events.length, 1);
   assert.equal(bad.events[0].result.status, 'ERROR');
   assert.match(bad.events[0].result.error, /invalid model selection/);
-  pass('simultaneous sessions are separate, unknown conversation is silently replaced (so Tessera checks the ID), permission flags, bad model error');
+  pass('simultaneous sessions are separate, unknown conversation is silently replaced (so TesaWorks checks the ID), permission flags, bad model error');
   console.log('All Antigravity CLI contract checks passed against the real CLI.');
 } finally {
   try { rmSync(root, { recursive: true, force: true }); } catch { /* a just-ended process may still hold the folder */ }

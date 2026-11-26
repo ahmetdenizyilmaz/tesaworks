@@ -1,6 +1,6 @@
 {
   "name": "tessera-panels",
-  "description": "See and message the other Claude panels open in this Tessera window.",
+  "description": "Find and message the other agent panels in this TesaWorks workspace.",
   "version": "1.0.0",
-  "author": { "name": "Tessera" }
+  "author": { "name": "TesaWorks" }
 }

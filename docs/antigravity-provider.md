@@ -14,11 +14,11 @@ storage paths are untouched. Verified on native Windows with **agy 1.2.15**.
    ```
 
    It installs to `%LOCALAPPDATA%\agy\bin\agy.exe` (macOS/Linux: `~/.local/bin/agy`).
-   Tessera does not install or update it.
+   TesaWorks does not install or update it.
 2. Sign in once with the CLI's own flow: run `agy` in any terminal (or open an Antigravity
    **Terminal** panel) and complete the browser sign-in. The token is kept by the CLI in the
-   OS credential store (Windows Credential Manager). Tessera never reads, stores or forwards it.
-3. In Tessera click **+ → Chat** or **Terminal → Coding agents → Antigravity · Google sign-in**.
+   OS credential store (Windows Credential Manager). TesaWorks never reads, stores or forwards it.
+3. In TesaWorks click **+ → Chat** or **Terminal → Coding agents → Antigravity · Google sign-in**.
    The setup step shows whether the CLI was found, its version, and the sign-in status;
    choose the model, permissions and project folder, then **Open Antigravity chat/terminal**.
 4. Optional: **Settings → Antigravity** stores defaults for new panels and a custom executable path.
@@ -38,7 +38,7 @@ Models come from `agy models` for your account. Leaving the model empty uses the
 agy's own settings (`/model` in the TUI).
 
 **Reasoning effort** is checked by agy against the model. A model whose ID names its effort
-(`gemini-3.8-flash-high`, `…-low`) rejects any `--effort`, so Tessera never passes one for
+(`gemini-3.8-flash-high`, `…-low`) rejects any `--effort`, so TesaWorks never passes one for
 those and the options form shows the effort as set by the model. A base model only offers some
 levels (`gemini-3.8-flash`: low, medium, high — not xhigh or max). If agy refuses the saved
 combination ("invalid model selection"), the panel starts again with the model's default effort
@@ -57,9 +57,9 @@ with `--conversation <id>`.
 - **Multiple turns** run in the same process. A second message while a turn is open is refused
   with a visible message rather than queued or interleaved.
 - **Stop** ends the turn. agy 1.2.15 has no in-band cancel for a stream session (control
-  messages are rejected with exit code 2), so Tessera ends that panel's process and resumes the
+  messages are rejected with exit code 2), so TesaWorks ends that panel's process and resumes the
   same conversation by ID with your next message. The partial answer stays visible, marked as cut off.
-- **History** is kept by Tessera in `~/.tessera/antigravity/<panel-storage-id>.json`, because
+- **History** is kept by TesaWorks in `~/.tessera/antigravity/<panel-storage-id>.json`, because
   agy does not replay earlier steps when a conversation is resumed. It contains what the panel
   showed (messages, tool names/parameters/output); it never contains credentials. The agent's
   own context lives in agy's conversation store.
@@ -76,7 +76,7 @@ form agy's TUI reads as a paste. Sent as raw text, agy types it one character at
 treats every line break as Enter, submitting a multi-line paste line by line. Claude Code and
 Codex terminals recognise a raw paste themselves and are unchanged.
 
-Before the TUI starts, Tessera pins an exact conversation: it starts the headless interface
+Before the TUI starts, TesaWorks pins an exact conversation: it starts the headless interface
 without sending anything, reads the conversation ID from its `init` event, exits it, and then
 launches `agy --conversation <id>`. That costs a few seconds at startup and no model call, and
 it is what makes save/restore deterministic. Limits of the installed version:
@@ -87,7 +87,7 @@ it is what makes save/restore deterministic. Limits of the installed version:
   activity turns, and **no token usage**. These are shown as unavailable, not as zero.
 - If sign-in is needed, a restored terminal still passes its saved conversation ID to the
   native CLI. A new sign-in terminal has no ID yet; complete sign-in and restart that panel
-  before starting work so Tessera can pin its conversation.
+  before starting work so TesaWorks can pin its conversation.
 - Other startup failures keep the saved conversation and show an error with **Restart
   terminal**. They never fall back to an unrelated unpinned conversation.
 
@@ -105,7 +105,7 @@ it is what makes save/restore deterministic. Limits of the installed version:
 - Two panels never share one conversation: a duplicated snapshot gives the conversation to the
   first panel and starts the other fresh.
 - `agy --conversation <unknown-id>` does not fail: it prints a warning and silently opens a
-  different conversation. Tessera compares the ID agy reports with the saved one, stops, and
+  different conversation. TesaWorks compares the ID agy reports with the saved one, stops, and
   shows "conversation was not found on this PC" with **Start a new conversation here**.
   The visible transcript is kept and marked as not being in the new conversation's context.
   (agy has by then created an empty conversation of its own; that cannot be prevented.)
@@ -116,7 +116,7 @@ it is what makes save/restore deterministic. Limits of the installed version:
 
 ## Permissions
 
-Tessera passes your choice to agy and reports what agy actually does. Nothing is approved on
+TesaWorks passes your choice to agy and reports what agy actually does. Nothing is approved on
 your behalf, and agy's settings file is never edited.
 
 | Choice | Flag | Chat (headless) | Terminal |
@@ -127,7 +127,7 @@ your behalf, and agy's settings file is never edited.
 | Allow everything | `--dangerously-skip-permissions` | Every tool request is approved | Every tool request is approved |
 
 `--sandbox` is a separate checkbox. Headless mode cannot show an approval prompt, so chat has
-no "allow once" button: that is a limit of the CLI's interface, not a Tessera setting. With
+no "allow once" button: that is a limit of the CLI's interface, not a TesaWorks setting. With
 agy 1.2.15 a shell command under the default mode is refused, and a file written inside the
 project is allowed. To allow specific commands in chat, add rules under `permissions.allow` in
 `~/.gemini/antigravity-cli/settings.json` (for example `command(git)`), choose a broader mode,
@@ -155,17 +155,17 @@ Antigravity panels are ordinary panels: grouping, moving between groups, renamin
 
 agy 1.2.15 has one MCP list for every agy session on the PC, in
 `~/.gemini/config/mcp_config.json` (or packaged in plugins). It has no per-session MCP option,
-so Tessera cannot hand a panel its own server list the way it does for Claude and Codex.
+so TesaWorks cannot hand a panel its own server list the way it does for Claude and Codex.
 **Settings → Antigravity → MCP tools** therefore changes that global list, only when you press
 a button, and only through agy's own `agy mcp add` / `agy mcp remove`. Open agy sessions,
-including ones outside Tessera, pick the change up live.
+including ones outside TesaWorks, pick the change up live.
 
 - **Panel messaging.** Adds one stdio entry (`tessera-panels`; `tessera-preview-panels` for the
-  Preview build) that runs this Tessera executable with `--panel-mcp-bridge`. agy passes each
-  process's environment on to its stdio servers, and Tessera starts every Antigravity panel with
+  Preview build) that runs this TesaWorks executable with `--panel-mcp-bridge`. agy passes each
+  process's environment on to its stdio servers, and TesaWorks starts every Antigravity panel with
   that panel's loopback bus address and token, so the one global entry still acts as the right
-  panel. In an agy session Tessera did not start, the bridge is a valid server with no tools.
-  The bridge only ever talks to `127.0.0.1`. If Tessera is closed or restarted, tool calls fail
+  panel. In an agy session TesaWorks did not start, the bridge is a valid server with no tools.
+  The bridge only ever talks to `127.0.0.1`. If TesaWorks is closed or restarted, tool calls fail
   with a message telling the agent to have the panel restarted.
 - **Chat needs allow rules.** agy treats every MCP call as an action needing approval, and
   headless chat auto-denies those. The checkbox adds exactly three rules to `permissions.allow`
@@ -173,12 +173,12 @@ including ones outside Tessera, pick the change up live.
   `.../send_to_panel`, `.../read_panel`) and removes them when turned off; nothing else in that
   file is changed. agy matches `mcp(server/tool)` exactly, a bare `mcp(server)` does not work.
   Without the rules, terminal panels can still use the tools because agy asks you there.
-- **Your other MCP servers.** Servers enabled in Tessera's MCP manager and in Claude Code's user
+- **Your other MCP servers.** Servers enabled in TesaWorks's MCP manager and in Claude Code's user
   settings are listed with **Add to Antigravity**, which copies the command, arguments and
   environment (or URL and headers). Legacy SSE servers are listed but cannot be added: agy
   supports stdio and Streamable HTTP only. Tool calls from chat are auto-denied until you add
   your own `mcp(server/tool)` rules or use Allow everything; a terminal panel prompts instead.
-  Tessera does not write allow rules for servers other than its own.
+  TesaWorks does not write allow rules for servers other than its own.
 - Messages sent by an Antigravity agent are recorded in Activity as handoffs, linked to the
   turn that sent them and the turn they started.
 

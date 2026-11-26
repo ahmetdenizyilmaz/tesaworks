@@ -113,7 +113,7 @@ export function CodexSetup({ wizardId }: { wizardId: string }) {
           placeholder="Auto-detect Codex on PATH"
         />
         <p className="form-hint">
-          Use Retry after changing the path. Tessera reuses the CLI login.
+          Use Retry after changing the path. TesaWorks reuses the CLI login.
         </p>
       </details>
       {error && (

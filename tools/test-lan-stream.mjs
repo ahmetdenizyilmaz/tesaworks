@@ -110,7 +110,7 @@ try {
   await expect(codexTile.getByText('Earlier Codex answer')).toBeVisible();
   await codexTile.getByTitle('Show terminal').click();
   await viewer.evaluate(() => window.setStreamSupported(false));
-  await expect(tile.getByText('Update Tessera on the host PC',{exact:false})).toBeVisible();
+  await expect(tile.getByText('Update TesaWorks on the host PC',{exact:false})).toBeVisible();
   expect(await viewer.evaluate(() => window.calls.filter(c=>c.command==='lan_terminal_input'||c.command==='lan_send_panel'))).toEqual([]);
   expect(errors).toEqual([]);
   console.log('PASS history remains available, legacy hosts explain the update, and reading never sends input');

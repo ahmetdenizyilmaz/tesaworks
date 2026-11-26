@@ -15,24 +15,24 @@
 $ErrorActionPreference = 'Stop'
 
 $repo   = Split-Path -Parent $PSScriptRoot
-$source = Join-Path $repo 'src-tauri\target\release\tessera.exe'
-$dest   = (Join-Path $env:USERPROFILE 'Apps\Tessera')
-$target = Join-Path $dest 'Tessera.exe'
+$source = Join-Path $repo 'src-tauri\target\release\tesaworks.exe'
+$dest   = (Join-Path $env:USERPROFILE 'Apps\TesaWorks')
+$target = Join-Path $dest 'TesaWorks.exe'
 
 if (-not (Test-Path $source)) {
     throw "No release build found at $source. Build it first with: npx tauri build --config src-tauri/tauri.stable.conf.json"
 }
-if ((Get-Item -LiteralPath $source).VersionInfo.ProductName -eq 'Tessera Preview') {
-    throw 'Refusing to promote a preview build over stable Tessera. Use tools\promote-preview.ps1.'
+if ((Get-Item -LiteralPath $source).VersionInfo.ProductName -eq 'TesaWorks Preview') {
+    throw 'Refusing to promote a preview build over stable TesaWorks. Use tools\promote-preview.ps1.'
 }
 
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 
 # The stable app must not be running, or the copy is denied. Ask it to close
-# first: a normal exit lets Tessera stop its own agent processes. A force-stop
+# first: a normal exit lets TesaWorks stop its own agent processes. A force-stop
 # orphans them, and an orphaned Codex keeps its thread's writer lock, so every
 # Codex panel in the next launch fails with "already has an active writer".
-$running = Get-Process -Name 'Tessera','Claude GUI' -ErrorAction SilentlyContinue |
+$running = Get-Process -Name 'TesaWorks','Tessera','Claude GUI' -ErrorAction SilentlyContinue |
     Where-Object { $_.MainWindowHandle -ne 0 }
 if ($running) {
     Write-Host 'Stable app is running - closing it first.'
@@ -66,7 +66,7 @@ Copy-CodexTerminalRuntime $srcDir $dest
 
 # Install the CLI launchers into ~/.local/bin (already on PATH, where
 # `claude` lives) so they work from any directory:
-#   cgui          - open a Tessera tab in the current folder
+#   cgui          - open a TesaWorks tab in the current folder
 #   claude-or     - Claude Code via OpenRouter (reuses the key saved in the app)
 #   claude-local  - Claude Code via local Ollama
 #   tessera-key   - helper that reads a saved key from Windows Credential Manager
@@ -81,5 +81,13 @@ foreach ($tool in @('cgui.cmd', 'claude-or.cmd', 'claude-local.cmd', 'tessera-ke
 }
 
 $info = Get-Item $target
+$desktop = [Environment]::GetFolderPath('Desktop')
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut((Join-Path $desktop 'TesaWorks.lnk'))
+$shortcut.TargetPath = $target
+$shortcut.WorkingDirectory = $dest
+$shortcut.IconLocation = "$target,0"
+$shortcut.Description = 'TesaWorks - desktop workspace for AI agents, terminals, and apps'
+$shortcut.Save()
 Write-Host ("Promoted: {0:N0} MB, built {1}" -f ($info.Length / 1MB), $info.LastWriteTime)
-Write-Host "Launch it from the 'Tessera' desktop shortcut."
+Write-Host "Launch it from the 'TesaWorks' desktop shortcut."

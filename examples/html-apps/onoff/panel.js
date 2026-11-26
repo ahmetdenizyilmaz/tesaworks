@@ -1,4 +1,4 @@
-// Tessera panel controls and persistence. MIT; see LICENSE.txt.
+// TesaWorks panel controls and persistence. MIT; see LICENSE.txt.
 import {clearKeys} from './src/keys.js';
 import {setAudio, playMusic} from './src/sound.js';
 

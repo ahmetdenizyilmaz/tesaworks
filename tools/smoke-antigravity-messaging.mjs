@@ -1,4 +1,4 @@
-// Opt-in LIVE check, PREVIEW build only: an Antigravity chat agent uses Tessera's
+// Opt-in LIVE check, PREVIEW build only: an Antigravity chat agent uses TesaWorks's
 // panel tools (through the stdio bridge in this executable) to message another
 // panel, and Activity links the handoff. Real agy, a few small model turns.
 // It registers the Preview's bridge in agy's global MCP list and removes it again.
@@ -10,9 +10,9 @@ const [endpoint, project, model = 'gemini-3.8-flash-low'] = process.argv.slice(2
 if (!endpoint || !project) throw new Error('Provide the preview CDP endpoint and a scratch project folder.');
 const browser = await chromium.connectOverCDP(endpoint);
 const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().includes('tauri.localhost'));
-if (!page) throw new Error('No Tessera WebView found.');
+if (!page) throw new Error('No TesaWorks WebView found.');
 const invoke = (command, args) => page.evaluate(([command, args]) => window.__TAURI_INTERNALS__.invoke(command, args), [command, args]);
-if (await invoke('plugin:app|name') !== 'Tessera Preview') { await browser.close(); throw new Error('Only Tessera Preview may be used for this test.'); }
+if (await invoke('plugin:app|name') !== 'TesaWorks Preview') { await browser.close(); throw new Error('Only TesaWorks Preview may be used for this test.'); }
 page.setDefaultTimeout(30000);
 const suffix = randomUUID().slice(0, 8);
 const names = [`Agy Sender ${suffix}`, `Agy Receiver ${suffix}`];

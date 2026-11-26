@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Keyboard, Search, X } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-shell';
 import { BUILD_LABEL, buildDateLabel } from '../../lib/buildInfo';
-import { TesseraIcon } from '../icons/TesseraIcon';
+import { AppIcon } from '../icons/AppIcon';
 import './about.css';
 
 interface AboutDialogProps { isOpen: boolean; onClose: () => void }
@@ -42,7 +42,7 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => 
       e.stopPropagation();if(e.key==='Escape'){e.preventDefault();onClose();}
       if(e.key==='Tab'){const items=[...e.currentTarget.querySelectorAll<HTMLElement>('button,input,a')];const first=items[0],last=items.at(-1);if(e.shiftKey&&(document.activeElement===first||document.activeElement===ref.current)){e.preventDefault();last?.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===ref.current)){e.preventDefault();first?.focus();}}
     }}>
-      <header><div className="about-brand"><TesseraIcon size={48} /><div><span className="about-eyebrow">Your work, together</span><h2 id="about-title">Tessera</h2></div></div><button type="button" className="about-close" aria-label="Close About" onClick={onClose}><X size={19}/></button></header>
+      <header><div className="about-brand"><AppIcon size={48} /><div><span className="about-eyebrow">Your work, together</span><h2 id="about-title">TesaWorks</h2></div></div><button type="button" className="about-close" aria-label="Close About" onClick={onClose}><X size={19}/></button></header>
       <div className="about-content">
         <div className="about-build"><span>{BUILD_LABEL}</span><small>Built {buildDateLabel()}</small></div>
         <p className="about-description">AI agents, terminals, and apps in one flexible workspace. Use Claude Code, Codex, OpenCode, Antigravity, cloud models, and local models side by side. Arrange panels and keep your conversations together.</p>

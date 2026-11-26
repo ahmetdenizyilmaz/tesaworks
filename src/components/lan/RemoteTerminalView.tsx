@@ -173,7 +173,7 @@ export function RemoteTerminalView({ deviceId, panelId, connected, inputSupporte
         const term = terminal.current;
         if (cancelled || !term) return;
         if (snapshot?.kind !== 'terminal' && snapshot?.kind !== 'terminalDelta') {
-          throw new Error('Update Tessera on the host computer to share terminal screens.');
+          throw new Error('Update TesaWorks on the host computer to share terminal screens.');
         }
         if (typeof snapshot.data !== 'string' || !Number.isInteger(snapshot.cols) || !Number.isInteger(snapshot.rows)
           || snapshot.cols < 2 || snapshot.rows < 1 || snapshot.cols > 4096 || snapshot.rows > 4096) {
@@ -231,7 +231,7 @@ export function RemoteTerminalView({ deviceId, panelId, connected, inputSupporte
         <div ref={container} style={{ width: '100%', height: '100%' }} />
       </div>
       {connected && registryReady && focused && !streamSupported && <div role="status" className="remote-terminal-notice">
-        Update Tessera on the host PC for a shared terminal that fits this panel.
+        Update TesaWorks on the host PC for a shared terminal that fits this panel.
         <button className="btn btn-secondary" onClick={onHistory}>Open conversation history</button>
       </div>}
       {connected && focused && streamSupported && !controlling && <div role="status" className="remote-terminal-notice">
@@ -241,7 +241,7 @@ export function RemoteTerminalView({ deviceId, panelId, connected, inputSupporte
         Checking terminal access with the host…
       </div>}
       {connected && registryReady && !inputSupported && <div style={{ padding: 8, color: 'var(--text-muted)', fontSize: 12 }}>
-        Read-only. This host has not enabled direct terminal typing. Check that both computers are running the latest Tessera build.
+        Read-only. This host has not enabled direct terminal typing. Check that both computers are running the latest TesaWorks build.
       </div>}
       {error && <div role="alert" style={{ padding: 10, color: '#ff6b6b', fontSize: 12 }}>{error}</div>}
       {inputError && <div role="alert" style={{ padding: 10, color: '#ff6b6b', fontSize: 12 }}>{inputError}</div>}

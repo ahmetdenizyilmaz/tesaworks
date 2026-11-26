@@ -1,4 +1,4 @@
-// Adapted for Tessera on 2026-10-14; see UPSTREAM.json.
+// Adapted for TesaWorks on 2026-10-14; see UPSTREAM.json.
 import {installPanel} from './panel.js'
 import {onPress, upKey} from './src/keys.js'
 import levels from './src/levels.js'

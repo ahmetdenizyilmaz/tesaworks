@@ -49,7 +49,7 @@ export function RemotePanel({ instanceId }: { instanceId: string }) {
           onPointerDown={event => event.stopPropagation()} aria-label="Close remote panel locally" title="Close locally (keeps running on host)"><X size={13} /></button>
       </div>
     </div>
-    {!peer.connected && <div className="remote-terminal-notice">{peer.name} is offline. Tessera will reconnect automatically when both computers are available.</div>}
+    {!peer.connected && <div className="remote-terminal-notice">{peer.name} is offline. TesaWorks will reconnect automatically when both computers are available.</div>}
     {isTerminal && !history ? <RemoteTerminalView deviceId={parsed.deviceId} panelId={parsed.panelId} connected={peer.connected}
       inputSupported={panel.terminalInput === true} streamSupported={panel.terminalStream === true}
       registryReady={peer.registryReady !== false} refreshKey={refreshKey} focused={focused} onHistory={() => setHistory(true)} />

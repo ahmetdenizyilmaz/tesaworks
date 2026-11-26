@@ -5,7 +5,7 @@ import { createPluginPanel } from '../../lib/newSessionActions';
 import { AddonManager } from '../plugins/AddonManager';
 import { PluginIcon } from '../icons/PluginIcon';
 import { webAppIcon } from '../../lib/webApps';
-import { TesseraIcon } from '../icons/TesseraIcon';
+import { AppIcon } from '../icons/AppIcon';
 
 interface MenuBarProps {
   onNewInstance: () => void;
@@ -116,7 +116,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
   const helpItems: MenuEntry[] = [
     { label: 'Keyboard Shortcuts', action: onAbout },
-    { label: 'About Tessera', action: onAbout },
+    { label: 'About TesaWorks', action: onAbout },
   ];
 
   const menus: { label: string; key: string; items: MenuEntry[] }[] = [
@@ -156,7 +156,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
   return (
     <div className="menu-bar" ref={barRef}>
-      <span className="menu-bar-logo"><TesseraIcon size={19} />Tessera</span>
+      <span className="menu-bar-logo"><AppIcon size={19} />TesaWorks</span>
 
       <div className="menu-bar-menus">
         {menus.map((menu) => (

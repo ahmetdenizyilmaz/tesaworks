@@ -414,7 +414,7 @@ pub async fn configure(
         "thread/resume"
     } else {
         if config.terminal {
-            // Native resume and Tessera's transcript reader use the legacy
+            // Native resume and TesaWorks's transcript reader use the legacy
             // history contract. Do not migrate existing saved conversations.
             params["historyMode"] = json!("legacy");
         }
@@ -697,7 +697,7 @@ pub async fn codex_terminal_spawn(
     ] {
         cmd.env_remove(key);
     }
-    // Reopening Tessera restores the conversation, not permission to restart
+    // Reopening TesaWorks restores the conversation, not permission to restart
     // a stopped goal. Dismiss only the known startup dialog with Escape.
     let quiet_goal_resume = quiet_goal_resume(&c, &sid).await;
     crate::pty::manager::spawn_prepared(id, cmd, cols, rows, &app, &pty, quiet_goal_resume)

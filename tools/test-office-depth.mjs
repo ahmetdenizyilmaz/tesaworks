@@ -1,4 +1,4 @@
-// Real Pixi renderer, synthetic furniture/workers; no running Tessera touched.
+// Real Pixi renderer, synthetic furniture/workers; no running TesaWorks touched.
 import { chromium, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 const browser = await chromium.launch({ channel: 'msedge', headless: true });

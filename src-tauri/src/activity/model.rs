@@ -207,7 +207,7 @@ pub fn text_content(value: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// A trace is transport metadata added by Tessera, not inferred from agent prose.
+/// A trace is transport metadata added by TesaWorks, not inferred from agent prose.
 pub fn trace_message(text: &str) -> Option<(String, String)> {
     let header = text.lines().next()?;
     if !header.starts_with("[panel-message from ") {

@@ -51,7 +51,7 @@ export function NetworkSettings() {
           Share on local network
         </label>
         <p className="form-hint">
-          Lets other computers on the same private subnet send connection requests. Every request has to be approved here before anything is shared. Tessera does not use an internet relay or open router ports.
+          Lets other computers on the same private subnet send connection requests. Every request has to be approved here before anything is shared. TesaWorks does not use an internet relay or open router ports.
         </p>
         {status.sharing && status.listenError && (
           <div role="alert" style={{ color: 'var(--error, #ff6b6b)', fontSize: 12, lineHeight: 1.5 }}>
@@ -161,7 +161,7 @@ export function NetworkSettings() {
       {(error || globalError) && <div style={{ color: '#ff6b6b', fontSize: 11 }}>{error || globalError}</div>}
       <p className="form-hint">
         Closing a remote panel or group hides it only on this computer; the host keeps running. Restore closed groups and panels above to show them again.
-        Windows may ask once for firewall access. Allow Tessera on Private networks only. A paired computer can view your panels and send chat messages. Its user can type directly into running terminals, including commands and permission prompts. Pair only trusted computers; disconnect or forget a peer to revoke access.
+        Windows may ask once for firewall access. Allow TesaWorks on Private networks only. A paired computer can view your panels and send chat messages. Its user can type directly into running terminals, including commands and permission prompts. Pair only trusted computers; disconnect or forget a peer to revoke access.
       </p>
     </div>
   );

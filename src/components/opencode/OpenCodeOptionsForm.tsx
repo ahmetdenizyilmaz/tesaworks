@@ -101,7 +101,7 @@ export function OpenCodeOptionsForm({ value, onChange, disabled = false }: {
       </div></label>
       <button type="button" className="btn btn-secondary" onClick={() => void checkCli()} disabled={checking}>{checking ? 'Checking…' : 'Check OpenCode CLI'}</button>
       {cli && <p role="status" className="opencode-hint">{cli}</p>}
-      <p className="opencode-hint">Install separately with <code>npm install -g opencode-ai</code>, then Check. Tested with OpenCode 1.18.32. Tessera does not alter Claude Code or global OpenCode settings.</p>
+      <p className="opencode-hint">Install separately with <code>npm install -g opencode-ai</code>, then Check. Tested with OpenCode 1.18.32. TesaWorks does not alter Claude Code or global OpenCode settings.</p>
       <label className="form-group"><span className="form-label">Additional instructions</span><textarea className="form-textarea" rows={3} value={value.instructions} onChange={e => patch({ instructions: e.target.value })} /></label>
       <label className="form-checkbox-label"><input type="checkbox" checked={value.projectConfig} onChange={e => patch({ projectConfig: e.target.checked })} /> Load trusted project OpenCode configuration and plugins</label>
       <p className="opencode-hint">Off by default. Enabling project configuration can load code, MCP servers, and extra instructions from the project. Only enable for projects you trust.</p>

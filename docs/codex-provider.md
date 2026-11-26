@@ -1,21 +1,21 @@
 # Codex provider preview
 
-Tessera can run Claude Code and Codex together. Codex is a separate coding-agent
+TesaWorks can run Claude Code and Codex together. Codex is a separate coding-agent
 provider in the existing new-session wizard; the OpenAI API chat option continues
 to be a plain API chat. Existing workspaces with no provider field still use Claude.
 
 ## Using it
 
-1. Open **Tessera Preview** and click **+**.
+1. Open **TesaWorks Preview** and click **+**.
 2. Choose **Chat** or **Terminal**, then **Codex · CLI login**.
-3. Choose a model, reasoning effort, and project folder. Tessera discovers the
+3. Choose a model, reasoning effort, and project folder. TesaWorks discovers the
    models available to the installed CLI account instead of hardcoding a model list.
 4. Choose permissions, or keep your saved default. **Auto-review** lets Codex
    review requests for additional access automatically. **Project edits** asks
    you for those approvals; read-only and explicit full access are also available.
 5. Click **Add Codex panel**, or browse existing Codex conversations and resume one.
 
-Tessera uses the existing Codex CLI login and Codex conversation storage. It does
+TesaWorks uses the existing Codex CLI login and Codex conversation storage. It does
 not copy authentication tokens, start a second login flow, or require an API key.
 If detection fails, install the CLI, run `codex login` in a normal terminal, then
 click **Retry**. An executable-path override is available for nonstandard installs.
@@ -34,7 +34,7 @@ Existing panels retain their saved policy, including older workspaces that used
 human approvals. Open a panel's **Panel controls → Codex permissions** to change
 it while idle. This reconnects the same conversation and saves the selected mode;
 finish or cancel a pending turn first. Claude permission defaults are separate.
-Tessera passes these choices to Codex and does not automatically click approval cards.
+TesaWorks passes these choices to Codex and does not automatically click approval cards.
 
 Native `/permissions` changes are synchronized back to the panel's saved policy
 through Codex's `thread/settings/updated` notifications, including replay after a
@@ -43,7 +43,7 @@ in an active turn. Finish or cancel that request before reconnecting the panel.
 
 The app-server connection opts into `experimentalApi` because Codex 0.154.0 gates
 these settings notifications behind that capability. Previously the native menu
-changed to Full Access while Tessera received no event and saved the old
+changed to Full Access while TesaWorks received no event and saved the old
 Ask-for-approval policy; restarting restored that older policy. Two subscribed
 connections to the same live server reproduced the difference: the stable-only
 connection received no policy events, while the opted-in connection received both
@@ -85,11 +85,11 @@ the input again in both Claude and Codex terminals. Automatic terminal replies
 and history-scrolling shortcuts leave the reading position intact.
 
 A **new terminal conversation opens directly in the native Codex TUI**, without
-a first message in Tessera's chat composer. For fresh terminals only, Tessera
+a first message in TesaWorks's chat composer. For fresh terminals only, TesaWorks
 selects legacy history and calls Codex's official `thread/name/set` API to persist
 the empty conversation metadata. It verifies that the same thread can be read,
 then attaches the TUI to that exact ID. No artificial bootstrap prompt is sent,
-and Tessera does not write Codex's private history format for this startup path.
+and TesaWorks does not write Codex's private history format for this startup path.
 Existing saved conversations keep their normal resume path. Change models and
 reasoning effort inside the native terminal once it is attached.
 
@@ -141,7 +141,7 @@ the existing approval and delivery rules. Restart an existing panel to reload it
 MCP descriptions after an app update.
 
 Codex delivery goes through the structured app-server turn API, including for a
-terminal panel. This gives Tessera completion/interruption events and lets a hidden
+terminal panel. This gives TesaWorks completion/interruption events and lets a hidden
 group receive messages without relying on terminal keystrokes. Claude keeps its
 existing chat and terminal delivery paths. A terminal Claude panel still has the
 existing best-effort reply detection limitation.
@@ -162,7 +162,7 @@ are bound to the current panel process and are cancelled when it closes.
 `list_panels.queued_messages` reports the waiting Codex message count. Cyclic
 `wait_for_reply` calls fall back to nonblocking delivery to avoid deadlocks.
 Reply waits end on completion, interruption, process exit, pending user input, or
-timeout. Enabled Tessera MCP servers are translated into per-panel Codex overrides;
+timeout. Enabled TesaWorks MCP servers are translated into per-panel Codex overrides;
 global `~/.codex/config.toml` is not rewritten. Legacy SSE servers and unsupported
 server names produce an explicit configuration error.
 
@@ -170,16 +170,16 @@ server names produce an explicit configuration error.
 
 | Data or component | Stable | Preview |
 | --- | --- | --- |
-| Installed executable | `~/Apps/Tessera/Tessera.exe` | `~/Apps/Tessera-Preview/Tessera Preview.exe` |
-| Desktop shortcut | Tessera | Tessera Preview |
+| Installed executable | `~/Apps/TesaWorks/TesaWorks.exe` | `~/Apps/TesaWorks-Preview/TesaWorks Preview.exe` |
+| Desktop shortcut | TesaWorks | TesaWorks Preview |
 | Tauri identifier / WebView storage | `com.tessera.app` | `com.tessera.preview` |
 | Database, MCP files, runtime files | `~/.tessera` | `~/.tessera-preview` |
 | Keyring service suffix | unchanged | `-preview` |
 | Claude and Codex CLI accounts/history | existing CLI locations | same existing CLI locations |
 
-The preview has its own Tessera workspace and settings. CLI accounts and history
+The preview has its own TesaWorks workspace and settings. CLI accounts and history
 are shared intentionally so existing conversations can be resumed. Do not continue
-the same conversation concurrently in another app; Tessera prevents duplicate
+the same conversation concurrently in another app; TesaWorks prevents duplicate
 threads within its own window and marks externally active history entries when
 Codex reports that status.
 
@@ -203,7 +203,7 @@ The separate `resumable` flag records saved empty terminal metadata, without
 pretending that a first turn exists. Failed terminal preparation shows a retry
 state, never a temporary chat composer or an automatically substituted thread.
 Existing missing-rollout errors show recovery choices: retry the same ID, find a
-saved conversation, or explicitly start a new conversation. Tessera does not
+saved conversation, or explicitly start a new conversation. TesaWorks does not
 silently substitute another thread when a saved transcript is unavailable.
 
 ## Build and test
@@ -246,7 +246,7 @@ does this only for app executables.
 Build the preview with **both** the preview Tauri configuration and Cargo feature,
 as the `build:preview` script does. The configuration isolates WebView data and
 app identity; the feature isolates the database and keyring. `promote-preview.ps1`
-checks the binary identity and never stops or replaces stable Tessera. The stable
+checks the binary identity and never stops or replaces stable TesaWorks. The stable
 promotion script rejects preview binaries. No automatic updater, stable shortcut,
 or `cgui` launcher is changed by preview installation.
 
@@ -256,7 +256,7 @@ and its follow-up fixes are merged into the default `master` branch. Preview and
 stable builds still have separate app identities and state; returning to the
 stable installed app requires no Git operation.
 
-Panel messaging runs inside Tessera's Rust backend; its complete server source
+Panel messaging runs inside TesaWorks's Rust backend; its complete server source
 and bundled Claude instructions are in this repository. It needs no separate
 MCP process or repository. User-configured MCP servers are optional. Codex uses
 the installed Codex CLI and existing login, rather than a custom local Codex MCP.
@@ -291,7 +291,7 @@ test covers stdio and authenticated WebSockets, real model output, exact-ID resu
 and process teardown.
 
 The cursor investigation captured output from the installed Codex 0.154.0 through
-Windows ConPTY and replayed Tessera's 5 ms batches in real xterm. The replay
+Windows ConPTY and replayed TesaWorks's 5 ms batches in real xterm. The replay
 reproduced 12 visible caret positions in the transcript; the guard suppressed all
 12 while keeping the caret at the input. This is the same class of transient
 Windows redraw problem described in [Codex issue #39710](https://github.com/openai/codex/issues/39710).

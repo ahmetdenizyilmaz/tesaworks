@@ -1,11 +1,11 @@
 ---
 name: panel-messaging
-description: Message or read other Claude and Codex sessions in Tessera. Use when the user says send, tell, ask, message, or forward to another panel, session, subwindow, sub-window, pane, tab, chat, conversation, other agent, or "the other one"; also when another open session has relevant project context.
+description: Message or read other Claude and Codex sessions in TesaWorks. Use when the user says send, tell, ask, message, or forward to another panel, session, subwindow, sub-window, pane, tab, chat, conversation, other agent, or "the other one"; also when another open session has relevant project context.
 ---
 
 # Messaging other panels
 
-You are one of several Claude or Codex sessions running side by side in a Tessera
+You are one of several Claude or Codex sessions running side by side in a TesaWorks
 window. Each panel is a separate conversation with its own working directory,
 its own history, and its own model. They cannot see each other's context.
 
@@ -13,7 +13,7 @@ its own history, and its own model. They cannot see each other's context.
 agent are equivalent names for these open destinations.** The user does not need
 to say "panel" or know the tool names. "Send the other session this message",
 "tell the backend subwindow", "ask the other tab", and "message the other one"
-all call for the tools below. This refers to open Tessera conversations, including
+all call for the tools below. This refers to open TesaWorks conversations, including
 those inside groups, not closed CLI history or unrelated operating-system windows.
 
 Three tools connect you to them:

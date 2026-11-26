@@ -1,4 +1,4 @@
-/* Tessera adapter for Jake Gordon's MIT-licensed Breakout. No external assets. */
+/* TesaWorks adapter for Jake Gordon's MIT-licensed Breakout. No external assets. */
 (async () => {
   const info = window.Tessera ? await Tessera.ready : { instanceId:'standalone' };
   const prefix = 'tessera-breakout:', stateKey = prefix + 'board:' + info.instanceId;

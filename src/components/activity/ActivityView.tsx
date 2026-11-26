@@ -102,7 +102,7 @@ export default function ActivityView() {
   const exportRecords = async () => {
     setExporting(true);
     try {
-      const path = await save({ defaultPath: `tessera-activity-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'Activity JSON', extensions: ['json'] }] });
+      const path = await save({ defaultPath: `tesaworks-activity-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'Activity JSON', extensions: ['json'] }] });
       if (path) await writeTextFile(path, JSON.stringify({ exportedAt: new Date().toISOString(), scope: 'Loaded, filtered records; usage totals exclude handoffs', records: filtered }, null, 2));
     } catch (err) { setError(String(err)); }
     finally { setExporting(false); }
@@ -142,7 +142,7 @@ export default function ActivityView() {
     <footer className="activity-footer"><div className="activity-legend"><span><i className="activity-token--input" />Input</span><span><i className="activity-token--cacheRead" />Cache read</span><span><i className="activity-token--cacheWrite" />Cache write</span><span><i className="activity-token--output" />Output</span></div>
       <span>{filtered.length} loaded records{hasMore ? ' · more available' : ''}</span>{hasMore && <button disabled={loading} onClick={() => void loadOlder()}><ArrowDown size={12} />Load older</button>}
     </footer>
-    <p className="activity-coverage">Claude and Codex panels, plus Antigravity chat panels on this PC. Open Claude transcripts are imported; Codex and Antigravity turns are recorded while Tessera runs. Remote usage and internal subagents are not included; handoffs never add tokens twice.</p>
+    <p className="activity-coverage">Claude and Codex panels, plus Antigravity chat panels on this PC. Open Claude transcripts are imported; Codex and Antigravity turns are recorded while TesaWorks runs. Remote usage and internal subagents are not included; handoffs never add tokens twice.</p>
   </section>;
   return expanded ? createPortal(<div className="activity-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setExpanded(false); }}>{view}</div>, document.body) : view;
 }

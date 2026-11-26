@@ -1,10 +1,10 @@
-# Read an API key that Tessera saved in the Windows Credential Manager, so
+# Read an API key that TesaWorks saved in the Windows Credential Manager, so
 # terminal launchers reuse the key you entered once in the app.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tessera-key.ps1 openrouter
 #
 # Prints the key to stdout, or nothing (exit 1) when it isn't stored.
-# Tessera uses keyring-rs with service "tessera-llm"; on Windows that lands as
+# TesaWorks uses keyring-rs with service "tessera-llm"; on Windows that lands as
 # target "<provider>.tessera-llm" with the secret blob in UTF-16LE.
 param([Parameter(Mandatory = $true)][string]$Provider)
 

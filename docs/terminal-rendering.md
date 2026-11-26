@@ -7,7 +7,7 @@ scroll intent and component remounts. Claude uses the same `XTermView` integrati
 
 ## Findings
 
-1. Tessera used xterm 5.5, which ignores DEC synchronized output mode (2026).
+1. TesaWorks used xterm 5.5, which ignores DEC synchronized output mode (2026).
    A local capture from Codex 0.154.0 through Windows ConPTY contained 203 begin/end
    pairs in 921 chunks. A controlled browser comparison painted an intermediate
    frame with 5.5; xterm 6.0 painted zero intermediate frames and one completed
@@ -118,7 +118,7 @@ This verifies the application handoff, not browser startup or website load time.
 
 The erase/replay boundary handling is still needed with stable xterm 6.0:
 [upstream PR #6081](https://github.com/xtermjs/xterm.js/pull/6081) fixes a remaining
-ED3/user-scroll interaction after that release. Tessera uses public APIs to
+ED3/user-scroll interaction after that release. TesaWorks uses public APIs to
 restore intent at this boundary. It does not ship an xterm fork or use private
 scroll state. Real Codex/ConPTY captures also contain cursor moves outside
 synchronized blocks, so the renderer upgrade alone is not a claim that every

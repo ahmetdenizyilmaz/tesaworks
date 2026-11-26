@@ -365,13 +365,13 @@ export default function NewSessionWizard({ instanceId }: NewSessionWizardProps) 
             type="button"
             className={`panel-view-option${s.lanMode ? ' panel-view-option--active' : ''}`}
             onClick={() => s.set({ lanMode: true, panelView: null, route: null, routeModel: '', keyEntryFor: null })}
-            title="Connect to another Tessera computer on your local network"
+            title="Connect to another TesaWorks computer on your local network"
           >
             <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 52 }}>
               <Monitor size={30} strokeWidth={1.5} />
             </span>
             <span className="panel-view-option__label">Local PC</span>
-            <span className="panel-view-option__hint">Another Tessera computer's panels as a subgroup</span>
+            <span className="panel-view-option__hint">Another TesaWorks computer's panels as a subgroup</span>
           </button>}
         </div>
       </div>

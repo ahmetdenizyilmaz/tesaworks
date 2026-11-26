@@ -4,7 +4,7 @@
 //! (or plugins). Everything here is an explicit user action from Settings:
 //! servers are added and removed with agy's own `agy mcp add|remove`, and the
 //! only other file touched is the `permissions.allow` list in agy's settings,
-//! and only for Tessera's own three panel tools.
+//! and only for TesaWorks's own three panel tools.
 use super::executable;
 use crate::panelbus::bridge;
 use serde_json::{json, Map, Value};
@@ -52,7 +52,7 @@ pub fn panel_env(app: &AppHandle, id: &str) -> Vec<(String, String)> {
 }
 
 /// `agy mcp add` arguments for one server in Claude's `mcpServers` shape
-/// (also what Tessera's MCP manager produces).
+/// (also what TesaWorks's MCP manager produces).
 pub fn add_args(name: &str, server: &Value) -> Result<Vec<String>, String> {
     if name.is_empty() || name.starts_with('-') || !name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)) {
         return Err(format!("\"{name}\" is not a usable server name for agy (letters, digits, - _ . only)."));
@@ -115,12 +115,12 @@ fn set_panel_rules(allow: bool) -> Result<(), String> {
         .map_err(|e| format!("Cannot update agy's settings.json: {e}"))
 }
 
-/// Servers the user already has elsewhere, in Claude's shape. Tessera's own list wins on a name clash.
+/// Servers the user already has elsewhere, in Claude's shape. TesaWorks's own list wins on a name clash.
 fn candidates(db: &crate::db::Database) -> Vec<(String, &'static str, Value)> {
     let mut found: Vec<(String, &'static str, Value)> = crate::mcp::config::enabled_servers_json(db)
         .unwrap_or_default()
         .into_iter()
-        .map(|(name, server)| (name, "Tessera MCP manager", server))
+        .map(|(name, server)| (name, "TesaWorks MCP manager", server))
         .collect();
     let claude = dirs::home_dir().map(|home| read_json(&home.join(".claude.json"))).unwrap_or(Value::Null);
     for (name, server) in claude["mcpServers"].as_object().cloned().unwrap_or_else(Map::new) {
@@ -178,7 +178,7 @@ async fn agy(executable_path: &str, args: Vec<String>) -> Result<String, String>
     super::run(&executable, &args, 30).await
 }
 
-/// Register (or remove) Tessera's panel tools in agy, and optionally the rules
+/// Register (or remove) TesaWorks's panel tools in agy, and optionally the rules
 /// that let chat panels call them without a prompt they could never show.
 #[tauri::command]
 pub async fn antigravity_mcp_panel_tools(executable_path: String, enable: bool, allow_in_chat: bool) -> Result<(), String> {
@@ -221,8 +221,8 @@ mod tests {
         let http = json!({"type":"http","url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer T"}});
         assert_eq!(add_args("remote", &http).unwrap(), ["mcp", "add", "--header", "Authorization: Bearer T", "--type", "http", "remote", "https://mcp.example.com/mcp"]);
         // The bridge entry: a flag-like argument must stay an argument of the command.
-        let bridge = json!({"command":"C:\\Apps\\Tessera\\Tessera.exe","args":[bridge::FLAG]});
-        assert_eq!(add_args("tessera-panels", &bridge).unwrap(), ["mcp", "add", "tessera-panels", "--", "C:\\Apps\\Tessera\\Tessera.exe", "--panel-mcp-bridge"]);
+        let bridge = json!({"command":"C:\\Apps\\TesaWorks\\TesaWorks.exe","args":[bridge::FLAG]});
+        assert_eq!(add_args("tessera-panels", &bridge).unwrap(), ["mcp", "add", "tessera-panels", "--", "C:\\Apps\\TesaWorks\\TesaWorks.exe", "--panel-mcp-bridge"]);
         assert!(add_args("old", &json!({"type":"sse","url":"https://x/sse"})).unwrap_err().contains("legacy SSE"));
         assert!(add_args("--header", &stdio).is_err());
         assert!(add_args("bad name", &stdio).is_err());

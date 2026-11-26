@@ -108,7 +108,7 @@ try {
 
   const stable = await terminalState(viewer, 'host-codex');
   oldHost = true;
-  await expect(viewer.getByText('Update Tessera on the host computer to share terminal screens.', { exact: false }).first()).toBeVisible();
+  await expect(viewer.getByText('Update TesaWorks on the host computer to share terminal screens.', { exact: false }).first()).toBeVisible();
   expect(await terminalState(viewer, 'host-codex')).toEqual(stable);
   oldHost = false;
   snapshotOverride = { kind: 'terminal', cols: 0, rows: 40, data: '' };

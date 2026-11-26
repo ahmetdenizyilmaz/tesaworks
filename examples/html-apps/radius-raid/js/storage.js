@@ -1,4 +1,4 @@
-// Tessera adaptation, 2026-10-14. MIT; see LICENSE.txt.
+// TesaWorks adaptation, 2026-10-14. MIT; see LICENSE.txt.
 $.storageKey = 'tessera-radius-raid-stats-v1';
 $.readStorage = function () {
   let saved;

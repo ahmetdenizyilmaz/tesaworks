@@ -1,15 +1,15 @@
 [package]
-name = "tessera"
+name = "tesaworks"
 description = "One workspace for AI agents, terminals, and apps"
-version = "0.4.5"
+version = "0.4.6"
 edition = "2021"
 
 [lib]
-name = "tessera_lib"
+name = "tesaworks_lib"
 crate-type = ["lib"]
 
 [[bin]]
-name = "tessera"
+name = "tesaworks"
 path = "src/main.rs"
 
 [features]

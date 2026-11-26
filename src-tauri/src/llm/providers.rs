@@ -48,8 +48,8 @@ pub fn build_request(
             let mut req = client.post(&url).json(&body);
             if provider == "openrouter" {
                 req = req
-                    .header("HTTP-Referer", "https://github.com/ahmetdenizyilmaz/tessera")
-                    .header("X-Title", "Tessera");
+                    .header("HTTP-Referer", "https://github.com/ahmetdenizyilmaz/tesaworks")
+                    .header("X-Title", "TesaWorks");
             }
             if let Some(key) = api_key {
                 req = req.bearer_auth(key);

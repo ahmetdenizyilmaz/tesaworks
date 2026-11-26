@@ -27,7 +27,7 @@ export function BackgroundEditor({ value, onChange, disabled = false }: { value:
         <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden aria-label="Choose background image" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;setBusy(true);setError('');try{const image=await importBackgroundImage(file);onChange({...value,...image,mode:'image'});}catch(error){setError(String(error instanceof Error?error.message:error));}finally{setBusy(false);}}}/>
         <div className="background-fit" role="group" aria-label="Image fit">{FITS.map(fit=><button type="button" key={fit.value} title={fit.hint} aria-pressed={value.fit===fit.value} onClick={()=>update({fit:fit.value})}>{fit.label}</button>)}</div>
         <label className="background-dim">Dim image<span>{value.dim}%</span><input type="range" min="0" max="85" step="5" value={value.dim} onChange={e=>update({dim:Number(e.target.value)})}/></label>
-        <p className="background-help">Images are copied into Tessera’s local storage. Moving the original file won’t affect your background.</p>
+        <p className="background-help">Images are copied into TesaWorks’s local storage. Moving the original file won’t affect your background.</p>
       </>}
     </fieldset>
     {(error || image?.error) && <p className="background-error" role="alert">{error || image?.error}</p>}

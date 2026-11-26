@@ -107,8 +107,8 @@ requires_openai_auth = false
 
     if let Some(status) = goal_status {
         let objective = if status == "blocked" {
-            "Tessera isolated startup fixture. Preserve this stopped goal while restoring its conversation. Do not send a model turn or change its state. ".repeat(5)
-        } else { "Tessera isolated startup fixture".into() };
+            "TesaWorks isolated startup fixture. Preserve this stopped goal while restoring its conversation. Do not send a model turn or change its state. ".repeat(5)
+        } else { "TesaWorks isolated startup fixture".into() };
         client.call("thread/goal/set", json!({
             "threadId":sid, "objective":objective,
             "status":status, "origin":"user"
@@ -244,7 +244,7 @@ requires_openai_auth = false
     drop(pair.master);
     client.stop();
 
-    // Reopening Tessera must find the same empty rollout, not make a new one.
+    // Reopening TesaWorks must find the same empty rollout, not make a new one.
     let resumed = Client::spawn(
         "startup-reopen",
         executable::resolve(Some(&path)).unwrap(),

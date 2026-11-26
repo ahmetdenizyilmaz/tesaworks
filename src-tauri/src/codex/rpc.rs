@@ -212,10 +212,10 @@ impl Client {
             });
         }
         if let Err(e) = client.call("initialize", json!({
-            "clientInfo": {"name":"tessera","title":"Tessera","version":env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name":"tessera","title":"TesaWorks","version":env!("CARGO_PKG_VERSION")},
             // Native /permissions uses thread/settings/updated. Codex gates
             // that notification behind experimentalApi; without this the TUI
-            // changes policy but Tessera silently saves the old one on close.
+            // changes policy but TesaWorks silently saves the old one on close.
             "capabilities": {"experimentalApi":true,"requestAttestation":false}
         })).await {
             client.stop(); return Err(format!("Codex initialization failed: {e}"));
@@ -282,14 +282,14 @@ impl Client {
                 .is_some_and(|own| own != thread)
             {
                 if value.get("id").is_some() {
-                    let _ = self.notify(json!({"id":value["id"],"error":{"code":-32600,"message":"Approval belongs to another thread; Tessera did not grant it"}}));
+                    let _ = self.notify(json!({"id":value["id"],"error":{"code":-32600,"message":"Approval belongs to another thread; TesaWorks did not grant it"}}));
                 }
                 return;
             }
         }
         if value.get("id").is_some() {
             if !super::supported_request(method) {
-                let _ = self.notify(json!({"id":value["id"],"error":{"code":-32601,"message":"This request is not supported by Tessera"}}));
+                let _ = self.notify(json!({"id":value["id"],"error":{"code":-32601,"message":"This request is not supported by TesaWorks"}}));
                 self.publish(json!({"method":"tessera/error","params":{"message":format!("Unsupported Codex request: {method}")}}));
                 return;
             }
@@ -599,7 +599,7 @@ mod tests {
                             policy["approvalsReviewer"] == reviewer { break; }
                         tokio::time::sleep(Duration::from_millis(20)).await;
                     }
-                }).await.expect("Native policy notification did not reach Tessera");
+                }).await.expect("Native policy notification did not reach TesaWorks");
                 assert!(c.requests.lock().unwrap().is_empty());
                 assert!(!c.busy.load(Ordering::Acquire));
             }

@@ -1,4 +1,4 @@
-// Tessera adaptation, 2026-10-14. GPL-3.0; see LICENSE.txt.
+// TesaWorks adaptation, 2026-10-14. GPL-3.0; see LICENSE.txt.
 (() => {
   const dialog = document.querySelector('#credits-dialog');
   function saveBest() {

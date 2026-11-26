@@ -30,7 +30,7 @@ export function GitHubAppCatalog({ onOpen, onBusy }: { onOpen: (name:string)=>vo
   return <section className="app-catalog">
     <div className="app-library-intro"><Github size={26}/><div><h3>Community apps</h3><p>Connect a public GitHub repository to browse its app catalog.</p></div></div>
     <form className="catalog-source" onSubmit={e=>{e.preventDefault();void refresh();}}>
-      <label>Repository URL<input type="url" aria-label="GitHub repository URL" placeholder="https://github.com/owner/tessera-apps" value={source.repositoryUrl} disabled={busy} onChange={e=>{setSource({...source,repositoryUrl:e.target.value});setCatalog(null);}} required/></label>
+      <label>Repository URL<input type="url" aria-label="GitHub repository URL" placeholder="https://github.com/owner/tesaworks-apps" value={source.repositoryUrl} disabled={busy} onChange={e=>{setSource({...source,repositoryUrl:e.target.value});setCatalog(null);}} required/></label>
       <label>Branch or tag <small>(optional)</small><input aria-label="Catalog branch or tag" placeholder="Repository default" value={source.reference} disabled={busy} onChange={e=>{setSource({...source,reference:e.target.value});setCatalog(null);}}/></label>
       <button type="submit" className="btn btn-primary" disabled={busy||!source.repositoryUrl.trim()}><RefreshCw size={14}/>{busy?'Loading…':'Load catalog'}</button>
     </form>

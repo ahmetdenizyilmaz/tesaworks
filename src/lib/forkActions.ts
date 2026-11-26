@@ -51,7 +51,7 @@ export async function collectTranscript(instanceId: string): Promise<ForkMessage
   }
 
   if (inst.config.agentProvider === 'antigravity') {
-    // Tessera's own transcript: reading it starts no process and no model call.
+    // TesaWorks's own transcript: reading it starts no process and no model call.
     await ensureAntigravity(instanceId);
     await refreshAntigravity(instanceId, true);
     return antigravityTranscript(useAntigravityStore.getState().sessions[instanceId]?.items ?? []);

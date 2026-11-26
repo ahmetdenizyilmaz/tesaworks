@@ -405,7 +405,7 @@ export function CodexPanel({ instanceId }: { instanceId: string }) {
             <>
               <strong>This saved conversation has no transcript.</strong>
               <p>
-                An earlier Tessera version could save an empty Codex panel as
+                An earlier TesaWorks version could save an empty Codex panel as
                 resumable. If this panel had messages, look for the conversation
                 in saved history before starting a new one.
               </p>

@@ -89,7 +89,7 @@ mockIPC(async (command, args) => {
   }
   if (command === 'antigravity_interrupt') {
     const s = window.snapshots[args.id];
-    if (s.busy) { s.items.push(item('notice', { level: 'info', text: 'Stopped. agy\'s headless mode has no in-band cancel, so Tessera ended its process; this conversation resumes with your next message.' })); window.agy.finish(args.id, 'interrupted'); s.processAlive = false; }
+    if (s.busy) { s.items.push(item('notice', { level: 'info', text: 'Stopped. agy\'s headless mode has no in-band cancel, so TesaWorks ended its process; this conversation resumes with your next message.' })); window.agy.finish(args.id, 'interrupted'); s.processAlive = false; }
     return;
   }
   if (command === 'antigravity_new_conversation') {
@@ -100,7 +100,7 @@ mockIPC(async (command, args) => {
     return structuredClone(s);
   }
   if (command === 'antigravity_close') {
-    // Stands in for Tessera's per-panel transcript file, which outlives the process.
+    // Stands in for TesaWorks's per-panel transcript file, which outlives the process.
     const s = window.snapshots[args.id];
     if (s?.config) (window.savedItems ??= {})[s.config.dataId] = s.items;
     delete window.snapshots[args.id];
@@ -119,7 +119,7 @@ mockIPC(async (command, args) => {
   if (command === 'antigravity_mcp_status') return {
     servers: [...Object.keys(window.mcp.added).map(name => ({ name, target: 'C:/tools/python.exe', disabled: false, tessera: false })), { name: 'my-own-server', target: 'npx', disabled: false, tessera: false }],
     candidates: [{ name: 'desktop-control', source: 'Claude Code', target: 'C:/tools/python.exe', problem: null, added: !!window.mcp.added['desktop-control'] },
-      { name: 'old-events', source: 'Tessera MCP manager', target: 'https://example.com/sse', problem: 'uses the legacy SSE transport, which agy does not support.', added: false }],
+      { name: 'old-events', source: 'TesaWorks MCP manager', target: 'https://example.com/sse', problem: 'uses the legacy SSE transport, which agy does not support.', added: false }],
     panelTools: { name: 'tessera-panels', registered: window.mcp.registered, current: window.mcp.registered, allowedInChat: window.mcp.allowed,
       rules: ['mcp(tessera-panels/list_panels)', 'mcp(tessera-panels/send_to_panel)', 'mcp(tessera-panels/read_panel)'] },
   };

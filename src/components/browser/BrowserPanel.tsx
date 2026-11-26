@@ -141,7 +141,7 @@ export function BrowserPanel({ instanceId, site }: { instanceId: string; site: s
     {shownError && <div className="browser-error" role="alert">{shownError}<button onClick={() => setAttempt(n => n + 1)}>Retry</button></div>}
     <div ref={surface} className="browser-surface" data-browser-surface={instanceId}>
       <div className="browser-placeholder"><PluginIcon icon={instance?.icon??'Globe'} size={32} /><strong>{title}</strong>
-        <span>{shownError ? 'The browser could not be opened.' : clickToFocus ? 'Click to focus and interact' : ready ? 'Your session stays open while you use Tessera.' : `Opening ${title}…`}</span>
+        <span>{shownError ? 'The browser could not be opened.' : clickToFocus ? 'Click to focus and interact' : ready ? 'Your session stays open while you use TesaWorks.' : `Opening ${title}…`}</span>
       </div>
     </div>
   </div>;

@@ -125,7 +125,7 @@ impl Config {
         let mut provider = json!({"options":options});
         if self.compatible() {
             provider["npm"] = json!("@ai-sdk/openai-compatible");
-            provider["name"] = json!(format!("Tessera · {}", self.provider));
+            provider["name"] = json!(format!("TesaWorks · {}", self.provider));
             provider["models"] = json!({self.model.clone(): {"name":self.model, "tool_call":true, "limit":{"context":self.context_limit,"output":self.output_limit}}});
         }
         let permission = if self.permission == "allow" {

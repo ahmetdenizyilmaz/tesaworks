@@ -24,7 +24,7 @@ pub fn receive(app: &tauri::AppHandle, target: &str, sender: &str, sender_name: 
     if session.inbox.len() >= 64 { return Err("HTML app inbox is full; it has not read its messages yet".into()); }
     let id = uuid::Uuid::new_v4().to_string();
     session.inbox.push_back(json!({"id":id,"from":sender,"fromName":sender_name,"message":text,"hop":hop}));
-    Ok(json!({"delivered":true,"queued":true,"messageId":id,"waited":false,"note":"Delivered to the HTML app inbox. It can reply asynchronously using Tessera.panels.send; do not resend this message."}))
+    Ok(json!({"delivered":true,"queued":true,"messageId":id,"waited":false,"note":"Delivered to the HTML app inbox. It can reply asynchronously using TesaWorks.panels.send; do not resend this message."}))
 }
 
 fn authorize(caller: &Webview, app: &tauri::AppHandle, method: &str) -> Result<(String, Installed), String> {

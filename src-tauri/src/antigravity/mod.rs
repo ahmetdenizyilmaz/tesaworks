@@ -149,7 +149,7 @@ struct Proc {
     mismatch: Option<String>,
     startup_error: Option<String>,
     stderr: VecDeque<String>,
-    /// Tessera ended this process on purpose (close, restart, pin).
+    /// TesaWorks ended this process on purpose (close, restart, pin).
     expected_exit: bool,
 }
 
@@ -433,7 +433,7 @@ impl Session {
         let exit = code.map(|c| format!(" (exit code {c})")).unwrap_or_default();
         let cancelled = inner.transcript.turn.as_ref().is_some_and(|t| t.cancelled);
         let message = if cancelled {
-            "Stopped. agy's headless mode has no in-band cancel, so Tessera ended its process; this conversation resumes with your next message.".to_string()
+            "Stopped. agy's headless mode has no in-band cancel, so TesaWorks ended its process; this conversation resumes with your next message.".to_string()
         } else if !proc.init {
             detail.clone().unwrap_or_else(|| format!("Antigravity exited during startup{exit}."))
         } else {
@@ -442,7 +442,7 @@ impl Session {
         if !proc.init {
             inner.startup_failure = Some(message.clone());
         }
-        // When Tessera ended the process for another reason (missing conversation,
+        // When TesaWorks ended the process for another reason (missing conversation,
         // startup timeout), the caller reports that reason instead.
         let finished = if cancelled || !proc.expected_exit {
             inner.transcript.abort(cancelled, &message, now())
@@ -790,7 +790,7 @@ async fn auth_status() -> Value {
         return if std::env::var_os("GEMINI_API_KEY").is_some_and(|key| !key.is_empty()) {
             json!({"state":"api-key","detail":"Using the Gemini API key from GEMINI_API_KEY (modelProvider is gemini in agy's settings.json)."})
         } else {
-            json!({"state":"signed-out","detail":"agy's settings.json selects the Gemini API key provider, but GEMINI_API_KEY is not set in Tessera's environment."})
+            json!({"state":"signed-out","detail":"agy's settings.json selects the Gemini API key provider, but GEMINI_API_KEY is not set in TesaWorks's environment."})
         };
     }
     #[cfg(windows)]
@@ -1289,7 +1289,7 @@ mod tests {
         assert!(a.wait_stopped(Duration::from_secs(10)).await);
         drop(a);
         let (restored, restored_events) = open("panel-a", Some(conv_a.clone()));
-        assert!(restored.snapshot()["items"].as_array().unwrap().len() >= 8, "the transcript is restored from Tessera's file");
+        assert!(restored.snapshot()["items"].as_array().unwrap().len() >= 8, "the transcript is restored from TesaWorks's file");
         assert_eq!(restored.snapshot()["processAlive"], false, "restoring must not start a process or a model call");
         restored.send("One more time: the code word, just the word.".into()).await.unwrap();
         idle(&restored).await;

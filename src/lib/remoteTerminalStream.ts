@@ -41,7 +41,7 @@ export class RemoteTerminalStream {
         if (event.type === 'data') await write(event.data);
         else term.resize(event.cols, event.rows);
       }
-    } else { throw new Error('Update Tessera on the host computer to share terminal screens.'); }
+    } else { throw new Error('Update TesaWorks on the host computer to share terminal screens.'); }
     this.cursor = frame.streamId && Number.isSafeInteger(frame.sequence)
       ? { streamId: frame.streamId, sequence: frame.sequence! } : undefined;
     if (following) term.scrollToBottom();

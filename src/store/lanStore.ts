@@ -124,7 +124,7 @@ export const useLanStore = create<LanStoreState>()(
           const ip = trimmed.split(':')[0];
           const peer = get().status?.peers.find((p) => p.address.split(':')[0] === ip && p.connected);
           if (!peer) {
-            set({ error: 'The computer is not connected. Check that Tessera is open there, then try again.' });
+            set({ error: 'The computer is not connected. Check that TesaWorks is open there, then try again.' });
             return null;
           }
           return peer.deviceId;

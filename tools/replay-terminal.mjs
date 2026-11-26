@@ -47,7 +47,7 @@ try {
           protectedBad.push(sample);
       }
     });
-    // Recreate Tessera's backend 5ms output batches, with their real timing.
+    // Recreate TesaWorks's backend 5ms output batches, with their real timing.
     const batches = [];
     for (const chunk of chunks) {
       if (chunk.ms > 26000) break;

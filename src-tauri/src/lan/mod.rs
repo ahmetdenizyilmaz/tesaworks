@@ -466,7 +466,7 @@ impl LanManager {
     /// on that computer to approve it.
     async fn request_outgoing(&self, address: String, app: AppHandle) -> Result<(), String> {
         let socket = validate_address(&address)?;
-        let hint = "Is Tessera running there with Share on local network enabled?";
+        let hint = "Is TesaWorks running there with Share on local network enabled?";
         let mut stream = tokio::time::timeout(Duration::from_secs(5), network::connect(socket))
             .await
             .map_err(|_| format!("{} did not answer. {hint}", socket.ip()))?
@@ -565,7 +565,7 @@ impl LanManager {
         };
         if peer_node.protocol_version != PROTOCOL_VERSION {
             return Err(format!(
-                "Incompatible Tessera LAN protocol {}",
+                "Incompatible TesaWorks LAN protocol {}",
                 peer_node.protocol_version
             ));
         }
@@ -1010,7 +1010,7 @@ impl LanManager {
         let supported = self.remote_panels.lock().unwrap().get(device_id)
             .is_some_and(|panels| panels.iter().any(|p| p.id == panel_id && p.kind == "terminal" && p.terminal_input));
         if !supported {
-            return Err("Update Tessera on the host computer to enable direct terminal input.".into());
+            return Err("Update TesaWorks on the host computer to enable direct terminal input.".into());
         }
         let request_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
@@ -1052,7 +1052,7 @@ impl LanManager {
             }
             let supported = self.remote_panels.lock().unwrap().get(device_id)
                 .is_some_and(|panels| panels.iter().any(|p| p.id == target_panel_id && p.kind == "terminal" && p.terminal_stream));
-            if !supported { return Err("Update Tessera on the host computer to enable shared terminal streaming.".into()); }
+            if !supported { return Err("Update TesaWorks on the host computer to enable shared terminal streaming.".into()); }
         }
         let (wait_tx, wait_rx) = oneshot::channel();
         self.pending
@@ -1532,9 +1532,9 @@ mod tests {
     #[test]
     fn human_messages_are_verbatim_but_agent_provenance_is_preserved() {
         let text = "  thanks\n  indented\n";
-        assert_eq!(inbound_message(crate::panelbus::registry::UI_SENDER_ID, "Tessera user", "PC", text, 1), (text.into(), 0));
-        let (message, hop) = inbound_message("agent-id", "Tessera user", "PC", text, 2);
-        assert_eq!(message, format!("[panel-message from \"Tessera user\" on \"PC\" · hop 2]\n{text}"));
+        assert_eq!(inbound_message(crate::panelbus::registry::UI_SENDER_ID, "TesaWorks user", "PC", text, 1), (text.into(), 0));
+        let (message, hop) = inbound_message("agent-id", "TesaWorks user", "PC", text, 2);
+        assert_eq!(message, format!("[panel-message from \"TesaWorks user\" on \"PC\" · hop 2]\n{text}"));
         assert_eq!(hop, 2);
     }
 

@@ -57,7 +57,7 @@ pub struct HtmlPlugins(pub Mutex<Inner>);
 
 pub fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> { Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("html-plugins")) }
 pub fn name(manifest: &Manifest) -> String { format!("html-{}", manifest.id) }
-pub fn main_only(view: &Webview) -> Result<(), String> { if view.label() == "main" { Ok(()) } else { Err("Only Tessera can manage installed apps".into()) } }
+pub fn main_only(view: &Webview) -> Result<(), String> { if view.label() == "main" { Ok(()) } else { Err("Only TesaWorks can manage installed apps".into()) } }
 
 fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().ok_or("Missing storage directory")?).map_err(|e| e.to_string())?;

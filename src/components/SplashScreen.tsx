@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { TesseraIcon } from './icons/TesseraIcon';
+import { AppIcon } from './icons/AppIcon';
 
 interface SplashScreenProps {
   onComplete: () => void;
@@ -33,9 +33,9 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
     <div className={`splash-screen splash-screen--${phase}`}>
       <div className="splash-content">
         <div className="splash-icon">
-          <TesseraIcon size={96} />
+          <AppIcon size={96} />
         </div>
-        <div className="splash-title">Tessera</div>
+        <div className="splash-title">TesaWorks</div>
         <div className="splash-subtitle">One workspace for AI agents, terminals, and apps</div>
       </div>
       <div className="splash-shimmer" />

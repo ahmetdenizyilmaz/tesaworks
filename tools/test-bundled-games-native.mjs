@@ -1,4 +1,4 @@
-// Real sandboxed WebView2 game packages, isolated from the user's Tessera profile.
+// Real sandboxed WebView2 game packages, isolated from the user's TesaWorks profile.
 import {chromium,expect} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -30,7 +30,7 @@ try{
  await manager.getByRole('button',{name:'Open 2048',exact:true}).click();const first=await page.evaluate(()=>window.htmlTest.layout.getState().activeTabId);await ready(first,'2048');
  await probe(first,"(()=>{game.grid=new Grid(4);game.grid.insertTile(new Tile({x:0,y:0},2));game.grid.insertTile(new Tile({x:1,y:0},2));game.score=0;game.over=game.won=game.keepPlaying=false;game.actuate();document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',code:'ArrowLeft',which:37,keyCode:37,bubbles:true}));return true})()");
  expect(await probe(first,'game.score')).toBe(4);const firstState=await probe(first,state2048);
- const second=await open('2048');expect(await probe(second,'game.score')).toBe(0);expect((await probe(first,'Tessera.ready')).instanceId).not.toBe((await probe(second,'Tessera.ready')).instanceId);
+ const second=await open('2048');expect(await probe(second,'game.score')).toBe(0);expect((await probe(first,'TesaWorks.ready')).instanceId).not.toBe((await probe(second,'TesaWorks.ready')).instanceId);
  expect(await probe(first,state2048)).toEqual(firstState);
  const tetris=await open('tetris');
  await probe(tetris,"(()=>{document.querySelector('#play').click();clearBlocks();for(let x=0;x<10;x++)if(x!==4&&x!==5)setBlock(x,19,i);setCurrentPiece({type:o,dir:0,x:4,y:0});document.querySelector('[data-action=drop]').click();panelGame.pause();return true})()");
@@ -40,11 +40,11 @@ try{
  await probe(breakout,"(()=>{document.querySelector('#play').click();const brick=game.court.bricks.reduce((a,b)=>a.bottom>b.bottom?a:b);game.ball.setpos((brick.left+brick.right)/2,brick.bottom+game.ball.radius+1);game.ball.setdir(0,-1);game.ball.update(.02);panelGame.pause();return true})()");
  expect(await probe(breakout,'game.score.score')).toBeGreaterThan(0);const breakoutState=await probe(breakout,stateBreakout);
  for(const [id,slug] of [[first,'2048'],[tetris,'tetris'],[breakout,'breakout']]){
-  expect((await probe(id,'Tessera.ready')).permissions).toEqual({network:[],panels:[],targets:[]});
+  expect((await probe(id,'TesaWorks.ready')).permissions).toEqual({network:[],panels:[],targets:[]});
   expect(await probe(id,"fetch('./LICENSE.txt').then(r=>r.text())")).toContain('Permission is hereby granted');
   expect((await probe(id,"fetch('./UPSTREAM.json').then(r=>r.json())")).commit).toMatch(/^[0-9a-f]{40}$/);
-  expect(await probe(id,"Tessera.panels.list().then(()=>false,e=>String(e))")).toMatch(/permission.*not enabled/);
-  expect(await probe(id,"Tessera.net.fetch('https://example.com').then(()=>false,e=>String(e))")).toMatch(/not been granted/);
+  expect(await probe(id,"TesaWorks.panels.list().then(()=>false,e=>String(e))")).toMatch(/permission.*not enabled/);
+  expect(await probe(id,"TesaWorks.net.fetch('https://example.com').then(()=>false,e=>String(e))")).toMatch(/not been granted/);
   await invoke('browser_panel_action',{id,action:'reload'});await ready(id,slug);
  }
  expect(await probe(first,state2048)).toEqual(firstState);expect(await probe(tetris,stateTetris)).toEqual(tetrisState);expect(await probe(breakout,stateBreakout)).toEqual(breakoutState);
@@ -59,5 +59,5 @@ try{
  expect(await probe(first,state2048)).toEqual(firstState);expect(await probe(second,'game.score')).toBe(0);expect(await probe(tetris,stateTetris)).toEqual(tetrisState);expect(await probe(breakout,stateBreakout)).toEqual(breakoutState);
  expect(await probe(tetris,'panelGame.paused')).toBe(true);expect(await probe(breakout,'panelGame.paused')).toBe(true);
  expect(errors).toEqual([]);
- console.log('PASS native detach/reattach and full Tessera restart preserve independent games; real-time games restore paused');
+ console.log('PASS native detach/reattach and full TesaWorks restart preserve independent games; real-time games restore paused');
 }catch(error){console.error(stderr.slice(-2000));throw error;}finally{await finish();}

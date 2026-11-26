@@ -19,7 +19,7 @@ fn start()->Result<Fixture,Box<dyn std::error::Error>> {
     let controls=player.SystemMediaTransportControls()?;
     controls.SetIsEnabled(true)?;controls.SetIsPlayEnabled(true)?;controls.SetIsPauseEnabled(true)?;controls.SetIsNextEnabled(true)?;controls.SetIsPreviousEnabled(true)?;
     let update=controls.DisplayUpdater()?;update.SetType(MediaPlaybackType::Music)?;
-    update.MusicProperties()?.SetTitle(&"Tessera validation track".into())?;update.MusicProperties()?.SetArtist(&"Synthetic player".into())?;
+    update.MusicProperties()?.SetTitle(&"TesaWorks validation track".into())?;update.MusicProperties()?.SetArtist(&"Synthetic player".into())?;
     let folder=std::env::temp_dir().join(format!("tessera-music-{}",uuid::Uuid::new_v4()));std::fs::create_dir_all(&folder)?;
     let image=folder.join("cover.png");image::RgbImage::from_pixel(40,40,image::Rgb([96,168,128])).save(&image)?;
     let file=StorageFile::GetFileFromPathAsync(&image.to_string_lossy().as_ref().into())?.get()?;

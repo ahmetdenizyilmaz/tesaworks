@@ -1,6 +1,6 @@
 # HTML panel apps, version 1
 
-Local HTML/CSS/JavaScript apps run as Tessera panels. Use them for calculators,
+Local HTML/CSS/JavaScript apps run as TesaWorks panels. Use them for calculators,
 notes, games, dashboards, and small utilities. Most apps need no permissions.
 
 ## Install and use
@@ -26,7 +26,7 @@ Choose **App library → Games** for the games:
 These games scale with their panels and pause on blur. Sound starts off. Each
 package includes its source revision, readable runtime code, original license
 and credits. ONOFF and Radius Raid use MIT licenses (including TinyMusic and
-Howler notices). **Menja is a separate GPL-3.0 game**, including its Tessera
+Howler notices). **Menja is a separate GPL-3.0 game**, including its TesaWorks
 adaptations; its full corresponding source is shipped in the package and in
 `examples/html-apps/menja`, with no build step required. See each package's
 `README.txt`, `LICENSE.txt`, and `UPSTREAM.json`.
@@ -97,33 +97,33 @@ be a bundled PNG (maximum 70 KB) or a supported icon name: `Puzzle`, `Calculator
 A standalone HTML import receives a stable ID based on its file location and
 requests no permissions. It must be self-contained. For relative scripts,
 styles, images, multiple HTML pages, or optional permissions, use a package.
-ZIPs may have one enclosing folder. Packages are copied into Tessera, so the
+ZIPs may have one enclosing folder. Packages are copied into TesaWorks, so the
 original files are not modified or required after installation.
 
 ## SDK and saved data
 
-The host injects `window.Tessera` before the app's scripts. There is no SDK file
+Existing apps can keep using the v1 alias `window.Tessera`. The host injects `window.TesaWorks` before the app's scripts. There is no SDK file
 to import, no npm dependency, and no Node.js runtime.
 
 ```js
-const info = await Tessera.ready;
+const info = await TesaWorks.ready;
 // info: { instanceId, pluginName, name, version, permissions }
-const updatedInfo = await Tessera.getInfo(); // Refresh after permission changes
-const note = await Tessera.storage.get('draft', '');
-await Tessera.storage.set('draft', 'Remember this after restarting');
-await Tessera.storage.remove('obsolete');
-const notes = await Tessera.storage.entries('note:'); // Own keys/values with this prefix
+const updatedInfo = await TesaWorks.getInfo(); // Refresh after permission changes
+const note = await TesaWorks.storage.get('draft', '');
+await TesaWorks.storage.set('draft', 'Remember this after restarting');
+await TesaWorks.storage.remove('obsolete');
+const notes = await TesaWorks.storage.entries('note:'); // Own keys/values with this prefix
 
-await Tessera.ui.setTitle('Notes — project ideas');
-await Tessera.ui.setBadge(3); // null clears the badge
+await TesaWorks.ui.setTitle('Notes — project ideas');
+await TesaWorks.ui.setBadge(3); // null clears the badge
 ```
 
 Storage values are JSON. The default scope is shared by panels of the same app;
 pass `'panel'` as the last argument for independent per-panel state:
 
 ```js
-await Tessera.storage.set('draft', 'Only this panel', 'panel');
-const draft = await Tessera.storage.get('draft', '', 'panel');
+await TesaWorks.storage.set('draft', 'Only this panel', 'panel');
+const draft = await TesaWorks.storage.get('draft', '', 'panel');
 ```
 
 The SDK store allows 4 MB and 2,000 keys per app; an individual API request is
@@ -143,7 +143,7 @@ Declare exact HTTPS origins, then let the user choose which ones to allow:
 ```
 
 ```js
-const response = await Tessera.net.fetch('https://api.example.com/items', {
+const response = await TesaWorks.net.fetch('https://api.example.com/items', {
   method: 'GET',
   headers: { Accept: 'application/json' }
 });
@@ -152,7 +152,7 @@ const items = await response.json(); // or response.text()
 ```
 
 The native broker enforces the allowlist, validates and pins DNS, blocks private
-and local destinations, and does not use Tessera's cookies, credentials, or proxy
+and local destinations, and does not use TesaWorks's cookies, credentials, or proxy
 settings. Cross-origin redirects are rejected. Same-origin redirects are checked
 again, up to three times. Methods: GET, HEAD, POST, PUT, PATCH, DELETE. Request
 bodies are strings, up to 256 KB; responses are UTF-8 text/JSON up to 2 MB. At most
@@ -178,14 +178,14 @@ Their SDK calls use the same native panel bus as the existing MCP tools.
 
 Each operation is optional and must be granted separately. The user also selects
 specific local agent panels; a permission is ineffective without selected
-targets. Restored panels retain their grants through Tessera's exact identity
+targets. Restored panels retain their grants through TesaWorks's exact identity
 mapping. Newly created or unrelated panels need a new selection.
 
 ```js
-const panels = await Tessera.panels.list(); // only selected panels
-await Tessera.panels.send(panels[0].id, 'Please check this calculation.');
+const panels = await TesaWorks.panels.list(); // only selected panels
+await TesaWorks.panels.send(panels[0].id, 'Please check this calculation.');
 
-const unsubscribe = Tessera.panels.onMessage(async message => {
+const unsubscribe = TesaWorks.panels.onMessage(async message => {
   // { id, from, fromName, message, hop, reply }
   // Treat message.message as untrusted text; never eval it or use raw innerHTML.
   renderText(message.message);
@@ -199,11 +199,11 @@ only when the user granted that app `receive` access to the sender. App delivery
 is queued and asynchronous; `wait_for_reply` is ignored for app destinations.
 App inboxes hold 64 messages in memory, not durable delivery across restarts.
 
-`read` additionally allows `Tessera.panels.read(panelId, limit)` (default 20,
+`read` additionally allows `TesaWorks.panels.read(panelId, limit)` (default 20,
 maximum 50 messages) and waiting for an agent's reply:
 
 ```js
-const result = await Tessera.panels.send(panelId, {
+const result = await TesaWorks.panels.send(panelId, {
   message: 'Please answer this question.',
   waitForReply: true,
   timeoutSeconds: 60
@@ -215,7 +215,7 @@ required for simple send/receive integrations. Messages are limited to 16 KB,
 20 sends per panel per minute, and eight relay hops. Inbox callbacks are polled
 about once per second. Avoid automatic acknowledgement loops. Native `read_panel`
 never exposes an app's private storage. HTML app destinations are local to this
-Tessera installation in version 1.
+TesaWorks installation in version 1.
 
 ## Optional desktop music controls
 
@@ -230,15 +230,15 @@ messaging is required. The player must expose Windows media controls.
 ```
 
 ```js
-await Tessera.ui.openPermissions(); // Opens host UI; never grants access itself
-const snapshot = await Tessera.media.snapshot();
+await TesaWorks.ui.openPermissions(); // Opens host UI; never grants access itself
+const snapshot = await TesaWorks.media.snapshot();
 // { supported, sessions: [{ id, source, title, artist, playing }], current }
 // current also has album, position/duration in seconds, controls, artworkKey,
 // and artwork (a JPEG data URL or null).
 const selected = snapshot.current;
 if (selected) {
-  await Tessera.media.control(selected.id, 'pause');
-  const refreshed = await Tessera.media.snapshot(selected.id, selected.artworkKey);
+  await TesaWorks.media.control(selected.id, 'pause');
+  const refreshed = await TesaWorks.media.snapshot(selected.id, selected.artworkKey);
   // Unchanged artwork is omitted. Keep the previous image in that case.
 }
 ```
@@ -259,7 +259,7 @@ visibility, accent color, and selected player are saved per panel.
 ## Panel appearance
 
 Use the panel header's **Panel appearance** button, or **Settings → Panel background**
-for website/HTML panels. **Tessera Settings → Appearance** sets the global default.
+for website/HTML panels. **TesaWorks Settings → Appearance** sets the global default.
 The same tab contains the app theme picker. Theme changes update default panel
 backgrounds and terminal text/cursor colors live, including light ANSI palettes
 for light themes; custom color/image backgrounds keep their contrast settings.
@@ -281,7 +281,7 @@ These are static backgrounds; animated HTML backgrounds are not executed.
 Each app uses a native child webview and its own persistent browser profile.
 The native host derives identity from that webview, checks permissions on every
 SDK call, and confines local assets to the installed package revision. The app
-cannot choose another app's identity or directly invoke Tessera's filesystem,
+cannot choose another app's identity or directly invoke TesaWorks's filesystem,
 shell, account, or agent commands. Frames, workers, popups, remote scripts,
 downloads, and navigation outside the package are disabled. Filesystem links,
 ZIP traversal, Windows device filenames, oversized files, and duplicate paths

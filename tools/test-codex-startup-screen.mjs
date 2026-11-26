@@ -1,5 +1,5 @@
 // Replay isolated native-startup test captures in the same xterm parser used
-// by Tessera. An Escape write alone does not prove the popup disappeared.
+// by TesaWorks. An Escape write alone does not prove the popup disappeared.
 // Usage: node tools/test-codex-startup-screen.mjs .tmp/codex-startup-<id> [...]
 import { chromium, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';

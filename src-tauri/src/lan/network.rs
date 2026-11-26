@@ -1,4 +1,4 @@
-//! LAN sockets must not outlive Tessera through a spawned terminal/app-server.
+//! LAN sockets must not outlive TesaWorks through a spawned terminal/app-server.
 //! Mio's Windows socket() path creates inheritable handles. socket2 sets
 //! WSA_FLAG_NO_HANDLE_INHERIT at creation, before any child can inherit them.
 use std::{io, net::SocketAddr};

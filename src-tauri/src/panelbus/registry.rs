@@ -69,7 +69,7 @@ impl PanelInfo {
     pub fn ui_sender() -> Self {
         Self {
             id: UI_SENDER_ID.into(),
-            name: "Tessera user".into(),
+            name: "TesaWorks user".into(),
             cwd: String::new(),
             kind: "chat".into(),
             provider: None,

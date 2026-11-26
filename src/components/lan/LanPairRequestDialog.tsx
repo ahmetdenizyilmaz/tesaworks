@@ -3,7 +3,7 @@ import { Monitor, ShieldCheck } from 'lucide-react';
 import { useLanStore } from '../../store/lanStore';
 
 /**
- * Modal shown when another Tessera computer on the LAN asks to connect.
+ * Modal shown when another TesaWorks computer on the LAN asks to connect.
  * Nothing is shared until the person at this computer clicks Approve.
  */
 export function LanPairRequestDialog() {

@@ -65,7 +65,7 @@ jobs:
         with:
           args: --config src-tauri/tauri.stable.conf.json
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/') && format('Tessera {0}', github.ref_name) || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/') && format('TesaWorks {0}', github.ref_name) || '' }}
           releaseDraft: true
           prerelease: false
 
@@ -73,5 +73,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
-          name: tessera-windows-installer
+          name: tesaworks-windows-installer
           path: src-tauri/target/release/bundle/nsis/*.exe

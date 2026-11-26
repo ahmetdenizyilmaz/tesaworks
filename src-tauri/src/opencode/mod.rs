@@ -377,9 +377,9 @@ pub async fn opencode_configure(
         .map(|bus| bus.token_for(&id));
     let server = launch_server(config, &root, &key, runtime, token).await?;
     let session = if let Some(sid) = session_id {
-        server.get(&format!("/session/{sid}")).await.map_err(|_|"The saved OpenCode session was not found in this PC's Tessera data. Its history may only exist on the original PC; start a new panel to use this provider here.".to_string())?
+        server.get(&format!("/session/{sid}")).await.map_err(|_|"The saved OpenCode session was not found in this PC's TesaWorks data. Its history may only exist on the original PC; start a new panel to use this provider here.".to_string())?
     } else {
-        server.post("/session",json!({"title":"Tessera", "agent":server.config.agent,"model":{"providerID":server.config.provider_id(),"id":server.config.model}})).await?
+        server.post("/session",json!({"title":"TesaWorks", "agent":server.config.agent,"model":{"providerID":server.config.provider_id(),"id":server.config.model}})).await?
     };
     let sid = session["id"]
         .as_str()
@@ -816,7 +816,7 @@ mod tests {
                 .status(),
             401
         );
-        let session=server.post("/session",json!({"title":"Tessera native fixture","agent":"build","model":{"providerID":"tessera-local","id":"fixture"}})).await.unwrap();
+        let session=server.post("/session",json!({"title":"TesaWorks native fixture","agent":"build","model":{"providerID":"tessera-local","id":"fixture"}})).await.unwrap();
         let sid = session["id"].as_str().unwrap().to_string();
         *server.session_id.lock().unwrap() = sid.clone();
         watch_native_sessions(&server);

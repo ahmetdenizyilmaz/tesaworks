@@ -47,7 +47,7 @@ try{
  await page.getByRole('button',{name:'Close',exact:true}).click();await page.reload();await page.waitForFunction(()=>!!window.terminals.first);
  await expect(page.locator('html')).toHaveAttribute('data-theme','nord');expect(await page.evaluate(()=>window.appearance.getState().panels.first)).toEqual(saved);
  expect(await page.evaluate(()=>window.terminals.second.options.theme.background)).toBe(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim()));
- await page.getByRole('button',{name:'About',exact:true}).click();const about=page.getByRole('dialog',{name:'Tessera',exact:true});await expect(about).toContainText('Ahmet Deniz YILMAZ');await expect(about.getByRole('link',{name:'ady.com.tr'})).toHaveAttribute('href','https://ady.com.tr');
+ await page.getByRole('button',{name:'About',exact:true}).click();const about=page.getByRole('dialog',{name:'TesaWorks',exact:true});await expect(about).toContainText('Ahmet Deniz YILMAZ');await expect(about.getByRole('link',{name:'ady.com.tr'})).toHaveAttribute('href','https://ady.com.tr');
  const scroll=about.getByRole('region',{name:'Browse keyboard shortcuts'});expect(await scroll.evaluate(e=>e.scrollHeight>e.clientHeight)).toBe(true);await about.getByRole('searchbox').fill('F11');await expect(about.locator('.about-key')).toHaveCount(1);await about.getByRole('searchbox').fill('');
  await about.getByRole('link',{name:'ady.com.tr'}).click();expect(await page.evaluate(()=>window.calls.some(c=>c.command==='plugin:shell|open'&&c.args.path==='https://ady.com.tr'))).toBe(true);
  await page.screenshot({path:'.tmp/about-refreshed.png'});

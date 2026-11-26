@@ -1,5 +1,5 @@
 param(
-    [string]$SourceDirectory = (Join-Path $env:LOCALAPPDATA 'Tessera\build\codex-terminal-0.154.0'),
+    [string]$SourceDirectory = (Join-Path $env:LOCALAPPDATA 'TesaWorks\build\codex-terminal-0.154.0'),
     [string]$Toolchain = '1.95.0-x86_64-pc-windows-gnu'
 )
 $ErrorActionPreference = 'Stop'

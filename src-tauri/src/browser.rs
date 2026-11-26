@@ -1,4 +1,4 @@
-//! Native website panels. Remote pages have no Tessera capability or plugin SDK.
+//! Native website panels. Remote pages have no TesaWorks capability or plugin SDK.
 use serde::{Deserialize, Serialize};
 use tauri::{webview::{NewWindowResponse, WebviewBuilder}, Manager, Webview, WebviewUrl};
 use tauri_plugin_shell::ShellExt;
@@ -26,7 +26,7 @@ fn web_address(url: &tauri::Url) -> bool {
 }
 
 fn authorize(caller: &Webview) -> Result<(), String> {
-    if caller.label() == "main" { Ok(()) } else { Err("Only the Tessera UI can control browser panels".into()) }
+    if caller.label() == "main" { Ok(()) } else { Err("Only the TesaWorks UI can control browser panels".into()) }
 }
 
 fn label(id: &str) -> Result<String, String> {
@@ -56,7 +56,7 @@ fn saved_url(url: &tauri::Url, policy: &SitePolicy) -> String {
 }
 
 /// Website keyboard events cannot bubble to the host UI. Handle F11 on the
-/// native controller without exposing any Tessera commands to the website.
+/// native controller without exposing any TesaWorks commands to the website.
 #[cfg(windows)]
 fn install_panel_shortcut(view: &Webview, app: tauri::AppHandle, id: String) -> Result<(), String> {
     use tauri::Emitter;
@@ -192,7 +192,7 @@ pub async fn browser_panel_action(caller: Webview, app: tauri::AppHandle, state:
         "reload" => view.reload(),
         "home" => view.navigate(policy.home.clone()),
         "external" => {
-            if policy.html { return Err("Local HTML apps stay inside Tessera".into()); }
+            if policy.html { return Err("Local HTML apps stay inside TesaWorks".into()); }
             let url = view.url().map_err(|e| e.to_string())?;
             if !policy.allows(&url) { return Err("Unsupported address".into()); }
             return app.shell().open(url.to_string(), None).map_err(|e| e.to_string());

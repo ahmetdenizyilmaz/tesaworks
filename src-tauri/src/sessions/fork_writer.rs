@@ -16,7 +16,7 @@ use crate::util::claude_paths;
 
 /// Fallback when no existing session file reveals the installed CLI version.
 const CLAUDE_VERSION_FALLBACK: &str = "2.1.273";
-/// The Codex release Tessera is built against.
+/// The Codex release TesaWorks is built against.
 const CODEX_VERSION: &str = "0.154.0";
 
 #[derive(Debug, Clone, Deserialize)]

@@ -24,13 +24,13 @@ export function AntigravityMcpSettings({ executablePath }: { executablePath: str
   const others = status?.servers.filter(s => !s.tessera) ?? [];
   return <section className="antigravity-mcp" aria-label="Antigravity MCP tools">
     <h4>MCP tools for Antigravity</h4>
-    <p className="opencode-hint">agy keeps a single MCP list for every agy session on this PC (<code>~/.gemini/config/mcp_config.json</code>), inside and outside Tessera. Tessera changes it only when you press a button here, through agy's own <code>agy mcp add</code> / <code>remove</code>. Antigravity panels that are already open pick up changes on their own.</p>
+    <p className="opencode-hint">agy keeps a single MCP list for every agy session on this PC (<code>~/.gemini/config/mcp_config.json</code>), inside and outside TesaWorks. TesaWorks changes it only when you press a button here, through agy's own <code>agy mcp add</code> / <code>remove</code>. Antigravity panels that are already open pick up changes on their own.</p>
 
     <h5>Panel messaging</h5>
-    <p className="opencode-hint">Lets the Antigravity agent list, message and read your other panels (<code>list_panels</code>, <code>send_to_panel</code>, <code>read_panel</code>), like Claude and Codex panels can. It adds one entry that starts this Tessera executable as a small local bridge; outside a Tessera panel that entry offers no tools.</p>
+    <p className="opencode-hint">Lets the Antigravity agent list, message and read your other panels (<code>list_panels</code>, <code>send_to_panel</code>, <code>read_panel</code>), like Claude and Codex panels can. It adds one entry that starts this TesaWorks executable as a small local bridge; outside a TesaWorks panel that entry offers no tools.</p>
     {panel && <p role="status" className="opencode-hint antigravity-mcp-state">
-      <strong>{!panel.registered ? 'Not enabled' : panel.current ? 'Enabled' : 'Enabled for a different Tessera install'}</strong>
-      {panel.registered && !panel.current && ' · the entry points at another Tessera executable. Press Update to point it at this one.'}
+      <strong>{!panel.registered ? 'Not enabled' : panel.current ? 'Enabled' : 'Enabled for a different TesaWorks install'}</strong>
+      {panel.registered && !panel.current && ' · the entry points at another TesaWorks executable. Press Update to point it at this one.'}
       {panel.registered && panel.current && (panel.allowedInChat ? ' · chat and terminal panels can use it.' : ' · terminal panels can use it (agy asks you). Chat panels cannot: calls are auto-denied until you allow them below.')}
     </p>}
     <label className="form-checkbox-label"><input type="checkbox" checked={allowInChat} disabled={!!busy} onChange={e => setAllowInChat(e.target.checked)} /> Let chat panels call these three tools without a prompt</label>
@@ -43,8 +43,8 @@ export function AntigravityMcpSettings({ executablePath }: { executablePath: str
     </div>
 
     <h5>Your other MCP servers</h5>
-    <p className="opencode-hint">Servers you already use in Tessera's MCP manager or Claude Code. Adding one copies its command, arguments and environment (or URL and headers) into agy. In chat, agy auto-denies each tool call unless you add a rule <code>mcp(server/tool)</code> to its <code>permissions.allow</code> or choose Allow everything; in a terminal panel agy asks you.</p>
-    {status && !status.candidates.length && <p className="opencode-hint">No MCP servers were found in Tessera's MCP manager or Claude Code's user settings.</p>}
+    <p className="opencode-hint">Servers you already use in TesaWorks's MCP manager or Claude Code. Adding one copies its command, arguments and environment (or URL and headers) into agy. In chat, agy auto-denies each tool call unless you add a rule <code>mcp(server/tool)</code> to its <code>permissions.allow</code> or choose Allow everything; in a terminal panel agy asks you.</p>
+    {status && !status.candidates.length && <p className="opencode-hint">No MCP servers were found in TesaWorks's MCP manager or Claude Code's user settings.</p>}
     <ul className="antigravity-mcp-list">
       {status?.candidates.map(server => <li key={server.name}>
         <span><strong>{server.name}</strong> · {server.source}<br /><small>{server.target}</small>{server.problem && <><br /><small className="antigravity-mcp-problem">Cannot be added: it {server.problem}</small></>}</span>

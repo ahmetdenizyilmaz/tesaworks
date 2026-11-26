@@ -200,7 +200,7 @@ impl Recorder {
     fn send(&self, command: Command) {
         if self.tx.send(command).is_err() {
             self.health.lock().unwrap_or_else(|e| e.into_inner()).error =
-                Some("Activity recorder stopped. Restart Tessera to resume recording.".into());
+                Some("Activity recorder stopped. Restart TesaWorks to resume recording.".into());
         }
     }
     pub fn flush(&self) {
@@ -376,7 +376,7 @@ fn antigravity_event(conn: &Connection, actor: Actor, event: &Value, at: i64) ->
                     record.usage_note = Some(if steps.is_some() {
                         "Counted from this turn's reported steps; the conversation's earlier usage was not observed.".into()
                     } else {
-                        "Antigravity reported only a conversation total that Tessera had no baseline for, so this turn's usage is unavailable.".to_string()
+                        "Antigravity reported only a conversation total that TesaWorks had no baseline for, so this turn's usage is unavailable.".to_string()
                     });
                     (steps, Some(total))
                 }

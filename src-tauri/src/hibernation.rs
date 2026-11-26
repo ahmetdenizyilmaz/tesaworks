@@ -33,7 +33,7 @@ fn validate_preview(preview: &PanelPreview) -> Result<(), String> {
 
 pub fn ensure_awake(app: &AppHandle, id: &str) -> Result<(), String> {
     if app.try_state::<HibernationState>().is_some_and(|s| s.sleeping.lock().unwrap().contains(id)) {
-        return Err("This panel is hibernating. Use Wake panel in Tessera to resume it.".into());
+        return Err("This panel is hibernating. Use Wake panel in TesaWorks to resume it.".into());
     }
     Ok(())
 }
@@ -120,7 +120,7 @@ mod tests {
     fn process_cleanup_releases_owned_mcp_children() {
         use std::{io::{BufRead, BufReader}, os::windows::process::CommandExt, process::{Command, Stdio}, time::Duration};
         // Isolated stand-ins for an agent and its stdio MCP server. Never target
-        // any process belonging to the user's running Tessera workspace.
+        // any process belonging to the user's running TesaWorks workspace.
         let mut parent = Command::new("powershell.exe")
             .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
                 "$child = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 60' -WindowStyle Hidden -PassThru; [Console]::WriteLine($child.Id); Start-Sleep -Seconds 60"])

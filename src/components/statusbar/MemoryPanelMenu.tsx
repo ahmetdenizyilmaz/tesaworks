@@ -86,7 +86,7 @@ export function MemoryPanelMenu({ anchor, memoryLabel, onClose }: {
     </button>
     <p>{count > 0 ? `${count} panel${count === 1 ? '' : 's'} idle for ${UNUSED_PANEL_MINUTES}+ minutes.`
       : `No panels idle for ${UNUSED_PANEL_MINUTES}+ minutes.`} Active tasks, drafts and focused panels stay awake.</p>
-    <p className="memory-panel-menu-hint">Only time while Tessera is open counts.</p>
+    <p className="memory-panel-menu-hint">Only time while TesaWorks is open counts.</p>
     {message && <div className={`memory-panel-result${failed ? ' is-error' : ''}`} role={failed ? 'alert' : 'status'}>{message}</div>}
   </div>, ownerDocument.body);
 }

@@ -1,10 +1,10 @@
 //! Synthetic native HTML-app harness. Separate app profile, no user's agents,
 //! database, credentials, or actual MCP listener. Test-only eval/report commands
-//! are compiled into this example binary, never into Tessera.
+//! are compiled into this example binary, never into TesaWorks.
 use std::{collections::HashMap, sync::Mutex};
 use serde_json::{json, Value};
 use tauri::{Manager, Webview};
-use tessera_lib::{browser, html_plugins, panelbus, workspace_windows};
+use tesaworks_lib::{browser, html_plugins, panelbus, workspace_windows};
 #[cfg(windows)] #[path="support/media_fixture.rs"] mod media_fixture;
 #[cfg(not(windows))]
 mod media_fixture {
@@ -55,8 +55,8 @@ fn main() {
     context.config_mut().identifier="com.tessera.html-plugin-validation".into();
     let window=&mut context.config_mut().app.windows[0];
     window.url=tauri::WebviewUrl::External("http://localhost:1420/tools/html-plugin-fixture.html".parse().unwrap());
-    window.title="Tessera HTML app validation (synthetic)".into();window.width=1100.;window.height=800.;window.visible=false;window.maximized=false;window.create=false;
-    let handler=tessera_lib::main_view_commands(tauri::generate_handler![
+    window.title="TesaWorks HTML app validation (synthetic)".into();window.width=1100.;window.height=800.;window.visible=false;window.maximized=false;window.create=false;
+    let handler=tesaworks_lib::main_view_commands(tauri::generate_handler![
         validation_exit,validation_secret,validation_eval,validation_info,validation_tool,validation_roster,media_fixture::validation_media,
         html_plugins::bundled::html_plugin_migrate_notes,
             html_plugins::catalog::html_catalog_list,html_plugins::catalog::html_catalog_preview,

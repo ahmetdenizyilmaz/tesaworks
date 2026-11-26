@@ -1,4 +1,4 @@
-/* Tessera panel adaptation. MIT; see LICENSE.txt. */
+/* TesaWorks panel adaptation. MIT; see LICENSE.txt. */
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; flex-direction: column; align-items: stretch; background: #111923; color: #e7edf8; font: 13px/1.5 system-ui, sans-serif; }

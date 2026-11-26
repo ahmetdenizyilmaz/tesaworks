@@ -15,13 +15,13 @@ const page = browser
   .contexts()
   .flatMap((c) => c.pages())
   .find((p) => p.url().includes("tauri.localhost"));
-if (!page) throw new Error("No Tessera WebView found.");
+if (!page) throw new Error("No TesaWorks WebView found.");
 const appName = await page.evaluate(() =>
   window.__TAURI_INTERNALS__.invoke("plugin:app|name"),
 );
-if (appName !== "Tessera Preview") {
+if (appName !== "TesaWorks Preview") {
   await browser.close();
-  throw new Error("Only Tessera Preview may be used for this test.");
+  throw new Error("Only TesaWorks Preview may be used for this test.");
 }
 page.setDefaultTimeout(20000);
 const suffix = randomUUID().slice(0, 8);

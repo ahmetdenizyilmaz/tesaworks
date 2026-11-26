@@ -4,7 +4,7 @@ fn main() {
     context.config_mut().identifier = "com.tessera.office-validation".into();
     let window = &mut context.config_mut().app.windows[0];
     window.url = tauri::WebviewUrl::External("http://localhost:1420/tools/office-fixture.html".parse().unwrap());
-    window.title = "Tessera office validation (synthetic)".into();
+    window.title = "TesaWorks office validation (synthetic)".into();
     window.width = 1500.0;
     window.height = 1000.0;
     window.visible = false;

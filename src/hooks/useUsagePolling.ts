@@ -6,7 +6,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import type { UsageInfo } from '../types/ipc';
 
 /** Which structured source knows a panel's usage. Claude: its own session file.
- *  Codex: its own rollout file. Antigravity: the turns Tessera recorded in
+ *  Codex: its own rollout file. Antigravity: the turns TesaWorks recorded in
  *  Activity. Both are tokens only (no list price). OpenCode and API chats record nothing, and Antigravity
  *  terminals report nothing, so they are left out rather than shown as zero. */
 export function usageSource(instance: { config: { agentProvider?: string; panelView?: string; cwd: string; llmConfig?: unknown }; claudeSessionId?: string; codexThreadId?: string; antigravityConversationId?: string }): { command: string; args: Record<string, string>; provider: string } | null {

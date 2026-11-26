@@ -3,7 +3,7 @@
 //! Verified against agy 1.2.15: `init` arrives once per process, `step_update`
 //! carries deltas keyed by a conversation-wide `step_index`, and `result` ends
 //! a turn with usage that is cumulative for the whole conversation. The CLI
-//! does not replay earlier steps on resume, so Tessera keeps this transcript.
+//! does not replay earlier steps on resume, so TesaWorks keeps this transcript.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

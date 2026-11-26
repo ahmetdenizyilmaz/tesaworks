@@ -1,11 +1,11 @@
-"""Keep stable builds on Tessera's app icon, never a provider logo.
+"""Keep stable builds on TesaWorks's app icon, never a provider logo.
 
 Regenerate from the canonical vector asset first:
-    npx tauri icon src/assets/tessera-icon.svg
+    npx tauri icon src/assets/tesaworks-icon.svg
 Then refresh stable aliases:
     python tools/make-stable-icon.py
 
-The application name distinguishes Tessera Preview from stable Tessera.
+The application name distinguishes TesaWorks Preview from stable TesaWorks.
 """
 from pathlib import Path
 from shutil import copyfile

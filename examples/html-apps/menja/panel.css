@@ -1,4 +1,4 @@
-/* Tessera adaptation, 2026-10-14. GPL-3.0; see LICENSE.txt. */
+/* TesaWorks adaptation, 2026-10-14. GPL-3.0; see LICENSE.txt. */
 * { box-sizing: border-box; }
 button { cursor: pointer; border-radius: 10px; }
 button:focus-visible, summary:focus-visible { outline: 2px solid #a7edff; outline-offset: 3px; }

@@ -1,6 +1,6 @@
 # OpenCode: one coding agent, multiple model providers
 
-OpenCode is an independent engine, not a Claude Code wrapper. Tessera keeps the
+OpenCode is an independent engine, not a Claude Code wrapper. TesaWorks keeps the
 existing Claude Code and Codex launch, authentication, and storage paths intact.
 
 ## Setup
@@ -15,15 +15,15 @@ existing Claude Code and Codex launch, authentication, and storage paths intact.
 4. Click **+ → Chat / Terminal → OpenCode**, choose the project folder and permissions,
    then open the panel. Both views use OpenCode tools, not the plain API-chat backend.
 
-Detection checks a Tessera-scoped `~/.tessera/tools/opencode` installation, common
-OpenCode/npm locations, and PATH. Preview uses `~/.tessera-preview` instead. Tessera
+Detection checks a TesaWorks-scoped `~/.tessera/tools/opencode` installation, common
+OpenCode/npm locations, and PATH. Preview uses `~/.tessera-preview` instead. TesaWorks
 does not install or upgrade the CLI automatically, change global login, or download models.
 
 ## Providers
 
 | Choice | Credentials / endpoint |
 | --- | --- |
-| OpenRouter | Existing `openrouter` key in Tessera's OS keychain; model ID such as `vendor/model` |
+| OpenRouter | Existing `openrouter` key in TesaWorks's OS keychain; model ID such as `vendor/model` |
 | OpenAI API | Existing `openai` API key; separate from a ChatGPT subscription |
 | Anthropic API | Existing `anthropic` API key; separate from the Claude Code subscription/login |
 | Google Gemini API | Existing `gemini` API key |
@@ -66,11 +66,11 @@ included in panel configs, defaults, `.ady` files, or child-process command argu
 - **Ask before actions** permits project reads/searches and prompts for other tools. **Allow
   all** explicitly removes these tool approval checks. Neither is an OS-level sandbox.
   Project OpenCode configuration/plugins are off by default; enable only for trusted projects.
-- Tessera supplies its panel-bus MCP endpoint without editing Claude's MCP configuration.
+- TesaWorks supplies its panel-bus MCP endpoint without editing Claude's MCP configuration.
   Cross-panel/LAN reads use OpenCode history; terminal sharing remains real terminal frames.
   Sending to a busy OpenCode panel returns an explicit busy error rather than interrupting
   or silently queuing a different turn. The managed connection does not import other MCP
-  entries from Tessera's Claude/Codex MCP manager; trusted OpenCode project config can supply them.
+  entries from TesaWorks's Claude/Codex MCP manager; trusted OpenCode project config can supply them.
 - Cross-agent forks import a text context message with `noReply`, so creation makes no
   model call and does not ask for a summary. An explicitly configured fork opener still runs.
 

@@ -40,7 +40,7 @@ pub fn main_view_commands<R: tauri::Runtime>(
         // App commands are unrestricted by Tauri's plugin ACL by default.
         // Website views must never reach filesystem, agent, or account commands.
         if invoke.message.webview().label() != "main" && invoke.message.command() != "html_plugin_call" {
-            invoke.resolver.reject("Website panels cannot call Tessera commands");
+            invoke.resolver.reject("Website panels cannot call TesaWorks commands");
             return true;
         }
         handler(invoke)

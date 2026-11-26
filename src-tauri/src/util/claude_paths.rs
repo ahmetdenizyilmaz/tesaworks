@@ -87,7 +87,7 @@ fn sanitize_key(key: &str) -> String {
     if trimmed.is_empty() { "gateway".to_string() } else { trimmed }
 }
 
-/// Every routed config home Tessera has created, newest first is irrelevant —
+/// Every routed config home TesaWorks has created, newest first is irrelevant —
 /// order only decides which duplicate a lookup finds first, and session ids
 /// are unique across all of them.
 pub fn routed_homes() -> Vec<PathBuf> {
@@ -169,7 +169,7 @@ pub fn find_project_dir(encoded: &str) -> Option<PathBuf> {
 }
 
 /// Writers must use the target CLI's config home. A matching project in a
-/// different home is readable by Tessera, but cannot be resumed by that CLI.
+/// different home is readable by TesaWorks, but cannot be resumed by that CLI.
 pub fn find_project_dir_in(root: &std::path::Path, encoded: &str) -> Option<PathBuf> {
     let exact = root.join(encoded);
     if exact.is_dir() { return Some(exact); }

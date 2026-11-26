@@ -33,10 +33,10 @@ your terminal panels. Replay settings persist; playback does not auto-start.
 
 The Rust backend records locally in `tessera.db`, using the existing app data
 directory. Recording works without the Activity view or the destination panel
-being mounted, and data remains after a panel closes or Tessera restarts.
+being mounted, and data remains after a panel closes or TesaWorks restarts.
 
 - **Claude chat and terminal:** incrementally read the transcript of sessions
-  registered to Tessera panels, including available earlier history. A user
+  registered to TesaWorks panels, including available earlier history. A user
   question starts a turn. Tool results, metadata, and compaction summaries do not.
   Text blocks are retained, but usage is replaced per assistant message ID so
   repeated blocks cannot multiply the input count. Interrupted final JSONL lines

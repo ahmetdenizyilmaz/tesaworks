@@ -1,13 +1,13 @@
 //! Token and cost reports from the agents' own session files, the way
 //! `ccusage daily|monthly|session` (and `ccusage codex`) read them, plus the
-//! structured usage Tessera recorded for agents that keep no readable store.
+//! structured usage TesaWorks recorded for agents that keep no readable store.
 //!
 //! Sources, by provider:
 //! - **claude**: every `.jsonl` under each Claude home's `projects/`.
 //! - **codex**: `~/.codex/sessions/**/rollout-*.jsonl`, one `token_usage_record`
 //!   per API response (older rollouts: the `token_count` events).
-//! - **antigravity** and anything else: Tessera's Activity records, so only
-//!   turns made through Tessera since recording began.
+//! - **antigravity** and anything else: TesaWorks's Activity records, so only
+//!   turns made through TesaWorks since recording began.
 //!
 //! Every `.jsonl` under each Claude home's `projects/` is parsed once and kept
 //! in memory keyed by its modification time and size, so a report after the
@@ -466,7 +466,7 @@ pub fn build_report(entries: &[Entry], start: &str, end: &str) -> Report {
     }
 }
 
-/// Agents without a readable session store (Antigravity): the turns Tessera recorded.
+/// Agents without a readable session store (Antigravity): the turns TesaWorks recorded.
 /// Claude and Codex are read from their own files above, so they are excluded here.
 fn activity_entries(db: &crate::db::Database) -> Result<Vec<Entry>, String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;

@@ -14,7 +14,7 @@ export interface WizardState {
   opencode: OpenCodeOptions | null;
   antigravity: AntigravityOptions | null;
   panelView: 'chat' | 'terminal' | null;
-  /** "Local PC" picked in step 1: connect to another Tessera computer instead. */
+  /** "Local PC" picked in step 1: connect to another TesaWorks computer instead. */
   lanMode: boolean;
   /** Fork mode: the created panel inherits this source panel's conversation. */
   fork: { sourceId: string; sourceName: string; messageCount: number; openingMessage: string } | null;

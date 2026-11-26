@@ -92,7 +92,7 @@ export function CodexHistory({
               </small>
               <small>
                 {open
-                  ? "Already open in Tessera"
+                  ? "Already open in TesaWorks"
                   : active
                     ? "Active elsewhere — finish that session first"
                     : "Codex"}

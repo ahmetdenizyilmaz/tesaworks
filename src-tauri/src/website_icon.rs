@@ -1,4 +1,4 @@
-//! Bounded, asynchronous favicon requests from the trusted Tessera UI.
+//! Bounded, asynchronous favicon requests from the trusted TesaWorks UI.
 //! Website panels have no access to these commands or to the app's cookies.
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ pub async fn website_icon_fetch(url: String, kind: IconResourceKind) -> Result<I
     let url = reqwest::Url::parse(&url).map_err(|_| "Invalid website address")?;
     if !allowed(&url) { return Err("Website icons require an http or https address without credentials".into()); }
     let client = reqwest::Client::builder()
-        .user_agent("Tessera/0.4 website-icon")
+        .user_agent(concat!("TesaWorks/", env!("CARGO_PKG_VERSION"), " website-icon"))
         .connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 || !allowed(attempt.url()) {

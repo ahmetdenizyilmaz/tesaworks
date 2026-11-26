@@ -20,7 +20,7 @@ pub fn definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "list_panels",
-            "description": "Find the agent sessions (Claude, Codex, OpenCode, Antigravity) open in this Tessera window, including \
+            "description": "Find the agent sessions (Claude, Codex, OpenCode, Antigravity) open in this TesaWorks window, including \
         panels inside groups. Panel, session, subwindow, sub-window, pane, tab, chat, conversation, and \
         other agent refer to these same destinations. Call this when the user says 'the other session', \
         'another subwindow', or 'the other one', before sending a message or reading its context. \
@@ -32,7 +32,7 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "send_to_panel",
             "description": "Send, tell, ask, message, or forward text to another open Claude or Codex \
-        session in Tessera. Use for requests such as 'send the other session this message', 'tell the \
+        session in TesaWorks. Use for requests such as 'send the other session this message', 'tell the \
         backend subwindow', 'ask the other tab', or 'message the other agent'. Panel, session, subwindow, \
         sub-window, pane, tab, chat and conversation mean the same destination here. Call list_panels \
         to identify the recipient, then pass its returned name or id in panel. If several recipients \
@@ -456,7 +456,7 @@ async fn read_panel(app: &AppHandle, caller_id: &str, args: Value) -> Result<Val
 
 /// Deliver a request received over an authenticated LAN connection into a
 /// local panel. It deliberately cannot target another remote panel, so peers
-/// cannot turn Tessera into a transitive relay.
+/// cannot turn TesaWorks into a transitive relay.
 pub async fn deliver_inbound(
     app: &AppHandle,
     target_id: &str,

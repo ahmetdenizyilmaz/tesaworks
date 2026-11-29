@@ -7,12 +7,50 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Stdio};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, Weak,
 };
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{broadcast, mpsc, oneshot};
-use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Message};
+
+fn websocket_config() -> WebSocketConfig {
+    // Codex sends a complete JSON-RPC reply in one frame. Saved histories can
+    // exceed tungstenite's 16 MiB frame default even though they fit its 64 MiB
+    // message budget. Keep that bounded budget and allow a frame to fill it.
+    let defaults = WebSocketConfig::default();
+    WebSocketConfig { max_frame_size: defaults.max_message_size, ..defaults }
+}
+
+async fn read_websocket<S>(mut reader: S, client: Weak<Client>)
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    while let Some(message) = reader.next().await {
+        let Some(c) = client.upgrade() else { return; };
+        match message {
+            Ok(Message::Text(text)) => match serde_json::from_str(&text) {
+                Ok(value) => c.receive(value),
+                Err(error) => {
+                    c.fail(&format!("Codex sent malformed JSON: {error}"));
+                    return;
+                }
+            },
+            Ok(Message::Close(frame)) => {
+                let reason = frame.map(|f| format!("Codex connection closed: {f}"))
+                    .unwrap_or_else(|| "Codex connection closed".into());
+                c.fail(&reason);
+                return;
+            }
+            Err(error) => {
+                c.fail(&format!("Codex connection failed: {error}"));
+                return;
+            }
+            _ => {}
+        }
+    }
+    if let Some(c) = client.upgrade() { c.fail("Codex connection closed"); }
+}
 
 pub type Reply = Result<Value, String>;
 pub struct Client {
@@ -128,7 +166,7 @@ impl Client {
                 );
                 if let Ok(Ok((ws, _))) = tokio::time::timeout(
                     Duration::from_millis(300),
-                    tokio_tungstenite::connect_async(request),
+                    tokio_tungstenite::connect_async_with_config(request, Some(websocket_config()), false),
                 )
                 .await
                 {
@@ -141,38 +179,23 @@ impl Client {
                 client.stop();
                 return Err("Codex terminal backend did not become ready. Check that Codex supports authenticated app-server WebSockets.".into());
             };
-            let (mut writer, mut reader) = ws.split();
+            let (mut writer, reader) = ws.split();
             let weak = Arc::downgrade(&client);
             tokio::spawn(async move {
                 while let Some(value) = rx.recv().await {
                     if value.is_null() {
                         break;
                     }
-                    if writer.send(Message::Text(value.to_string())).await.is_err() {
+                    if let Err(error) = writer.send(Message::Text(value.to_string())).await {
+                        if let Some(c) = weak.upgrade() {
+                            c.fail(&format!("Cannot send to Codex: {error}"));
+                        }
                         break;
                     }
                 }
                 let _ = writer.close().await;
             });
-            tokio::spawn(async move {
-                while let Some(Ok(message)) = reader.next().await {
-                    let Some(c) = weak.upgrade() else {
-                        break;
-                    };
-                    if let Message::Text(text) = message {
-                        match serde_json::from_str(&text) {
-                            Ok(v) => c.receive(v),
-                            Err(_) => {
-                                c.fail("Codex sent malformed JSON");
-                                break;
-                            }
-                        }
-                    }
-                }
-                if let Some(c) = weak.upgrade() {
-                    c.fail("Codex connection closed");
-                }
-            });
+            tokio::spawn(read_websocket(reader, Arc::downgrade(&client)));
         } else {
             let weak = Arc::downgrade(&client);
             std::thread::spawn(move || {
@@ -498,6 +521,96 @@ mod tests {
         };
         let (result, _) = tokio::join!(request, server);
         assert_eq!(result.unwrap()["models"], json!(["test"]));
+    }
+
+    #[tokio::test]
+    async fn saved_history_larger_than_default_frame_resumes_and_keeps_connection_usable() {
+        use tokio_tungstenite::{tungstenite::protocol::Role, WebSocketStream};
+        // Reproduce the old failure, then exercise the production limit and
+        // reader with the same single-frame reply. No real model or history.
+        for fixed in [false, true] {
+            let (c, mut wire) = mock();
+            let c = Arc::new(c);
+            let config = if fixed { websocket_config() } else { WebSocketConfig::default() };
+            assert_eq!(config.max_message_size, Some(64 << 20), "Keep the existing message budget");
+            let (transport, server_transport) = tokio::io::duplex(64 * 1024);
+            let socket = WebSocketStream::from_raw_socket(transport, Role::Client, Some(config)).await;
+            let mut server = WebSocketStream::from_raw_socket(server_transport, Role::Server, None).await;
+            let reader = tokio::spawn(read_websocket(socket, Arc::downgrade(&c)));
+            let request = c.call("thread/resume", json!({"threadId":"thread-a"}));
+            let reply = async {
+                let request = wire.recv().await.unwrap();
+                assert_eq!(request["method"], "thread/resume");
+                assert_eq!(request["params"]["threadId"], "thread-a");
+                let text = "h".repeat(20 * 1024 * 1024);
+                let message = json!({"id":request["id"],"result":{
+                    "thread":{"id":"thread-a","turns":[{"items":[{"text":text}]}]}
+                }});
+                let sent = server.send(Message::Text(message.to_string())).await;
+                if fixed { sent.unwrap(); }
+            };
+            let (result, _) = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(request, reply) }).await.unwrap();
+            if fixed {
+                let restored = result.unwrap();
+                assert_eq!(restored["thread"]["id"], "thread-a");
+                assert_eq!(restored["thread"]["turns"][0]["items"][0]["text"].as_str().unwrap().len(), 20 * 1024 * 1024);
+                assert!(c.alive.load(Ordering::Acquire));
+                // A successful large reply must not merely survive parsing;
+                // the next request on that same connection must still work.
+                let request = c.call("thread/read", json!({"threadId":"thread-a"}));
+                let reply = async {
+                    let request = wire.recv().await.unwrap();
+                    server.send(Message::Text(json!({"id":request["id"],"result":{"thread":{"id":"thread-a"}}}).to_string())).await.unwrap();
+                };
+                let (result, _) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(request, reply) }).await.unwrap();
+                assert_eq!(result.unwrap()["thread"]["id"], "thread-a");
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains("Codex connection failed:"), "{error}");
+                assert!(error.contains("16777216"), "Transport errors must retain the actual size limit: {error}");
+                assert!(!c.alive.load(Ordering::Acquire));
+            }
+            c.stop();
+            reader.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn websocket_close_reason_reaches_pending_requests_and_panel() {
+        use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+        let (c, mut wire) = mock();
+        let c = Arc::new(c);
+        let request = c.call("thread/resume", json!({"threadId":"thread-a"}));
+        let close = async {
+            wire.recv().await.unwrap();
+            let reader = futures_util::stream::iter([Ok(Message::Close(Some(CloseFrame {
+                code: CloseCode::Restart, reason: "backend restarting".into(),
+            })))]);
+            read_websocket(reader, Arc::downgrade(&c)).await;
+        };
+        let (result, _) = tokio::join!(request, close);
+        let reason = result.unwrap_err();
+        assert!(reason.contains("backend restarting"));
+        assert!(reason.contains("1012"));
+        assert_eq!(c.events.lock().unwrap().back().unwrap()["message"]["params"]["message"], reason);
+        assert_eq!(*c.thread.lock().unwrap(), Some("thread-a".into()));
+        assert!(c.pending.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "Read-only check of an explicitly selected saved thread; no model turns"]
+    async fn live_large_saved_history_read() {
+        let sid = std::env::var("TESSERA_CODEX_TEST_THREAD").expect("Set TESSERA_CODEX_TEST_THREAD");
+        let c = Client::spawn("large-history-read", super::super::executable::resolve(None).unwrap(),
+            true, HashMap::new(), None).await.unwrap();
+        let saved = c.call("thread/read", json!({"threadId":sid,"includeTurns":true})).await.unwrap();
+        assert_eq!(saved["thread"]["id"], sid);
+        let bytes = serde_json::to_vec(&saved).unwrap().len();
+        assert!(bytes > 16 * 1024 * 1024, "Use a history that reproduces the old frame limit");
+        let summary = c.call("thread/read", json!({"threadId":sid,"includeTurns":false})).await.unwrap();
+        assert_eq!(summary["thread"]["id"], sid);
+        println!("PASS saved history: {bytes} bytes, exact ID preserved, second request succeeded");
+        c.stop();
     }
     #[test]
     fn unsupported_requests_fail_closed() {

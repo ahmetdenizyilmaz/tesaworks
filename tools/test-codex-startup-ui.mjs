@@ -31,6 +31,10 @@ try {
     if (mode === "error") {
       await expect(panel.getByRole("alert")).toContainText("fixture failure");
       await expect(panel.getByLabel("Message Codex")).toHaveCount(0);
+      await expect(panel).toContainText("Codex could not reconnect.");
+      await expect(panel).toContainText("Your saved conversation is kept.");
+      await expect(panel.locator(".codex-fork-opening .spin")).toHaveCount(0);
+      await expect(panel.getByRole("button", { name: "Retry / resume" })).toHaveClass(/btn-secondary/);
       await page.evaluate(() => { window.startupError = false; });
       await panel.getByRole("button", { name: "Retry / resume" }).click();
     }

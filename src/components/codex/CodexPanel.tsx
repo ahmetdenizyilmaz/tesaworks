@@ -24,7 +24,7 @@ import type { CodexDiscovery } from "../../types/codex";
 import { markForkConsumed, peekForkContext, startFork, submitForkOpeningToTerminal, takeForkOpeningMessage } from "../../lib/forkActions";
 import { CodexItemView } from "./CodexItemView";
 import { ForkNotice } from "../chat/ForkNotice";
-import { Loader2 } from "lucide-react";
+import { Loader2, Unplug } from "lucide-react";
 import { usePanelWindow } from '../windows/PanelWindowContext';
 
 
@@ -90,6 +90,7 @@ export function CodexPanel({ instanceId }: { instanceId: string }) {
   const forkPending = !!instance?.config.fork?.pending;
   // Terminal panels never briefly show a chat composer while connecting.
   const openingTerminal = isTerminal && !terminalAttached;
+  const openingFailed = !!session?.error && (!ready || !session.connected) && !pending;
   const openingFork = !!instance?.config.fork && (forkPending || forkBootstrapped.current);
   useEffect(() => {
     if (!isTerminal || terminalAttached || !ready || !session?.connected || session?.busy || pending) return;
@@ -440,14 +441,14 @@ export function CodexPanel({ instanceId }: { instanceId: string }) {
               </div>
             </>
           ) : (
-            <>
-              {session.error}
+            <div className="codex-connection-error">
+              <span>{session.error}</span>
               {(!ready || !session.connected) && (
-                <button onClick={() => void restart()} disabled={pending}>
-                  Retry / resume
+                <button className="btn btn-secondary" onClick={() => void restart()} disabled={pending}>
+                  {pending ? "Reconnecting…" : "Retry / resume"}
                 </button>
               )}
-            </>
+            </div>
           )}
         </div>
       )}
@@ -472,14 +473,15 @@ export function CodexPanel({ instanceId }: { instanceId: string }) {
         </div>
       ) : openingTerminal ? (
         <div className="codex-transcript codex-fork-opening">
-          <Loader2 size={18} className="spin" />
+          {openingFailed ? <Unplug size={22} /> : <Loader2 size={18} className="spin" />}
           <p className="codex-empty">
-            {openingFork
+            {openingFailed ? "Codex could not reconnect."
+              : openingFork
               ? `Opening the Codex terminal with the conversation forked from ${instance.config.fork?.sourceName}…`
               : "Opening the Codex terminal…"}
           </p>
           <p className="codex-empty" style={{ fontSize: 11, opacity: 0.7 }}>
-            {session?.error ? "Use Retry / resume above to reconnect."
+            {openingFailed ? "Your saved conversation is kept. Use Retry / resume above to reconnect."
               : openingFork ? "Codex reads the earlier turns first; the terminal attaches as soon as it answers."
               : "Preparing your conversation. No message will be sent."}
           </p>

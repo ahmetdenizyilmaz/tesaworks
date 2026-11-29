@@ -11,6 +11,8 @@ await page.route('**/group-panels-test', route => route.fulfill({ contentType: '
 const dialog = page.getByRole('dialog');
 const tile = id => page.locator(`[data-panel-id="${id}"]`);
 const enter = async id => {
+  const focus = tile(id).getByTitle('Focus group');
+  if (await focus.count()) await focus.click();
   await tile(id).getByTitle('Enter group').click();
   await expect(tile(id)).toHaveCount(0);
 };
@@ -23,6 +25,22 @@ try {
   await expect(tile('chat').getByLabel('Message Codex')).toBeEnabled({ timeout: 60000 });
   if (process.env.TESSERA_GROUP_SCREENSHOTS) await page.screenshot({ path: `${process.env.TESSERA_GROUP_SCREENSHOTS}/group-controls.png` });
   const [work, research] = await page.evaluate(() => [...window.groups.getState().groups.keys()]);
+  // Exercise separate, real clicks. One gesture must never both focus and enter.
+  for (const part of ['body', 'title', 'tab']) {
+    await page.evaluate(() => window.layout.getState().setFocused('chat'));
+    const surface = part === 'tab' ? page.locator(`[data-tab-id="${work}"]`)
+      : part === 'title' ? tile(work).locator('.terminal-toolbar > span').first()
+      : tile(work).locator('.group-preview > div').last();
+    if (part === 'body') await tile(work).locator('.unfocused-overlay').click();
+    else await surface.click();
+    expect(await page.evaluate(() => window.layout.getState().focusedId)).toBe(work);
+    expect(await page.evaluate(() => window.groups.getState().groupStack)).toEqual([]);
+    await surface.click();
+    await expect(tile(work)).toHaveCount(0);
+    await goMain();
+  }
+  await page.locator('[data-tab-id="chat"]').click();
+  console.log('PASS group body, title, and tab each focus first and enter on the next click');
   await tile('chat').getByLabel('Message Codex').fill('Keep this draft while moving');
   await tile('chat').getByRole('button', { name: 'Move to group', exact: true }).click();
   await expect(dialog).toBeVisible();

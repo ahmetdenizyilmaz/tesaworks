@@ -273,6 +273,15 @@ export function MosaicLayout() {
     document.body.style.cursor = gutter.axis === 'x' ? 'col-resize' : 'row-resize';
   }, [useLayoutStore, document]);
 
+  const activateGroup = useCallback((id: string) => {
+    if (useLayoutStore.getState().focusedId === id) {
+      enterGroup(id);
+    } else {
+      startResizeLock();
+      setFocused(id);
+    }
+  }, [useLayoutStore, enterGroup, startResizeLock, setFocused]);
+
   // Pointer-down: start drag OR focus
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -301,10 +310,10 @@ export function MosaicLayout() {
       return;
     }
 
-    // Clicking a group body enters it.
+    // The preview and the unfocused overlay share this single activation.
     const currentPanelType = useLayoutStore.getState().panelTypes[panelId];
     if (currentPanelType === 'group') {
-      enterGroup(panelId);
+      activateGroup(panelId);
       return;
     }
 
@@ -322,7 +331,7 @@ export function MosaicLayout() {
       startResizeLock();
       setFocused(panelId);
     }
-  }, [setFocused, startResizeLock, useLayoutStore, enterGroup]);
+  }, [setFocused, startResizeLock, useLayoutStore, activateGroup]);
 
   // Global pointer listeners for drag and resize
   useEffect(() => {
@@ -431,7 +440,7 @@ export function MosaicLayout() {
           applySnapRef.current(ds.panelId, ds.currentSnap);
         } else if (!ds.started) {
           if (useLayoutStore.getState().panelTypes[ds.panelId] === 'group') {
-            enterGroup(ds.panelId);
+            activateGroup(ds.panelId);
             return;
           }
           // An already focused panel does not resize. Locking it here swallowed
@@ -485,7 +494,7 @@ export function MosaicLayout() {
       window.removeEventListener('blur', onBlur);
       if (resizeRef.current) cancel();
     };
-  }, [startResizeLock, useLayoutStore, window, document, sourceWindow, enterGroup]);
+  }, [startResizeLock, useLayoutStore, window, document, sourceWindow, activateGroup]);
 
   // Keep the same measured root while empty: autosave restoration happens
   // after mount, and the container observer is registered only once.
@@ -589,7 +598,7 @@ export function MosaicLayout() {
             >
             <PanelAppearance panelId={id}>
             {panelType === 'group'
-              ? <GroupPreview groupId={id} />
+              ? <GroupPreview groupId={id} focused={isFocused} onActivate={activateGroup} />
               : panelType === 'widget'
               ? <WidgetPanel instanceId={id} />
               : panelType === 'computer'

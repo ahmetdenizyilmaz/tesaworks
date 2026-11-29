@@ -11,10 +11,11 @@ import { PanelShortcutBadge } from '../layout/PanelShortcutBadge';
 import { AddExistingPanelButton, MovePanelButton } from './GroupPanelPicker';
 import { PanelAppearanceButton } from '../appearance/BackgroundSettings';
 import { PanelLockButton } from '../layout/PanelLockButton';
-import { usePanelWindow } from '../windows/PanelWindowContext';
 
 interface GroupPreviewProps {
   groupId: string;
+  focused: boolean;
+  onActivate: (id: string) => void;
 }
 
 const EMPTY_CHILD_IDS: string[] = [];
@@ -160,19 +161,14 @@ function ChildTile({ childId }: { childId: string }) {
   );
 }
 
-export function GroupPreview({ groupId }: GroupPreviewProps) {
-  const panelWindow = usePanelWindow();
+export function GroupPreview({ groupId, focused, onActivate }: GroupPreviewProps) {
   const group = useGroupStore((s) => s.groups.get(groupId));
   const remotePeer = useLanStore((s) => s.status?.peers.find((p) => p.deviceId === group?.remotePeerId));
   const childIds = group?.childIds ?? EMPTY_CHILD_IDS;
-  const enterGroup = useGroupStore((s) => s.enterGroup);
   const isBeingEntered = useGroupStore(
     (s) => s.transitionDirection === 'enter' && s.transitionGroupId === groupId,
   );
 
-  const handleEnter = () => {
-    if (panelWindow.enterGroup) panelWindow.enterGroup(groupId); else enterGroup(groupId);
-  };
 
   return (
     <div className="group-preview"
@@ -199,7 +195,6 @@ export function GroupPreview({ groupId }: GroupPreviewProps) {
           cursor: 'grab',
           minHeight: 32,
         }}
-        onDoubleClick={handleEnter}
       >
         <span style={{ color: group?.color ?? 'var(--accent)', display: 'flex', alignItems: 'center' }}>
           {group?.remotePeerId ? <Monitor size={14} /> : <Folder size={14} />}
@@ -232,7 +227,7 @@ export function GroupPreview({ groupId }: GroupPreviewProps) {
         <PanelAppearanceButton panelId={groupId} />
         <PanelLockButton panelId={groupId} />
         <button
-          onClick={(e) => { e.stopPropagation(); handleEnter(); }}
+          onClick={(e) => { e.stopPropagation(); onActivate(groupId); }}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -246,10 +241,10 @@ export function GroupPreview({ groupId }: GroupPreviewProps) {
             cursor: 'pointer',
             flexShrink: 0,
           }}
-          title="Enter group"
+          title={focused ? 'Enter group' : 'Focus group'}
         >
           <LogIn size={12} />
-          Enter
+          {focused ? 'Enter' : 'Focus'}
         </button>
         <button
           onClick={(e) => { e.stopPropagation(); void closePanel(groupId); }}
@@ -289,7 +284,6 @@ export function GroupPreview({ groupId }: GroupPreviewProps) {
           overflow: 'auto',
           cursor: 'pointer',
         }}
-        onClick={handleEnter}
       >
         <span
           style={{
@@ -320,7 +314,7 @@ export function GroupPreview({ groupId }: GroupPreviewProps) {
             <br />
             <span style={{ fontSize: 11, opacity: 0.7 }}>
               {group?.remotePeerId && remotePeer?.panels.length
-                ? 'Restore panels in Settings → Local Network' : 'Click to enter'}
+                ? 'Restore panels in Settings → Local Network' : focused ? 'Click to enter' : 'Click to focus'}
             </span>
           </div>
         ) : (

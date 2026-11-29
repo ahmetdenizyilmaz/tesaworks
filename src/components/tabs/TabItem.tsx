@@ -97,15 +97,16 @@ export function TabItem({ id, onContextMenu, isDragActive, dragSourceId }: TabIt
   const isActive = activeTabId === id;
 
   const handleClick = () => {
+    if (isGroup && useLayoutStore.getState().focusedId === id) {
+      enterGroup(id);
+      return;
+    }
     setActiveTab(id);
     setFocused(id);
   };
 
   const handleDoubleClick = () => {
-    if (isGroup) {
-      enterGroup(id);
-      return;
-    }
+    if (isGroup) return;
     // Widgets have fixed labels; instances and plugins rename inline
     if (isWidget || isRemote) return;
     setRenameValue(tabName);

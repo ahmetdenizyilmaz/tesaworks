@@ -10,7 +10,7 @@ async function dragStart(p, selector, to) {
   await p.mouse.move(to.x, to.y, { steps: 10 });
 }
 try {
-  await page.goto('http://127.0.0.1:1420/tools/window-fixture.html');
+  await page.goto(`${process.argv[2] ?? 'http://127.0.0.1:1420'}/tools/window-fixture.html`, { timeout: 60000 });
   await expect(page.locator('.tab-item')).toHaveCount(3);
   // Pulling off the strip offers a window, not the nearest group tab.
   await dragStart(page, '.tab-item:has-text("Timer")', { x: 400, y: 230 });
@@ -50,7 +50,13 @@ try {
   // Drop into the group currently open in the child window, not its root.
   await child.getByTitle('Add a panel', { exact: true }).click();
   await child.getByRole('button', { name: 'New group', exact: true }).click();
-  await child.getByTitle('Enter group').click();
+  const groupTab = child.locator('.detached-tab').filter({ hasText: 'Group' }).last();
+  const otherTab = child.locator('.detached-tab').filter({ hasText: 'Timer' });
+  await otherTab.click();
+  await groupTab.click();
+  await expect(groupTab).toHaveAttribute('aria-selected', 'true');
+  await expect(child.locator('.detached-tab')).toHaveCount(3);
+  await groupTab.click();
   await expect(child.locator('.detached-tab')).toHaveCount(0);
   const nested = await child.locator('html').getAttribute('data-workspace-group');
   await page.evaluate(label => { window.dropTarget = { label, x: 1600, y: 100, clientX: 100, clientY: 20 }; }, childLabel);
@@ -62,7 +68,7 @@ try {
   await child.getByTitle('Back to parent group').click();
   await child.locator('.detached-tab:has-text("Lichess")').click();
   await page.evaluate(() => { window.dropTarget = { label: 'main', x: 100, y: 100, clientX: 40, clientY: 20 }; });
-  await dragStart(child, '.browser-title', { x: 400, y: 250 });
+  await dragStart(child, '.browser-title:has-text("Lichess")', { x: 400, y: 250 });
   await child.mouse.up();
   await expect(page.locator('.tab-item:has-text("Lichess")')).toBeVisible();
   expect(await page.evaluate(() => window.calls.some(c => c.command === 'browser_panel_close' && c.args.id === window.lichess))).toBe(false);

@@ -73,7 +73,7 @@ function Viewer() {
       {order.map(id => <div key={id} data-fixture-id={id.slice('lan:owner:'.length)}
         data-panel-id={id} tabIndex={-1}
         data-fixture-group={types[id] === 'group' ? id : undefined} style={{ width: 380, height: 580 }}>
-        {types[id] === 'group' ? <GroupPreview groupId={id} /> : <RemotePanel instanceId={id} />}
+        {types[id] === 'group' ? <GroupPreview groupId={id} focused onActivate={useGroupStore.getState().enterGroup} /> : <RemotePanel instanceId={id} />}
       </div>)}
     </div>
     <NetworkSettings />

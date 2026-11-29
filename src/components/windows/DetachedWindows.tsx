@@ -55,9 +55,13 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
   const ids = layout(s => s.tabOrder);
   const active = layout(s => s.activeTabId);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
-  const select = (id: string) => { layout.getState().setActiveTab(id); layout.getState().setFocused(id); };
   const label = windowLabel(workspace.id);
   const enterGroup = useCallback((id: string) => setPath(previous => [...previous, id]), []);
+  const select = (id: string) => {
+    const current = layout.getState();
+    if (groups.has(id) && current.focusedId === id) enterGroup(id);
+    else current.setFocused(id);
+  };
   useEffect(() => installWorkspaceHistoryShortcuts(child), [child]);
   useEffect(() => {
     child.document.documentElement.dataset.workspaceGroup = groupId;

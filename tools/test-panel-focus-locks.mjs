@@ -17,6 +17,15 @@ async function drag(gutter, dx, dy) {
 try {
   await page.goto(`${process.argv[2] ?? 'http://127.0.0.1:1420'}/tools/window-fixture.html`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.tab-item')).toHaveCount(3);
+  const trio = await page.evaluate(() => [window.lichess, window.group, window.timer]);
+  await drag(page.locator('.mosaic-gutter-x'), -110, 0);
+  const largeSlot = await tile(page, trio[0]).boundingBox();
+  for (const id of [trio[2], trio[1], trio[0]]) {
+    await tile(page, id).click();
+    await expect.poll(() => page.evaluate(() => window.layout.getState().focusedId)).toBe(id);
+    await expect.poll(() => tile(page, id).boundingBox()).toEqual(largeSlot);
+  }
+  console.log('PASS clicking each of three panels after a divider drag promotes it into the same large rectangle');
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) window.creation.createPluginPanel('notepad');
     window.layout.getState().setFocused(window.lichess);

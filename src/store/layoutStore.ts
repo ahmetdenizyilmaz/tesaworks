@@ -366,14 +366,21 @@ export function computeFocusedLayout(config: LayoutConfig, id: string | null, fr
   const rotates = config.type === 'main' || config.type === 'grid';
   const order = [...config.panelOrder];
   const targetIndex = id ? order.indexOf(id) : -1;
-  const slots = order.map(panelId => previousRects.get(panelId)!);
-  // Smaller layouts normally resize in place. With locks, keep their physical
-  // slots and move only eligible panels so a pinned neighbor cannot be pushed.
-  const useLockedSlots = !rotates && order.some(panelId => lockedIds.has(panelId)) && validSlotRects(slots, order.length);
-  if (useLockedSlots) config = { ...config, slotRects: slots };
+  const hasLocks = order.some(panelId => lockedIds.has(panelId));
+  const savedSlots = order.length === 3 && validSlotRects(config.slotRects, 3) ? config.slotRects : undefined;
+  const slots = savedSlots ?? order.map(panelId => previousRects.get(panelId)!);
+  // A resized three-panel layout keeps its dividers and promotes the selection
+  // into its largest slot. Equal-area slots have no large one to promote into.
+  if (savedSlots && targetIndex >= 0 && !hasLocks
+    && slots.every(r => Math.abs(r.w * r.h - 10000 / 3) < .01)) {
+    config = { ...config, slotRects: undefined };
+    return { layoutConfig: config, panelRects: computeRects(config, id, fraction, sideFractions) };
+  }
+  const fixedSlots = !rotates && (savedSlots !== undefined || (hasLocks && validSlotRects(slots, order.length)));
+  if (fixedSlots) config = { ...config, slotRects: slots };
   const mainIndex = rotates ? 0 : slots.reduce((best, rect, i) =>
     rect && rect.w * rect.h > (slots[best]?.w ?? 0) * (slots[best]?.h ?? 0) ? i : best, 0);
-  if ((rotates || useLockedSlots) && targetIndex >= 0 && targetIndex !== mainIndex) {
+  if ((rotates || fixedSlots) && targetIndex >= 0 && targetIndex !== mainIndex) {
     const movable = order.map((panelId, i) => ({ panelId, i })).filter(({ panelId, i }) =>
       i === mainIndex || panelId === id || !lockedIds.has(panelId));
     // Start at the main slot while preserving the existing clockwise ring.
@@ -381,7 +388,7 @@ export function computeFocusedLayout(config: LayoutConfig, id: string | null, fr
     const ring = [...movable.slice(start), ...movable.slice(0, start)];
     const next = [id!, ...ring.map(entry => entry.panelId).filter(panelId => panelId !== id)];
     ring.forEach((entry, i) => { order[entry.i] = next[i]; });
-    config = { ...config, panelOrder: order, ...(useLockedSlots ? { slotRects: slots } : {}) };
+    config = { ...config, panelOrder: order };
   }
   return { layoutConfig: config, panelRects: computeRects(config, id, fraction, sideFractions) };
 }

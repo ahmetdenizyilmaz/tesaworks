@@ -1,5 +1,6 @@
 import { beforeEach, expect, it } from 'vitest';
-import { computeRects, createLayoutStore, validSlotRects } from './layoutStore';
+import { computeGutters, computeRects, createLayoutStore, validSlotRects } from './layoutStore';
+import { resizePanels } from '../lib/panelResize';
 import { usePanelLockStore } from './panelLockStore';
 import type { LayoutConfig, PanelRect } from '../types/session';
 
@@ -66,13 +67,56 @@ it('swaps only the main and directly selected panels when every panel is locked'
   expect(store.getState().panelRects.get(main)).toEqual(before.get('g'));
   for (const id of ids.filter(id => id !== main && id !== 'g')) expect(store.getState().panelRects.get(id)).toEqual(before.get(id));
 });
-it.each([2, 3, 4])('keeps manually resized slots fixed when focusing a %s-panel layout', count => {
+it.each([2, 4])('keeps manually resized slots fixed when focusing a %s-panel layout', count => {
   const store = createLayoutStore(); ids.slice(0, count).forEach(id => store.getState().addPanel(id));
   const config = store.getState().layoutConfig!;
   const rects = computeRects(config, 'a', { x: .2, y: .1 });
   store.getState().setRawPanelRects(rects);
   store.getState().finishResize('x', ['a'], ['b']);
   ids.slice(0, count).forEach(id => { store.getState().setFocused(id); expect(store.getState().panelRects).toEqual(rects); });
+});
+it.each(['a', 'b'])('promotes each selected panel into the largest resized slot after dragging with %s focused', initial => {
+  const store = createLayoutStore();
+  const panels = ['a', 'b', 'c'];
+  panels.forEach(id => store.getState().addPanel(id));
+  store.getState().setFocused(initial);
+  const before = store.getState().panelRects;
+  const gutter = computeGutters(before).find(g => g.axis === 'x')!;
+  const resized = resizePanels(before, gutter, -8);
+  store.getState().setRawPanelRects(resized);
+  store.getState().finishResize(gutter.axis, gutter.panelsBefore, gutter.panelsAfter);
+  const largest = [...resized.values()].sort((a, b) => b.w * b.h - a.w * a.h)[0];
+  const saved = store.getState();
+  const reopened = createLayoutStore();
+  reopened.getState().restoreLayout(panels, initial, initial, saved.layoutConfig, resized, saved.stealFraction);
+  for (const layout of [store, reopened]) {
+    for (const id of ['c', 'a', 'b', 'c']) {
+      layout.getState().setFocused(id);
+      expect(layout.getState().focusedId).toBe(id);
+      expect(layout.getState().panelRects.get(id)).toEqual(largest);
+      expect(shape(layout.getState().panelRects)).toEqual(shape(resized));
+      expect(layout.getState().tabOrder).toEqual(panels);
+    }
+  }
+  store.getState().addPanel('d');
+  store.getState().removePanel('d');
+  store.getState().setFocused('b');
+  const afterRemoval = store.getState().panelRects;
+  const selected = afterRemoval.get('b')!;
+  for (const id of ['a', 'c']) {
+    const other = afterRemoval.get(id)!;
+    expect(selected.w * selected.h).toBeGreaterThan(other.w * other.h);
+  }
+});
+it('enlarges the selected panel when three saved columns have equal areas', () => {
+  const store = createLayoutStore();
+  const panels = ['a', 'b', 'c'];
+  const fraction = { x: .5, y: .5 };
+  const config: LayoutConfig = { type: 'three-col', panelOrder: panels };
+  const rects = computeRects(config, null, fraction);
+  store.getState().restoreLayout(panels, 'a', 'a', { ...config, slotRects: [...rects.values()] }, rects, fraction);
+  store.getState().setFocused('b');
+  expect(store.getState().panelRects.get('b')!.w).toBeGreaterThan(100 / 3);
 });
 it.each(['left', 'right', 'top', 'bottom'])('keeps pinned slots stable in the %s layout', direction => {
   const store = createLayoutStore(); ids.forEach(id => store.getState().addPanel(id));

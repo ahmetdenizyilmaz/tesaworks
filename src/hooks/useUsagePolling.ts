@@ -23,29 +23,51 @@ export function useUsagePolling() {
   const interval = useSettingsStore((s) => s.settings.usagePollingInterval);
 
   useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
     const pollUsage = async () => {
+      const codexPanels = new Map<string, string[]>();
       for (const [id, instance] of useInstanceStore.getState().instances) {
+        if (disposed) return;
         if (instance.status !== 'running') continue;
         const source = usageSource(instance);
         if (!source) continue;
+        if (source.provider === 'codex') {
+          const threadId = source.args.threadId;
+          const panels = codexPanels.get(threadId) ?? [];
+          panels.push(id);
+          codexPanels.set(threadId, panels);
+          continue;
+        }
         try {
           const usage = await invoke<UsageInfo>(source.command, source.args);
-          if (usage) useUsageStore.getState().setUsage(id, { ...usage, provider: source.provider });
+          if (!disposed && usage) useUsageStore.getState().setUsage(id, { ...usage, provider: source.provider });
         } catch {
           // Silently skip failed usage polls
         }
       }
+      if (!disposed && codexPanels.size) {
+        try {
+          const totals = await invoke<Record<string, UsageInfo>>('codex_sessions_usage', { threadIds: [...codexPanels.keys()] });
+          if (disposed) return;
+          for (const [threadId, ids] of codexPanels) {
+            for (const id of ids) {
+              if (totals[threadId] && useInstanceStore.getState().instances.get(id)?.codexThreadId === threadId) {
+                useUsageStore.getState().setUsage(id, { ...totals[threadId], provider: 'codex' });
+              }
+            }
+          }
+        } catch { /* Retry on the next poll. */ }
+      }
+      if (!disposed) timer = setTimeout(pollUsage, interval);
     };
 
     // Initial poll after a delay
-    const initialTimeout = setTimeout(pollUsage, 5000);
-
-    // Regular polling
-    const timer = setInterval(pollUsage, interval);
+    timer = setTimeout(pollUsage, 5000);
 
     return () => {
-      clearTimeout(initialTimeout);
-      clearInterval(timer);
+      disposed = true;
+      clearTimeout(timer);
     };
   }, [interval]);
 }

@@ -234,6 +234,7 @@ pub fn run() {
             sessions::usage_report::usage_report,
             sessions::usage_report::office_prices,
             sessions::usage_report::codex_session_usage,
+            sessions::usage_report::codex_sessions_usage,
             activity::activity_session_usage,
             sessions::usage_checker::check_claude_usage,
             sessions::image_saver::save_chat_image,

@@ -22,6 +22,7 @@ export interface OfficeGameState {
   prices: Record<string, OfficeRates>;
   companyOpen: boolean;
   settleUsage: (record: ActivityRecord) => void;
+  settleUsageBatch: (records: readonly ActivityRecord[]) => void;
   tickActivity: (now?: number, offline?: boolean) => void;
   ensureCapacity: (ids: string[]) => void;
   equipPC: (id: string, itemId: string) => void;
@@ -75,36 +76,59 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
   layout: getDefaultLayout(), workers: {}, profiles: {}, panelAliases: {}, currency: 0, totalEarned: 0, completedTasks: 0,
   inventory: {}, purchasedItems: [], rewards: [], claimed: {}, startedAt: Date.now(), pendingRecords: [], syncError: null, lastResetId: null,
   editMode: false, shopOpen: false, selectedItem: null, rotation: 0, editAction: 'place', movingId: null, repeatPurchase: false, notice: null,
-  settleUsage: record => {
-    const s = get();
-    if (record.kind !== 'turn' || record.actor.device || record.startedAt < s.startedAt) return;
-    const id = `${record.actor.provider}:${record.sessionId}:${record.id}`;
-    const panelId = s.panelAliases[record.actor.id] ?? record.actor.id;
-    const model = record.actor.model ?? 'unknown';
-    let entry = s.ledger[id];
-    if (!entry) {
-      const pricing = usageRates(model, s.prices);
-      entry = { usage: {...ZERO_USAGE}, multiplier: incomeMultiplier(s,panelId,record.actor.provider,model), ...pricing, panelId, modelKey: modelKey(record.actor.provider,model) };
+  settleUsage: record => get().settleUsageBatch([record]),
+  settleUsageBatch: records => {
+    const initial = get();
+    const s = { ...initial };
+    for (const record of records) {
+      if (record.kind !== 'turn' || record.actor.device || record.startedAt < s.startedAt) continue;
+      const id = `${record.actor.provider}:${record.sessionId}:${record.id}`;
+      const panelId = s.panelAliases[record.actor.id] ?? record.actor.id;
+      const model = record.actor.model ?? 'unknown';
+      let entry = s.ledger[id];
+      if (!entry) {
+        const pricing = usageRates(model, s.prices);
+        entry = { usage: {...ZERO_USAGE}, multiplier: incomeMultiplier(s,panelId,record.actor.provider,model), ...pricing, panelId, modelKey: modelKey(record.actor.provider,model) };
+      }
+      // Some providers reveal the effective model only with their first response.
+      if (entry.modelKey.endsWith(':unknown') && model !== 'unknown' && Object.values(entry.usage).every(v=>v===0)) {
+        entry = {...entry,...usageRates(model,s.prices),modelKey:modelKey(record.actor.provider,model)};
+      }
+      const delta = record.usage ? usageDelta(record.usage,entry.usage) : {...ZERO_USAGE};
+      const base = baseCoins(delta,entry.rates), coins = base*entry.multiplier;
+      const completed = record.status === 'completed' && !entry.completed;
+      const usage = Object.fromEntries(Object.keys(ZERO_USAGE).map(k => [k,entry.usage[k as keyof typeof ZERO_USAGE]+delta[k as keyof typeof ZERO_USAGE]])) as unknown as typeof ZERO_USAGE;
+      if (s.ledger[id] && !base && !completed) continue;
+      // Copy on the first change. Later turns see the progression from earlier
+      // turns in this batch, just as if they had arrived individually.
+      if (s.ledger === initial.ledger) {
+        s.ledger = { ...s.ledger };
+        s.profiles = { ...s.profiles };
+        s.modelBase = { ...s.modelBase };
+      }
+      const profile = s.profiles[panelId] ?? emptyProfile();
+      s.ledger[id] = { ...entry, usage, completed: entry.completed || completed };
+      s.currency += coins;
+      s.totalEarned += coins;
+      s.lifetimeCoins += coins;
+      s.companyBase += base;
+      s.modelBase[entry.modelKey] = (s.modelBase[entry.modelKey] ?? 0) + base;
+      s.completedTasks += Number(completed);
+      s.profiles[panelId] = { ...profile, coins: profile.coins + coins, tasks: profile.tasks + Number(completed) };
+      if (coins > 0) {
+        const reward = { id: `${id}:${record.updatedAt}`, panelId, name: record.actor.name,
+          task: record.prompt.slice(0, 180), coins, base, estimated: entry.estimated, at: record.updatedAt };
+        s.rewards = [reward, ...s.rewards].slice(0, 30);
+      }
     }
-    // Some providers reveal the effective model only with their first response.
-    if (entry.modelKey.endsWith(':unknown') && model !== 'unknown' && Object.values(entry.usage).every(v=>v===0)) {
-      entry = {...entry,...usageRates(model,s.prices),modelKey:modelKey(record.actor.provider,model)};
-    }
-    const delta = record.usage ? usageDelta(record.usage,entry.usage) : {...ZERO_USAGE};
-    const base = baseCoins(delta,entry.rates), coins = base*entry.multiplier;
-    const completed = record.status === 'completed' && !entry.completed;
-    const usage = Object.fromEntries(Object.keys(ZERO_USAGE).map(k => [k,entry.usage[k as keyof typeof ZERO_USAGE]+delta[k as keyof typeof ZERO_USAGE]])) as unknown as typeof ZERO_USAGE;
-    if (s.ledger[id] && !base && !completed) return;
-    const profile = s.profiles[panelId] ?? emptyProfile();
-    set({ ledger: {...s.ledger,[id]:{...entry,usage,completed:entry.completed || completed}},
-      currency:s.currency+coins,totalEarned:s.totalEarned+coins,lifetimeCoins:s.lifetimeCoins+coins,companyBase:s.companyBase+base,
-      modelBase:{...s.modelBase,[entry.modelKey]:(s.modelBase[entry.modelKey]??0)+base},
-      completedTasks:s.completedTasks+Number(completed),
-      profiles:{...s.profiles,[panelId]:{...profile,coins:profile.coins+coins,tasks:profile.tasks+Number(completed)}},
-      rewards:coins>0 ? [{id:`${id}:${record.updatedAt}`,panelId,name:record.actor.name,task:record.prompt.slice(0,180),coins,base,estimated:entry.estimated,at:record.updatedAt},...s.rewards].slice(0,30) : s.rewards });
+    if (s.ledger !== initial.ledger) set(s);
   },
   tickActivity: (now = Date.now(), offline = false) => set(s => ({profiles:Object.fromEntries(Object.entries(s.profiles).map(([id,p]) => [id,{...p,activity:activityAfter(p,now,offline),activityAt:now,activityState:s.workers[id]?.activity ?? 'idle'}]))})),
-  ensureCapacity: ids => set(s => { const layout=ensureWorkstations(s.layout,ids); return layout===s.layout ? s : {layout}; }),
+  ensureCapacity: ids => {
+    const current = get().layout;
+    const layout = ensureWorkstations(current, ids);
+    if (layout !== current) set({ layout });
+  },
   equipPC: (id,itemId) => {
     const s=get(), item=officeItem(itemId), p=s.profiles[id]??emptyProfile();
     if (!item?.pcMultiplier || p.pc===itemId || (itemId!=='pc-0' && !(s.inventory[itemId]>0))) return;

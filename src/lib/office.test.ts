@@ -22,6 +22,22 @@ const record = (id = 'turn'): ActivityRecord => ({ id, kind: 'turn', actor: { id
 beforeEach(() => { office.setState({companyBase:0,modelBase:{},permanent:1,location:'studio',expansions:0,spinoffs:0,lifetimeCoins:0,ledger:{},prices:{}, layout: emptyRoom(), workers: {}, profiles: {}, panelAliases: {}, currency: 150, totalEarned: 0, completedTasks: 0, inventory: {}, purchasedItems: [], rewards: [], claimed: {}, startedAt: 50, editMode: false, selectedItem: null, editAction: 'place', movingId: null, rotation: 0 }); });
 
 describe('office work and rewards', () => {
+  it('persists a catch-up batch once, in the same order as individually settled turns', () => {
+    const initial = office.getState();
+    const records = Array.from({ length: 100 }, (_, i) => record(String(i)));
+    for (const turn of records) initial.settleUsage(turn);
+    const sequential = storage.get('tessera-office');
+    office.setState(initial);
+    const writes = vi.spyOn(globalThis.localStorage, 'setItem');
+    try {
+      ingestOfficeRecords(records);
+      expect(storage.get('tessera-office')).toBe(sequential);
+      expect(writes).toHaveBeenCalledTimes(1);
+      ingestOfficeRecords(records);
+      office.getState().ensureCapacity([]);
+      expect(writes).toHaveBeenCalledTimes(1);
+    } finally { writes.mockRestore(); }
+  });
   it('retains the API cancellation marker through the done event and clears it for a new turn', () => {
     const chat = useLlmChatStore.getState();
     chat.addUserMessage('api', 'Task'); chat.startStreaming('api'); chat.markCancelled('api'); chat.finishStreaming('api');

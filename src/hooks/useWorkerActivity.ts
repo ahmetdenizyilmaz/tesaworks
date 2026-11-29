@@ -16,7 +16,7 @@ import { recordPanelWorkState } from '../lib/panelWorkState';
 
 /** Stable record IDs make polling, replay, and reopening the office idempotent. */
 export function ingestOfficeRecords(records: ActivityRecord[]) {
-  for (const record of records) useOfficeGameStore.getState().settleUsage(record);
+  useOfficeGameStore.getState().settleUsageBatch(records);
 }
 
 /** App-wide: characters and rewards keep updating while panels are visible. */
@@ -133,7 +133,9 @@ export function useWorkerActivity(): void {
           if (!previousSession || r.startedAt > previousSession.startedAt || (r.startedAt === previousSession.startedAt && r.updatedAt >= previousSession.updatedAt)) latestBySession.set(key, r);
           since = Math.max(since, r.startedAt);
         }
-        useOfficeGameStore.setState({ syncError: null, pendingRecords: [...waiting] });
+        if (store.syncError || waiting.size !== pending.length || pending.some(id => !waiting.has(id))) {
+          useOfficeGameStore.setState({ syncError: null, pendingRecords: [...waiting] });
+        }
         if (full) lastFullScan = Date.now();
         sync();
       } catch (error) {

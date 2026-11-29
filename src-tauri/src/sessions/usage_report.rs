@@ -21,7 +21,7 @@ use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -128,6 +128,25 @@ struct FileData {
 }
 
 static CACHE: Mutex<Option<HashMap<PathBuf, FileData>>> = Mutex::new(None);
+
+fn file_stamp(path: &Path) -> (Option<SystemTime>, u64) {
+    std::fs::metadata(path).map(|m| (m.modified().ok(), m.len())).unwrap_or((None, 0))
+}
+
+fn cached_file<'a>(cache: &'a mut HashMap<PathBuf, FileData>, path: &Path, codex: bool) -> &'a FileData {
+    let (modified, len) = file_stamp(path);
+    let parse = || FileData { modified, len, entries: if codex { parse_codex_file(path) } else { parse_file(path) } };
+    match cache.entry(path.to_path_buf()) {
+        std::collections::hash_map::Entry::Occupied(e) => {
+            let old = e.into_mut();
+            if modified.is_none() || modified != old.modified || len != old.len {
+                *old = parse();
+            }
+            old
+        }
+        std::collections::hash_map::Entry::Vacant(e) => e.insert(parse()),
+    }
+}
 
 pub fn entry_from_line(line: &str, fallback_session: &str, fallback_project: &str) -> Option<Entry> {
     // Cheap pre-check: most lines are user turns, tool results, or metadata.
@@ -303,16 +322,11 @@ fn all_entries() -> Vec<Entry> {
     walk(&codex_root, &mut files);
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let cache = guard.get_or_insert_with(HashMap::new);
-    let mut fresh: HashMap<PathBuf, FileData> = HashMap::with_capacity(files.len());
-    for path in files {
-        let (modified, len) = std::fs::metadata(&path).map(|m| (m.modified().ok(), m.len())).unwrap_or((None, 0));
-        let data = match cache.remove(&path) {
-            Some(existing) if existing.modified == modified && existing.len == len && modified.is_some() => existing,
-            _ => FileData { modified, len, entries: if path.starts_with(&codex_root) { parse_codex_file(&path) } else { parse_file(&path) } },
-        };
-        fresh.insert(path, data);
+    let files: HashSet<_> = files.into_iter().collect();
+    cache.retain(|path, _| files.contains(path));
+    for path in &files {
+        cached_file(cache, path, path.starts_with(&codex_root));
     }
-    *cache = fresh;
     // Global de-duplication, then oldest first.
     let mut seen = HashSet::new();
     let mut entries: Vec<Entry> = cache
@@ -525,32 +539,60 @@ pub async fn usage_report(start_date: String, end_date: String, db: tauri::State
     .map_err(|e| e.to_string())
 }
 
-/// Totals for one Codex thread (its own rollout plus its sub-agents'), for the
-/// Session usage dialog. Reads through the same cache as the report, so a poll
-/// re-parses only the rollouts that changed.
-#[tauri::command]
-pub async fn codex_session_usage(thread_id: String) -> Result<super::usage_parser::UsageInfo, String> {
-    if thread_id.is_empty() || !thread_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("Invalid Codex thread ID.".into());
-    }
-    Ok(tokio::task::spawn_blocking(move || {
-        let mut info = super::usage_parser::UsageInfo::default();
-        let mut models = BTreeSet::new();
-        for entry in all_entries().into_iter().filter(|e| e.provider == "codex" && e.session_id == thread_id) {
+// The first metadata row identifies the owner, including a sub-agent rollout
+// whose filename is its own ID. Unknown and older formats use the full parser.
+fn rollout_owner(path: &Path) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut line = Vec::new();
+    std::io::BufReader::new(file.take(128 * 1024)).read_until(b'\n', &mut line).ok()?;
+    let value: Value = serde_json::from_slice(&line).ok()?;
+    if value["type"] != "session_meta" { return None; }
+    let meta = &value["payload"];
+    meta["session_id"].as_str().or(meta["id"].as_str()).map(str::to_owned)
+}
+
+type SessionUsage = super::usage_parser::UsageInfo;
+
+fn codex_totals(root: &Path, ids: &[String], cache: &mut HashMap<PathBuf, FileData>) -> HashMap<String, SessionUsage> {
+    let mut totals: HashMap<_, _> = ids.iter().map(|id| (id.clone(), SessionUsage::default())).collect();
+    let mut files = Vec::new();
+    walk(root, &mut files);
+    files.sort();
+    let mut seen = HashSet::new();
+    for path in files {
+        if rollout_owner(&path).is_some_and(|id| !totals.contains_key(&id)) { continue; }
+        for entry in &cached_file(cache, &path, true).entries {
+            let Some(info) = totals.get_mut(&entry.session_id) else { continue };
+            if entry.key.as_ref().is_some_and(|key| !seen.insert(key.clone())) { continue; }
             info.input_tokens += entry.tokens.input;
             info.output_tokens += entry.tokens.output;
             info.cache_read_tokens += entry.tokens.cache_read;
             info.cache_write_tokens += entry.tokens.cache_write;
             info.message_count += 1;
-            if !entry.model.is_empty() {
-                models.insert(entry.model);
+            if !entry.model.is_empty() && !info.models.contains(&entry.model) {
+                info.models.push(entry.model.clone());
             }
         }
-        info.models = models.into_iter().collect();
-        info
-    })
-    .await
-    .map_err(|e| e.to_string())?)
+    }
+    for info in totals.values_mut() { info.models.sort(); }
+    totals
+}
+
+#[tauri::command]
+pub async fn codex_sessions_usage(thread_ids: Vec<String>) -> Result<HashMap<String, SessionUsage>, String> {
+    if thread_ids.iter().any(|id| id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
+        return Err("Invalid Codex thread ID.".into());
+    }
+    if thread_ids.is_empty() { return Ok(HashMap::new()); }
+    tokio::task::spawn_blocking(move || {
+        let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        codex_totals(&codex_sessions_dir(), &thread_ids, guard.get_or_insert_with(HashMap::new))
+    }).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn codex_session_usage(thread_id: String) -> Result<super::usage_parser::UsageInfo, String> {
+    Ok(codex_sessions_usage(vec![thread_id.clone()]).await?.remove(&thread_id).unwrap_or_default())
 }
 
 /// Totals for one session, de-duplicated and priced like the report.
@@ -558,7 +600,8 @@ pub fn session_totals(path: &Path) -> super::usage_parser::UsageInfo {
     let mut seen = HashSet::new();
     let mut info = super::usage_parser::UsageInfo::default();
     let mut models = BTreeSet::new();
-    for entry in parse_file(path) {
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    for entry in &cached_file(guard.get_or_insert_with(HashMap::new), path, false).entries {
         if !entry.key.as_ref().is_none_or(|key| seen.insert(key.clone())) {
             continue;
         }
@@ -569,7 +612,7 @@ pub fn session_totals(path: &Path) -> super::usage_parser::UsageInfo {
         info.total_cost_usd += entry.tokens.cost;
         info.message_count += 1;
         info.priced = info.priced || entry.tokens.unpriced == 0;
-        models.insert(entry.model);
+        models.insert(entry.model.clone());
     }
     info.models = models.into_iter().collect();
     info
@@ -725,6 +768,16 @@ mod tests {
         assert_eq!(fallback.len(), 2);
         assert_eq!(fallback.iter().map(|e| e.tokens.total()).sum::<u64>(), 330);
         assert_eq!(fallback[0].session_id, "eeeeeeeeeeee", "without session_meta the file name's last segment is the best id available");
+        let parent = "01a10270-7a06-7c91-8d3a-fd0d4b372b7c".to_string();
+        let requested = [parent.clone(), "eeeeeeeeeeee".into(), "empty".into()];
+        let mut cache = HashMap::new();
+        let totals = codex_totals(&dir, &requested, &mut cache);
+        assert_eq!(totals[&parent].message_count, 3, "include sub-agents and deduplicate responses");
+        assert_eq!(totals["eeeeeeeeeeee"].message_count, 2);
+        assert_eq!(totals["empty"].message_count, 0);
+        assert!(!cache.contains_key(&fork), "unrelated rollouts never enter the parser");
+        std::fs::write(&sub, "").unwrap();
+        assert_eq!(codex_totals(&dir, &requested, &mut cache)[&parent].message_count, 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

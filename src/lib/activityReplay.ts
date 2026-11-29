@@ -1,5 +1,6 @@
 import type { ActivityRecord } from '../types/activity';
 import { ACTIVITY_GRAPH_LIMIT, actorKey, byTime, tokenTotal } from './activityGraph';
+import { activityViewSettings } from './activityHistory';
 
 export const USER_BUBBLE = 'activity:user';
 export const REPLAY_UNITS = { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 };
@@ -60,10 +61,11 @@ export function bubbleRoute(record: ActivityRecord) {
   // imply an invented connection between two chats with similar names.
   return null;
 }
-export function bubbleFrame(records: ActivityRecord[], through: number, trail: number) {
+export function bubbleFrame(records: ActivityRecord[], through: number, trail: number, historySize = ACTIVITY_GRAPH_LIMIT) {
   const end = Math.min(records.length, through + 1);
   const at = records[Math.max(0, end - 1)]?.startedAt ?? 0;
-  const visible = records.slice(Math.max(0, end - ACTIVITY_GRAPH_LIMIT), end).filter(r => !trail || r.startedAt >= at - trail);
+  const limit = activityViewSettings({ historySize }).historySize;
+  const visible = records.slice(Math.max(0, end - limit), end).filter(r => !trail || r.startedAt >= at - trail);
   const links = new Map<string, BubbleLink>();
   const totals = new Map<string, { turns: number; tokens: number; missing: number }>();
   for (const record of visible) {

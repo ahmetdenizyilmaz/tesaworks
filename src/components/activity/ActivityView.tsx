@@ -3,10 +3,13 @@ import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
-import { Activity, ArrowDown, ArrowRight, Check, Download, Focus, GitBranch, List, Maximize2, MessageSquare, Network, RefreshCw, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Activity, ArrowDown, ArrowRight, Check, Download, Focus, GitBranch, List, Maximize2, MessageSquare, Network, RefreshCw, Search, Settings2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ActivityActor, ActivityPage, ActivityRecord } from '../../types/activity';
 import { ACTIVITY_GRAPH_LIMIT, activityGraph, activitySummary, actorKey, byTime, mergeActivity, providerName, shortTokens, tokenTotal } from '../../lib/activityGraph';
 import { ActivityBubbles } from './ActivityBubbles';
+import { ACTIVITY_HISTORY_KEY, ACTIVITY_HISTORY_SIZES, activityViewSettings, DEFAULT_ACTIVITY_VIEW, loadActivityHistory, type ActivityViewSettings } from '../../lib/activityHistory';
+import { assignChatIndices, CHAT_INDICES_KEY, readChatIndices } from '../../lib/activityBubbleAppearance';
 import { useInstanceStore } from '../../store/instanceStore';
 import { focusShortcutPanel } from '../../lib/panelShortcuts';
 import '../../styles/activity.css';
@@ -27,8 +30,21 @@ function UsageBar({ record }: { record: ActivityRecord }) {
 }
 
 export default function ActivityView() {
+  const [display, setDisplay] = useState(() => {
+    try { return activityViewSettings(JSON.parse(localStorage.getItem(ACTIVITY_HISTORY_KEY) ?? 'null')); }
+    catch { return { ...DEFAULT_ACTIVITY_VIEW }; }
+  });
+  const updateDisplay = (patch: Partial<ActivityViewSettings>) => setDisplay(old => activityViewSettings({ ...old, ...patch }));
   const [records, setRecords] = useState<ActivityRecord[]>([]);
-  const [mode, setMode] = useState<'flow' | 'timeline' | 'bubbles'>('flow');
+  const [mode, setMode] = useState<'flow' | 'timeline' | 'bubbles'>(display.bubblesOnly ? 'bubbles' : 'flow');
+  const [savedChatIndices] = useState(() => {
+    try { return readChatIndices(JSON.parse(localStorage.getItem(CHAT_INDICES_KEY) ?? 'null')); }
+    catch { return new Map<string, number>(); }
+  });
+  const chatIndicesRef = useRef(savedChatIndices);
+  const minimal = mode === 'bubbles' && display.bubblesOnly;
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const displayMenu = useRef<HTMLDivElement>(null);
   const [days, setDays] = useState('7');
   const [provider, setProvider] = useState('all');
   const [chat, setChat] = useState('all');
@@ -44,6 +60,17 @@ export default function ActivityView() {
   const generation = useRef(0);
   const recordsRef = useRef(records);
   recordsRef.current = records;
+  useEffect(() => {
+    try { localStorage.setItem(ACTIVITY_HISTORY_KEY, JSON.stringify(display)); } catch { /* Optional preferences. */ }
+  }, [display]);
+  useEffect(() => {
+    if (!displayOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!displayMenu.current?.contains(event.target as Node)) setDisplayOpen(false);
+    };
+    window.addEventListener('pointerdown', outside);
+    return () => window.removeEventListener('pointerdown', outside);
+  }, [displayOpen]);
   const rangeStart = useMemo(() => days === 'all' ? null : Date.now() - Number(days) * 86400000, [days]);
   useEffect(() => {
     const version = ++generation.current;
@@ -56,8 +83,10 @@ export default function ActivityView() {
       busy = true;
       try {
         const refreshIds = first ? [] : recordsRef.current.filter(r => ['running', 'recorded', 'sending', 'queued'].includes(r.status)).map(r => r.id);
-        const page = await invoke<ActivityPage>('activity_list', { since: rangeStart, limit: ACTIVITY_GRAPH_LIMIT, refreshIds });
-        if (!alive || version !== generation.current) return;
+        const page = first
+          ? await loadActivityHistory(args => invoke<ActivityPage>('activity_list', { ...args }), rangeStart, display.historySize, () => alive && version === generation.current)
+          : await invoke<ActivityPage>('activity_list', { since: rangeStart, limit: ACTIVITY_GRAPH_LIMIT, refreshIds });
+        if (!page || !alive || version !== generation.current) return;
         setRecords(old => mergeActivity(old, page.records));
         if (first) setHasMore(page.hasMore);
         setHealth(page.health); setError(null); first = false;
@@ -67,25 +96,40 @@ export default function ActivityView() {
     void refresh();
     const timer = setInterval(() => void refresh(), 2500);
     return () => { alive = false; clearInterval(timer); };
-  }, [rangeStart, reload]);
+  }, [rangeStart, reload, display.historySize]);
   useEffect(() => {
-    if (!expanded) return;
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setExpanded(false); } };
+    if (!expanded && !minimal && !displayOpen) return;
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (displayOpen) { setDisplayOpen(false); displayMenu.current?.querySelector('button')?.focus(); }
+      else if (minimal) updateDisplay({ bubblesOnly: false });
+      else setExpanded(false);
+    } };
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
-  }, [expanded]);
+  }, [expanded, minimal, displayOpen]);
 
   const actors = useMemo(() => {
     const map = new Map<string, ActivityActor>();
     records.forEach(r => { map.set(actorKey(r.actor), r.actor); if (r.target) map.set(actorKey(r.target), r.target); });
     return [...map.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
   }, [records]);
+  const chatIndices = useMemo(() => {
+    const next = assignChatIndices(actors.map(([key]) => key), chatIndicesRef.current);
+    chatIndicesRef.current = next;
+    return next;
+  }, [actors]);
+  useEffect(() => {
+    try { localStorage.setItem(CHAT_INDICES_KEY, JSON.stringify([...chatIndices])); } catch { /* Optional local labels. */ }
+  }, [chatIndices]);
+  const hideNames = mode === 'bubbles' && display.hidePanelNames;
+  const chatName = useCallback((actor: ActivityActor) => hideNames ? `Chat #${chatIndices.get(actorKey(actor)) ?? '?'}` : actor.name, [hideNames, chatIndices]);
   const filtered = useMemo(() => records.filter(r => {
     if (provider !== 'all' && r.actor.provider !== provider && r.target?.provider !== provider) return false;
     if (chat !== 'all' && actorKey(r.actor) !== chat && (!r.target || actorKey(r.target) !== chat)) return false;
     const q = search.trim().toLowerCase();
-    return !q || [r.actor.name, r.actor.model, r.target?.name, r.prompt, r.response].join(' ').toLowerCase().includes(q);
-  }), [records, provider, chat, search]);
+    return !q || [r.actor.name, chatName(r.actor), r.actor.model, r.target?.name, r.target && chatName(r.target), r.prompt, r.response].join(' ').toLowerCase().includes(q);
+  }), [records, provider, chat, search, chatName]);
   const summary = useMemo(() => activitySummary(filtered), [filtered]);
   const selectedRecord = records.find(r => r.id === selected);
   const loadOlder = async () => {
@@ -93,7 +137,7 @@ export default function ActivityView() {
     const version = generation.current;
     const oldest = records[0]; setLoading(true);
     try {
-      const page = await invoke<ActivityPage>('activity_list', { since: rangeStart, before: { at: oldest.startedAt, id: oldest.id }, limit: ACTIVITY_GRAPH_LIMIT });
+      const page = await invoke<ActivityPage>('activity_list', { since: rangeStart, before: { at: oldest.startedAt, id: oldest.id }, limit: Math.min(1000, display.historySize) });
       if (version !== generation.current) return;
       setRecords(old => mergeActivity(old, page.records)); setHasMore(page.hasMore); setError(null);
     } catch (err) { if (version === generation.current) setError(String(err)); }
@@ -107,9 +151,26 @@ export default function ActivityView() {
     } catch (err) { setError(String(err)); }
     finally { setExporting(false); }
   };
-  const view = <section className={`activity-view${expanded ? ' activity-view--expanded' : ''}`} aria-label="Activity history" {...(expanded ? { role: 'dialog', 'aria-modal': true } : {})}>
+  const selectRecord = (id: string) => { setSelected(id); if (minimal) updateDisplay({ bubblesOnly: false }); };
+  const view = <section className={`activity-view${expanded ? ' activity-view--expanded' : ''}${minimal ? ' activity-view--bubbles-only' : ''}`} aria-label="Activity history" {...(expanded ? { role: 'dialog', 'aria-modal': true } : {})}>
     <header className="activity-heading"><div className="activity-heading-icon"><Activity size={19} /></div><div><h2>Activity</h2><p>Conversations, connections & tokens</p></div>
       <span className={`activity-live${health.error || error ? ' activity-live--error' : ''}`}><i />{health.error || error ? 'Check recorder' : health.lastScan ? 'Recording locally' : 'Connecting'}</span>
+      <div className="activity-display-anchor" ref={displayMenu}>
+        <button className="activity-icon-button" aria-label="Activity view options" title="View options" aria-expanded={displayOpen} onClick={() => setDisplayOpen(v => !v)}><Settings2 size={16} /></button>
+        {displayOpen && <div className="activity-display-options" role="dialog" aria-label="Activity view options" data-browser-overlay>
+          <header><strong>View options</strong><button className="activity-icon-button" aria-label="Close view options" onClick={() => setDisplayOpen(false)}><X size={15} /></button></header>
+          {([['summary', 'Summary cards'], ['filters', 'Search and filters'], ['tokens', 'Bubble token labels and legend'], ['spotlight', 'Message preview'], ['replay', 'Replay controls']] as const).map(([key, label]) =>
+            <label key={key}><input type="checkbox" checked={display[key]} onChange={e => updateDisplay({ [key]: e.target.checked })} />{label}</label>)}
+          <fieldset className="activity-bubble-appearance"><legend>Bubble appearance</legend>
+            <label><input type="checkbox" checked={display.hidePanelNames} onChange={e => updateDisplay({ hidePanelNames: e.target.checked })} />Hide panel names</label>
+            <p>Use saved, randomly assigned chat numbers. Message text stays unchanged.</p>
+            <label><input type="checkbox" checked={display.sizeByTokens} onChange={e => updateDisplay({ sizeByTokens: e.target.checked })} />Size by total tokens (log scale)</label>
+            <p>Uses loaded chat history up to the replay time. Filters and connection trails do not reduce these totals.</p>
+          </fieldset>
+          <button className="activity-display-action" onClick={() => { setMode('bubbles'); updateDisplay({ bubblesOnly: true }); setDisplayOpen(false); }}><Network size={14} />Bubbles only</button>
+          <p>Hide controls and labels around the map. Press Escape or Show controls to return.</p>
+        </div>}
+      </div>
       <button className="activity-icon-button" title={expanded ? 'Exit expanded view' : 'Expand activity'} aria-label={expanded ? 'Exit expanded view' : 'Expand activity'} onClick={() => setExpanded(v => !v)}>{expanded ? <X size={16} /> : <Maximize2 size={16} />}</button>
     </header>
     <div className="activity-controls"><div className="activity-switch" role="group" aria-label="Activity view">
@@ -117,34 +178,51 @@ export default function ActivityView() {
       <button aria-pressed={mode === 'timeline'} onClick={() => setMode('timeline')}><List size={14} />Timeline</button>
       <button aria-pressed={mode === 'bubbles'} onClick={() => setMode('bubbles')}><Network size={14} />Bubbles</button>
     </div><select aria-label="Activity date range" value={days} onChange={e => setDays(e.target.value)}><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="all">All recorded history</option></select>
+      <label className="activity-history-size">History<select aria-label="Activity history size" value={display.historySize} onChange={e => updateDisplay({ historySize: Number(e.target.value) })}>{ACTIVITY_HISTORY_SIZES.map(size => <option value={size} key={size}>{size.toLocaleString()} activities</option>)}</select></label>
       <button className="activity-icon-button" aria-label="Refresh activity" title="Refresh activity" onClick={() => setReload(v => v + 1)}><RefreshCw size={14} className={loading ? 'spin' : ''} /></button>
       <button className="activity-icon-button" aria-label="Export visible activity" title="Export loaded, filtered records" disabled={exporting || !filtered.length} onClick={() => void exportRecords()}><Download size={14} /></button>
     </div>
-    <div className="activity-stats"><div><span>Reported tokens</span><strong>{shortTokens(summary.total)}</strong><small>{summary.missing ? `${summary.missing} ${summary.missing === 1 ? 'turn has' : 'turns have'} unavailable usage` : 'Input + cache + output'}</small></div><div><span>Questions / turns</span><strong>{summary.turns}</strong><small>Across named chats</small></div><div><span>Agent handoffs</span><strong>{summary.handoffs}</strong><small>Linked between panels</small></div></div>
-    <div className="activity-filters"><label className="activity-search"><Search size={14} /><input aria-label="Search activity" placeholder="Search messages or chats…" value={search} onChange={e => setSearch(e.target.value)} /></label>
+    {display.summary && <div className="activity-stats"><div><span>Reported tokens</span><strong>{shortTokens(summary.total)}</strong><small>{summary.missing ? `${summary.missing} ${summary.missing === 1 ? 'turn has' : 'turns have'} unavailable usage` : 'Input + cache + output'}</small></div><div><span>Questions / turns</span><strong>{summary.turns}</strong><small>Across named chats</small></div><div><span>Agent handoffs</span><strong>{summary.handoffs}</strong><small>Linked between panels</small></div></div>}
+    {display.filters && <div className="activity-filters"><label className="activity-search"><Search size={14} /><input aria-label="Search activity" placeholder="Search messages or chats…" value={search} onChange={e => setSearch(e.target.value)} /></label>
       <select aria-label="Filter provider" value={provider} onChange={e => setProvider(e.target.value)}><option value="all">All providers</option>{[...new Set(actors.map(([, a]) => a.provider))].map(p => <option key={p} value={p}>{providerName(p)}</option>)}</select>
-      <select aria-label="Filter chat" value={chat} onChange={e => setChat(e.target.value)}><option value="all">All chats</option>{actors.map(([key, a]) => <option key={key} value={key}>{a.name} · {providerName(a.provider)}{a.device ? ` · ${a.device}` : ''} · {a.id.slice(-6)}</option>)}</select>
-    </div>
+      <select aria-label="Filter chat" value={chat} onChange={e => setChat(e.target.value)}><option value="all">All chats</option>{actors.map(([key, a]) => <option key={key} value={key}>{`${chatName(a)} · ${providerName(a.provider)}${hideNames ? '' : `${a.device ? ` · ${a.device}` : ''} · ${a.id.slice(-6)}`}`}</option>)}</select>
+    </div>}
     {(error || health.error) && <div className="activity-error" role="alert">{error || health.error} <button onClick={() => setReload(v => v + 1)}>Retry</button></div>}
     <div className="activity-body">
       {!filtered.length ? <div className="activity-empty"><GitBranch size={32} /><h3>{loading ? 'Loading activity…' : records.length ? 'No matching activity' : 'Your conversations will take shape here'}</h3><p>{records.length ? 'Try another chat, provider, or search.' : 'Ask a question in a supported agent panel. Chat names, replies, token usage, and messages between agents are recorded here automatically.'}</p></div>
         : mode === 'flow' ? <FlowGraph records={filtered} selected={selected} onSelect={setSelected} />
-          : mode === 'bubbles' ? <ActivityBubbles records={filtered} selected={selected} onSelect={setSelected} />
-          : <div className="activity-timeline">{[...filtered].sort(byTime).reverse().map(record => <button key={record.id} className={`activity-event${selected === record.id ? ' is-selected' : ''}`} onClick={() => setSelected(record.id)}>
-            <div className="activity-event-time">{time(record.startedAt)}<small>{date(record.startedAt)}</small></div>
-            <div className={`activity-event-dot activity-event-dot--${record.actor.provider}`}>{record.kind === 'handoff' ? <ArrowRight size={14} /> : <MessageSquare size={14} />}</div>
-            <div className="activity-event-content"><div className="activity-event-title"><strong>{record.actor.name}</strong><Badge actor={record.actor} /><span className="activity-status">{record.status}</span></div>
-              {record.target && <div className="activity-destination"><ArrowRight size={12} />{record.target.name}<Badge actor={record.target} /></div>}
-              <p>{preview(record.prompt || 'Waiting for message details', 140)}</p><div className="activity-event-bottom">{record.kind === 'turn' ? <UsageBar record={record} /> : <span className="activity-unavailable">Message to another chat</span>}<span>View details <ArrowRight size={12} /></span></div>
-            </div></button>)}</div>}
-      {selectedRecord && <RecordDetails record={selectedRecord} records={records} onSelect={setSelected} onClose={() => setSelected(null)} onOpenChat={() => setExpanded(false)} />}
+          : mode === 'bubbles' ? <ActivityBubbles records={filtered} usageRecords={records} chatName={chatName} hideNames={hideNames} sizeByTokens={display.sizeByTokens} selected={selected} onSelect={selectRecord} historySize={display.historySize} minimal={minimal} showTokens={display.tokens} showSpotlight={display.spotlight} showReplay={display.replay} />
+          : <ActivityTimeline records={filtered} selected={selected} onSelect={setSelected} />}
+      {selectedRecord && <RecordDetails record={selectedRecord} records={records} chatName={chatName} onSelect={setSelected} onClose={() => setSelected(null)} onOpenChat={() => setExpanded(false)} />}
     </div>
-    <footer className="activity-footer"><div className="activity-legend"><span><i className="activity-token--input" />Input</span><span><i className="activity-token--cacheRead" />Cache read</span><span><i className="activity-token--cacheWrite" />Cache write</span><span><i className="activity-token--output" />Output</span></div>
+    <footer className="activity-footer">{display.tokens && <div className="activity-legend"><span><i className="activity-token--input" />Input</span><span><i className="activity-token--cacheRead" />Cache read</span><span><i className="activity-token--cacheWrite" />Cache write</span><span><i className="activity-token--output" />Output</span></div>}
       <span>{filtered.length} loaded records{hasMore ? ' · more available' : ''}</span>{hasMore && <button disabled={loading} onClick={() => void loadOlder()}><ArrowDown size={12} />Load older</button>}
     </footer>
     <p className="activity-coverage">Claude and Codex panels, plus Antigravity chat panels on this PC. Open Claude transcripts are imported; Codex and Antigravity turns are recorded while TesaWorks runs. Remote usage and internal subagents are not included; handoffs never add tokens twice.</p>
+    {minimal && <button className="activity-show-controls" onClick={() => updateDisplay({ bubblesOnly: false })}><Settings2 size={15} />Show controls</button>}
   </section>;
   return expanded ? createPortal(<div className="activity-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setExpanded(false); }}>{view}</div>, document.body) : view;
+}
+
+function ActivityTimeline({ records, selected, onSelect }: { records: ActivityRecord[]; selected: string | null; onSelect: (id: string) => void }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const ordered = useMemo(() => [...records].sort(byTime).reverse(), [records]);
+  const rows = useVirtualizer({ count: ordered.length, getScrollElement: () => viewport.current, estimateSize: () => 150, overscan: 5, getItemKey: index => ordered[index].id });
+  return <div className="activity-timeline" ref={viewport}><div style={{ height: rows.getTotalSize(), position: 'relative' }}>
+    {rows.getVirtualItems().map(row => {
+      const record = ordered[row.index];
+      return <div key={record.id} data-index={row.index} ref={rows.measureElement} style={{ position: 'absolute', width: '100%', top: 0, transform: `translateY(${row.start}px)` }}>
+        <button className={`activity-event${selected === record.id ? ' is-selected' : ''}`} onClick={() => onSelect(record.id)}>
+          <div className="activity-event-time">{time(record.startedAt)}<small>{date(record.startedAt)}</small></div>
+          <div className={`activity-event-dot activity-event-dot--${record.actor.provider}`}>{record.kind === 'handoff' ? <ArrowRight size={14} /> : <MessageSquare size={14} />}</div>
+          <div className="activity-event-content"><div className="activity-event-title"><strong>{record.actor.name}</strong><Badge actor={record.actor} /><span className="activity-status">{record.status}</span></div>
+            {record.target && <div className="activity-destination"><ArrowRight size={12} />{record.target.name}<Badge actor={record.target} /></div>}
+            <p>{preview(record.prompt || 'Waiting for message details', 140)}</p><div className="activity-event-bottom">{record.kind === 'turn' ? <UsageBar record={record} /> : <span className="activity-unavailable">Message to another chat</span>}<span>View details <ArrowRight size={12} /></span></div>
+          </div>
+        </button>
+      </div>;
+    })}
+  </div></div>;
 }
 
 function FlowGraph({ records, selected, onSelect }: { records: ActivityRecord[]; selected: string | null; onSelect: (id: string) => void }) {
@@ -223,7 +301,7 @@ function FlowGraph({ records, selected, onSelect }: { records: ActivityRecord[];
   </div>;
 }
 
-function RecordDetails({ record, records, onSelect, onClose, onOpenChat }: { record: ActivityRecord; records: ActivityRecord[]; onSelect: (id: string) => void; onClose: () => void; onOpenChat: () => void }) {
+function RecordDetails({ record, records, chatName, onSelect, onClose, onOpenChat }: { record: ActivityRecord; records: ActivityRecord[]; chatName: (actor: ActivityActor) => string; onSelect: (id: string) => void; onClose: () => void; onOpenChat: () => void }) {
   const instances = useInstanceStore(s => s.instances);
   const [jumpError, setJumpError] = useState('');
   useEffect(() => setJumpError(''), [record.id]);
@@ -231,17 +309,17 @@ function RecordDetails({ record, records, onSelect, onClose, onOpenChat }: { rec
   const children = records.filter(r => r.parentId === record.id);
   const usage = record.usage;
   return <aside className="activity-details" aria-label="Activity details"><header><span>{record.kind === 'handoff' ? 'AGENT HANDOFF' : 'CONVERSATION TURN'}</span><button className="activity-icon-button" onClick={onClose} aria-label="Close activity details"><X size={16} /></button></header>
-    <h3>{record.actor.name}</h3><Badge actor={record.actor} />{record.actor.model && <span className="activity-detail-model">{record.actor.model}</span>}
-    {record.target && <div className="activity-detail-target"><ArrowRight size={16} /><strong>{record.target.name}</strong><Badge actor={record.target} /></div>}
+    <h3>{chatName(record.actor)}</h3><Badge actor={record.actor} />{record.actor.model && <span className="activity-detail-model">{record.actor.model}</span>}
+    {record.target && <div className="activity-detail-target"><ArrowRight size={16} /><strong>{chatName(record.target)}</strong><Badge actor={record.target} /></div>}
     <dl className="activity-metadata"><dt>Time</dt><dd>{new Date(record.startedAt).toLocaleString()}</dd><dt>Status</dt><dd>{record.status}</dd>{record.actor.device && <><dt>Computer</dt><dd>{record.actor.device}</dd></>}<dt>Chat ID</dt><dd title={record.actor.id}>{record.actor.id}</dd>{!!record.tools?.length && <><dt>Tools</dt><dd>{record.tools.join(', ')}</dd></>}</dl>
     {instances.has(record.actor.id) && <button className="activity-open-chat" onClick={() => { if (!focusShortcutPanel(record.actor.id)) setJumpError('This chat is no longer open.'); else onOpenChat(); }}><MessageSquare size={13} />Open chat</button>}
     {jumpError && <p role="status">{jumpError}</p>}
     {usage ? <div className="activity-detail-usage"><UsageBar record={record} /><dl>{([['input', 'New input'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write'], ['output', 'Output']] as const).map(([key, label]) => <div key={key}><dt><i className={`activity-token--${key}`} />{label}</dt><dd>{usage[key].toLocaleString()}</dd></div>)}</dl>{usage.reasoning > 0 && <p>{usage.reasoning.toLocaleString()} reasoning tokens included in output.</p>}</div> : record.kind === 'turn' && <p className="activity-detail-note">Token usage has not been reported for this turn.</p>}
     {record.usageNote && <p className="activity-detail-note">{record.usageNote}</p>}
-    {parent ? <button className="activity-linked" onClick={() => onSelect(parent.id)}><GitBranch size={14} /><span>From {parent.actor.name} · {providerName(parent.actor.provider)}</span><ArrowRight size={14} /></button> : record.parentId ? <p className="activity-detail-note">Related activity is outside the loaded range.</p> : record.kind === 'turn' && record.origin === 'panel' ? <p className="activity-detail-note">Message from another panel; no recorded link is available.</p> : null}
+    {parent ? <button className="activity-linked" onClick={() => onSelect(parent.id)}><GitBranch size={14} /><span>From {chatName(parent.actor)} · {providerName(parent.actor.provider)}</span><ArrowRight size={14} /></button> : record.parentId ? <p className="activity-detail-note">Related activity is outside the loaded range.</p> : record.kind === 'turn' && record.origin === 'panel' ? <p className="activity-detail-note">Message from another panel; no recorded link is available.</p> : null}
     <h4>{record.kind === 'handoff' ? 'Message sent' : record.origin === 'panel' ? 'Incoming message' : 'Your message'}</h4>
     {(record.promptParts?.length ?? 0) > 1 ? record.promptParts!.map(part => <div key={part.id}><p className="activity-detail-note">{time(part.at)}</p><div className="activity-message">{part.text}</div></div>) : <div className="activity-message">{record.prompt || 'Message details unavailable.'}</div>}
     {record.response && <><h4>{record.kind === 'handoff' ? 'Delivery error' : 'Response'}</h4><div className="activity-message">{record.response}</div></>}
-    {children.length > 0 && <><h4>Connected activity</h4>{children.map(child => <button key={child.id} className="activity-linked" onClick={() => onSelect(child.id)}><Check size={13} /><span>{child.actor.name} · {providerName(child.actor.provider)}</span><ArrowRight size={14} /></button>)}</>}
+    {children.length > 0 && <><h4>Connected activity</h4>{children.map(child => <button key={child.id} className="activity-linked" onClick={() => onSelect(child.id)}><Check size={13} /><span>{chatName(child.actor)} · {providerName(child.actor.provider)}</span><ArrowRight size={14} /></button>)}</>}
   </aside>;
 }

@@ -59,13 +59,20 @@ try {
   expect(overflow).toBe(false);
   console.log('PASS narrow layout and expanded view keyboard dismissal');
 
-  await page.evaluate(() => { window.activityOlder = true; });
+  await page.evaluate(() => {
+    const base = window.activityRecords[0], at = Date.now() - 86400000;
+    window.activityRecords.push(...Array.from({ length: 495 }, (_, i) => ({ ...base,
+      id: `page-${i}`, startedAt: at + i, updatedAt: at + i })));
+    window.activityRecords.push({ ...base, id: 'older-question', startedAt: at - 1000, prompt: 'Earlier question' });
+  });
   await page.getByRole('button', { name: 'Refresh activity', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Load older', exact: true })).toBeVisible();
-  await page.evaluate(() => { const old = { ...window.activityRecords[0], id: 'older-question', startedAt: Date.now() - 86400000, prompt: 'Earlier question' }; window.activityRecords.push(old); });
   await page.getByRole('button', { name: 'Load older', exact: true }).click();
-  await expect(page.locator('.activity-event')).toHaveCount(6);
+  await expect(page.locator('.activity-footer')).toContainText('501 loaded records');
   await expect(page.getByRole('button', { name: 'Load older', exact: true })).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Search activity' }).fill('Earlier question');
+  await expect(page.locator('.activity-event')).toHaveCount(1);
+  await page.getByRole('textbox', { name: 'Search activity' }).fill('');
   console.log('PASS older pages merge without duplicating existing records');
 
   // Antigravity turns: chat name, provider, model, tools, reported usage, an honest unavailable turn, and an incoming handoff link.

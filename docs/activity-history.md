@@ -7,7 +7,7 @@ Select a card to read its question, responses, incoming/outgoing handoffs, and
 input/output/cache breakdown. Search, provider/chat filters, a date range, zoom,
 pan, fit, and jump-to-latest controls help navigate larger histories. The export
 button saves the loaded, filtered records as JSON. Totals apply to those records;
-use **Load older** for earlier pages of 500 records. Flow draws the newest 500
+choose **History** to load 500–10,000 activities, or **Load older** for earlier pages. Flow draws the newest 500
 filtered records, while Timeline exposes all loaded records.
 
 ## Bubbles and replay
@@ -20,8 +20,28 @@ unavailable, and incoming replies do not create duplicate handoff charges.
 Use Play, Previous/Next, or the scrubber to replay all loaded filtered history.
 Replay settings offer time pacing (minutes, hours, days, or weeks per second),
 events per second, idle-gap skipping, looping, and a connection trail. The default
-is one day per second with long gaps shortened. Up to 500 events contribute to
-the graph at a time; loading older pages extends the replay history.
+is one day per second with long gaps shortened. The selected history size controls
+how many events contribute to the bubble connections; loading older pages extends the replay history.
+
+**View options → Bubble appearance** has two independent, saved options:
+
+- **Hide panel names** replaces bubble names with randomly assigned labels such
+  as `Chat #3`, including arrow labels, hover titles, the chat filter and selected
+  activity headings. Numbers stay attached to chat IDs through filtering, replay,
+  renames, and app restarts. Provider icons remain visible. This changes labels,
+  not the contents of messages or exported records.
+- **Size by total tokens (log scale)** uses each chat's recorded input, cache and
+  output tokens across the loaded date range. Sizes grow logarithmically and have
+  a minimum and maximum so small chats stay readable and large chats fit the map.
+  Replay uses cumulative usage up to its cursor; the end of replay and Live Follow
+  use all loaded usage. Search and connection trails do not discard usage from
+  these totals. Handoffs and reasoning already included in output are not counted
+  twice. Missing usage remains labeled as unavailable. Turn/token labels show the
+  same cumulative totals when this option is enabled.
+
+View options can also hide summaries, filters, token labels, message previews and
+replay controls. **Bubbles only** keeps the map and playback visible; **Show controls**
+or Escape restores the controls. Appearance choices also apply in bubbles-only mode.
 
 **Focus mode** smoothly centers the graph on the current conversation.
 **Live Follow** keeps tracking the latest active conversation, including updates
@@ -84,11 +104,12 @@ an external analytics service.
 
 ## Validation
 
-`npm test -- src/lib/activityGraph.test.ts src/lib/activityReplay.test.ts` checks graph causality, identical chat
-names, filtering boundaries, usage totals, and deduplication. Activity Rust tests
+`npm test -- src/lib/activityGraph.test.ts src/lib/activityReplay.test.ts src/lib/activityHistory.test.ts src/lib/activityBubbleAppearance.test.ts` checks graph causality, identical chat
+names, filtering boundaries, usage totals, large history loading, saved labels, bounded logarithmic sizing and deduplication. Activity Rust tests
 cover provider parsing, cumulative usage, partial JSONL writes, persistent history,
 interruption, trace IDs, and Antigravity's cumulative, resumed, interrupted, duplicated and missing usage. On Windows run `tools/test-rust.ps1 -Stable` to embed
 the manifest required by native test binaries. With `npm run dev` running,
-`node tools/test-activity.mjs` and `node tools/test-activity-bubbles.mjs` exercise
-the real React views with synthetic records, including 500-event pages, replay,
-live updates, filters, and narrow layouts.
+`node tools/test-activity.mjs`, `node tools/test-activity-bubbles.mjs`, and
+`node tools/test-activity-bubble-appearance.mjs http://127.0.0.1:1420` exercise
+the real React views with synthetic records, including 10,000-event history, replay,
+live updates, filters, numbered labels, cumulative sizes, and narrow layouts.

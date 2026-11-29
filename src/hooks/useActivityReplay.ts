@@ -13,7 +13,7 @@ export function useActivityReplay(records: ActivityRecord[]) {
   const [cursorId, setCursorId] = useState<string | null>(() => records.at(-1)?.id ?? null);
   // Polls often update a response without changing the replay's timestamps.
   // Such a refresh must not restart the playback clock or its animation.
-  const timingKey = JSON.stringify(records.map(r => [r.id, r.startedAt]));
+  const timingKey = useMemo(() => JSON.stringify(records.map(r => [r.id, r.startedAt])), [records]);
   const schedule = useMemo(() => replaySchedule(records, settings), [timingKey, settings.pace, settings.amount, settings.unit, settings.skipGaps]);
   const found = schedule.ids.indexOf(cursorId ?? '');
   const index = found >= 0 ? found : Math.max(0, records.length - 1);

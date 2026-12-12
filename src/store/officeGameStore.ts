@@ -2,17 +2,20 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { OfficeLayout, OfficeWorker, GridPosition, WorkerActivity, WorkerProfile, OfficeReward, WearableSlot, OfficeSettlement, OfficeRates, OfficeLocation } from '../types/office';
 import { getDefaultLayout } from '../engine/defaultOffice';
-import { officeItem, OFFICE_CATALOG } from '../lib/officeCatalog';
+import { officeItem, itemForFurniture } from '../lib/officeCatalog';
 import { ensureWorkstations, expandOffice, furnitureCells, insideOffice, placementError } from '../lib/officeSpace';
 
 import type { ActivityRecord } from '../types/activity';
-import { activityAfter, baseCoins, incomeMultiplier, modelKey, OFFICE_BALANCE, OFFICE_LOCATIONS, spinFactor, usageDelta, usageRates, ZERO_USAGE } from '../lib/officeEconomy';
+import { activityAfter, baseCoins, incomeMultiplier, modelKey, expansionCost, relocationCost, OFFICE_LOCATIONS, spinOffReward, usageDelta, usageRates, ZERO_USAGE } from '../lib/officeEconomy';
 
 const emptyProfile = (): WorkerProfile => ({ coins: 0, tasks: 0, wearables: {} });
 export interface OfficeGameState {
   companyBase: number;
   modelBase: Record<string,number>;
   permanent: number;
+  bankedBase: number;
+  ownedLocations: OfficeLocation[];
+  suppliedInventory: Record<string,number>;
   location: OfficeLocation;
   expansions: number;
   spinoffs: number;
@@ -34,6 +37,7 @@ export interface OfficeGameState {
   beginMove: (id: string) => void;
   buyAndPlace: (id: string) => boolean;
   storeHeldItem: () => boolean;
+  packFurniture: (id: string) => boolean;
   repeatPurchase: boolean;
   layout: OfficeLayout;
   workers: Record<string, OfficeWorker>;
@@ -62,7 +66,7 @@ export interface OfficeGameState {
   settleWorkers: (positions: Map<string, { x: number; y: number; isWalking: boolean }>) => void;
   purchase: (id: string) => boolean;
   selectItem: (id: string) => void;
-  placeAt: (position: GridPosition) => boolean;
+  placeAt: (position: GridPosition, furnitureId?: string, poses?: ReadonlyMap<string,{x:number;y:number}>) => boolean;
   /** Put an owned wearable on (its slot comes from the catalog), or clear a slot with `unequip`. */
   equip: (panelId: string, itemId: string) => void;
   unequip: (panelId: string, slot: WearableSlot) => void;
@@ -72,7 +76,7 @@ export interface OfficeGameState {
 }
 
 export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) => ({
-  companyBase: 0, modelBase: {}, permanent: 1, location: 'studio', expansions: 0, spinoffs: 0, lifetimeCoins: 0, legacyEarned: 0, ledger: {}, prices: {}, companyOpen: false,
+  companyBase: 0, modelBase: {}, permanent: 1, bankedBase: 0, ownedLocations: ['studio'], suppliedInventory: {}, location: 'studio', expansions: 0, spinoffs: 0, lifetimeCoins: 0, legacyEarned: 0, ledger: {}, prices: {}, companyOpen: false,
   layout: getDefaultLayout(), workers: {}, profiles: {}, panelAliases: {}, currency: 0, totalEarned: 0, completedTasks: 0,
   inventory: {}, purchasedItems: [], rewards: [], claimed: {}, startedAt: Date.now(), pendingRecords: [], syncError: null, lastResetId: null,
   editMode: false, shopOpen: false, selectedItem: null, rotation: 0, editAction: 'place', movingId: null, repeatPurchase: false, notice: null,
@@ -126,7 +130,7 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
   tickActivity: (now = Date.now(), offline = false) => set(s => ({profiles:Object.fromEntries(Object.entries(s.profiles).map(([id,p]) => [id,{...p,activity:activityAfter(p,now,offline),activityAt:now,activityState:s.workers[id]?.activity ?? 'idle'}]))})),
   ensureCapacity: ids => {
     const current = get().layout;
-    const layout = ensureWorkstations(current, ids);
+    const layout = ensureWorkstations(current, ids, get().workers);
     if (layout !== current) set({ layout });
   },
   equipPC: (id,itemId) => {
@@ -137,12 +141,18 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
     if (p.pc && p.pc!=='pc-0') inventory[p.pc]=(inventory[p.pc]??0)+1;
     set({inventory,profiles:{...s.profiles,[id]:{...p,pc:itemId}}});
   },
-  expand: () => { const s=get(), cost=OFFICE_BALANCE.expansionPrice*2**s.expansions; if (s.currency<cost) return; set({currency:s.currency-cost,expansions:s.expansions+1,layout:expandOffice(s.layout),notice:'New studio space is ready.'}); },
-  relocate: location => {const s=get(), place=OFFICE_LOCATIONS[location]; if (!place || location===s.location || s.currency<place.price) return; set({location,currency:s.currency-place.price,notice:`Moved to ${place.name}.`});},
+  expand: () => { const s=get(), cost=expansionCost(s.expansions); if (s.currency<cost) return; set({currency:s.currency-cost,expansions:s.expansions+1,layout:expandOffice(s.layout),notice:'New studio space is ready.'}); },
+  relocate: location => {
+    const s=get();
+    if (!OFFICE_LOCATIONS[location] || location === s.location) return;
+    const cost=relocationCost(location,s.ownedLocations);
+    if (s.currency < cost) return;
+    set({location, ownedLocations:[...new Set([...s.ownedLocations,s.location,location])], currency:s.currency-cost, notice:`Moved to ${OFFICE_LOCATIONS[location].name}.`});
+  },
   spinoff: () => {
-    const s=get(); if (s.companyBase<250) return false;
+    const s=get(), reward=spinOffReward(s.bankedBase,s.companyBase); if (s.companyBase<250 || reward<=0) return false;
     const at=Date.now();
-    set({currency:0,totalEarned:0,completedTasks:0,companyBase:0,modelBase:{},permanent:s.permanent*spinFactor(s.companyBase),spinoffs:s.spinoffs+1,
+    set({currency:0,totalEarned:0,completedTasks:0,bankedBase:s.bankedBase+s.companyBase,companyBase:0,modelBase:{},permanent:s.permanent+reward,spinoffs:s.spinoffs+1,ownedLocations:['studio'],suppliedInventory:{},
       location:'studio',expansions:0,inventory:{},purchasedItems:[],profiles:{},workers:{},rewards:[],claimed:{},ledger:{},pendingRecords:[],startedAt:at,
       layout:ensureWorkstations(getDefaultLayout(),Object.keys(s.workers)),editMode:false,shopOpen:false,companyOpen:false,selectedItem:null,movingId:null,repeatPurchase:false,notice:'Your new company starts here.'});
     return true;
@@ -154,7 +164,7 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
     // layouts, conversation stores and analytics are never modified here.
     const saved = localStorage.getItem('tessera-office');
     if (saved) localStorage.setItem('tessera-office-before-reset', saved);
-    set({ companyBase:0,modelBase:{},permanent:1,location:'studio',expansions:0,spinoffs:0,lifetimeCoins:0,legacyEarned:0,
+    set({ companyBase:0,modelBase:{},permanent:1,bankedBase:0,ownedLocations:['studio'],suppliedInventory:{},location:'studio',expansions:0,spinoffs:0,lifetimeCoins:0,legacyEarned:0,
       currency:0,totalEarned:0,completedTasks:0,inventory:{},purchasedItems:[],profiles:{},workers:{},panelAliases:{},
       rewards:[],claimed:{},ledger:{},pendingRecords:[],startedAt:Date.now(),lastResetId:requestId,
       layout:ensureWorkstations(getDefaultLayout(),Object.keys(s.workers)),
@@ -171,17 +181,25 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
     }
     return true;
   },
-  storeHeldItem: () => {
-    const s=get(), f=s.layout.furniture.find(f=>f.id===s.movingId);
-    if (!s.editMode || (!f && !s.selectedItem)) return false;
-    if (f?.workstationFor || f?.id.startsWith('auto-desk-')) {set({notice:'Your team needs this workstation. Choose a new position.'});return false;}
-    const item=f ? officeItem(f.itemId??'')??OFFICE_CATALOG.find(i=>i.furnitureType===f.type) : undefined;
-    if (f && !item) return false;
-    set({...(f && item ? {
+  packFurniture: id => {
+    const s=get(), f=s.layout.furniture.find(f=>f.id===id);
+    if (!f) return false;
+    if (f.workstationFor || f.id.startsWith('auto-desk-')) {set({notice:'Your team needs this workstation. Choose a new position.'});return false;}
+    const item=itemForFurniture(f);
+    if (!item) return false;
+    set({
       layout:{...s.layout,furniture:s.layout.furniture.filter(x=>x.id!==f.id)},
       inventory:{...s.inventory,[item.id]:(s.inventory[item.id]??0)+1},
+      suppliedInventory:f.id.startsWith('starter-') ? {...s.suppliedInventory,[item.id]:(s.suppliedInventory[item.id]??0)+1} : s.suppliedInventory,
       workers:Object.fromEntries(Object.entries(s.workers).map(([id,w])=>[id,w.seat?.furnitureId===f.id?{...w,seat:undefined}:w])),
-    } : {}),editMode:false,movingId:null,selectedItem:null,repeatPurchase:false,notice:item?`${item.name} returned to storage.`:'Placement finished. Unused items stay in storage.'});
+      notice:`${item.name} returned to storage.`});
+    return true;
+  },
+  storeHeldItem: () => {
+    const s=get();
+    if (!s.editMode || (!s.movingId && !s.selectedItem)) return false;
+    if (s.movingId && !s.packFurniture(s.movingId)) return false;
+    set({editMode:false,movingId:null,selectedItem:null,repeatPurchase:false,notice:s.movingId?get().notice:'Placement finished. Unused items stay in storage.'});
     return true;
   },
   addWorker: (id, p) => set(s => s.workers[id] ? s : ({ profiles: s.profiles[id] ? s.profiles : { ...s.profiles, [id]: { ...emptyProfile(), appearanceId: id, activity:1, activityAt:Date.now() } }, workers: { ...s.workers, [id]: {
@@ -225,20 +243,16 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
     if (!item || (item.furnitureType ? !(s.inventory[id] > 0) : !s.purchasedItems.includes(id))) return;
     set({ selectedItem: id, editMode: true, shopOpen: false, companyOpen:false, editAction: 'place', movingId: null, repeatPurchase:false, notice: null });
   },
-  placeAt: position => {
+  placeAt: (position,furnitureId,poses) => {
     const s = get();
-    if (!s.editMode || !insideOffice(s.layout, position)) return false;
+    if (!s.editMode) return false;
     if (s.editAction === 'pack' || (s.editAction === 'move' && !s.movingId)) {
-      const f = [...s.layout.furniture].reverse().find(f => furnitureCells(f).some(p => p.gridX === position.gridX && p.gridY === position.gridY));
+      const f = s.layout.furniture.find(f=>f.id===furnitureId) ?? [...s.layout.furniture].reverse().find(f => furnitureCells(f).some(p => p.gridX === position.gridX && p.gridY === position.gridY));
       if (!f) { set({ notice: 'Click a piece of furniture.' }); return false; }
       if (s.editAction === 'move') { set({ movingId: f.id, rotation: f.rotation, notice: 'Choose a new spot for this item.' }); return true; }
-      if (f.workstationFor || f.id.startsWith('auto-desk-')) {set({notice:'Basic workstations stay available for your team. Move it instead.'});return false;}
-      const item = officeItem(f.itemId ?? '') ?? OFFICE_CATALOG.find(i => i.furnitureType === f.type);
-      if (!item) return false;
-      set({ layout: { ...s.layout, furniture: s.layout.furniture.filter(x => x.id !== f.id) },
-        inventory: { ...s.inventory, [item.id]: (s.inventory[item.id] ?? 0) + 1 }, workers:Object.fromEntries(Object.entries(s.workers).map(([id,w])=>[id,w.seat?.furnitureId===f.id?{...w,seat:undefined}:w])), notice: `${item.name} returned to inventory.` });
-      return true;
+      return s.packFurniture(f.id);
     }
+    if (!insideOffice(s.layout, position)) {set({notice:'Keep the whole item inside the office.'});return false;}
     const existing = s.movingId ? s.layout.furniture.find(f => f.id === s.movingId) : undefined;
     const item = officeItem(s.selectedItem ?? '');
     const buyingNext = !existing && !!item?.furnitureType && !(s.inventory[item.id]>0) && s.repeatPurchase;
@@ -251,14 +265,15 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
     }
     const type = existing?.type ?? item?.furnitureType;
     if (!type) return false;
-    const furniture = { ...existing, id: existing?.id ?? crypto.randomUUID(), itemId: existing?.itemId ?? item?.id, type, position, rotation: s.rotation };
-    const error = placementError(s.layout, furniture, s.workers);
+    const supplied = !existing && item && s.suppliedInventory[item.id] > 0 && s.inventory[item.id] === s.suppliedInventory[item.id];
+    const furniture = { ...existing, id: existing?.id ?? (supplied ? 'starter-' : '') + crypto.randomUUID(), itemId: existing?.itemId ?? item?.id, type, position, rotation: s.rotation };
+    const error = placementError(s.layout, furniture, s.workers,poses);
     if (error) { set({ notice: error }); return false; }
     const currency=s.currency-(buyingNext?item!.price:0);
     const inventory=existing || !item || buyingNext ? s.inventory : {...s.inventory,[item.id]:s.inventory[item.id]-1};
     const continuePlacing=!existing && !!item && ((inventory[item.id]??0)>0 || s.repeatPurchase && currency>=item.price);
     set({ layout: { ...s.layout, furniture: [...s.layout.furniture.filter(f => f.id !== furniture.id), furniture] },
-      currency, inventory,
+      currency, inventory, suppliedInventory:supplied ? {...s.suppliedInventory,[item.id]:s.suppliedInventory[item.id]-1} : s.suppliedInventory,
       workers:existing?Object.fromEntries(Object.entries(s.workers).map(([id,w])=>[id,w.seat?.furnitureId===existing.id?{...w,seat:undefined}:w])):s.workers,
       movingId:null,editMode:continuePlacing,selectedItem:continuePlacing?s.selectedItem:null,repeatPurchase:continuePlacing&&s.repeatPurchase,
       notice:existing?'Furniture moved.':continuePlacing?`${item?.name} placed. Place another or finish.`:`${item?.name} placed. Placement finished.` });
@@ -293,7 +308,7 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
   migrate: migrateOffice,
   onRehydrateStorage: () => state => { state?.tickActivity(Date.now(),true); },
   partialize: s => ({ companyBase:s.companyBase, modelBase:s.modelBase, permanent:s.permanent, location:s.location, expansions:s.expansions, spinoffs:s.spinoffs, lifetimeCoins:s.lifetimeCoins, legacyEarned:s.legacyEarned, ledger:s.ledger, layout: s.layout, currency: s.currency, totalEarned: s.totalEarned, completedTasks: s.completedTasks,
-    inventory: s.inventory, purchasedItems: s.purchasedItems, profiles: s.profiles, panelAliases: s.panelAliases, rewards: s.rewards, claimed: s.claimed,
+    bankedBase:s.bankedBase, ownedLocations:s.ownedLocations, suppliedInventory:s.suppliedInventory, inventory: s.inventory, purchasedItems: s.purchasedItems, profiles: s.profiles, panelAliases: s.panelAliases, rewards: s.rewards, claimed: s.claimed,
     startedAt: s.startedAt, pendingRecords: s.pendingRecords, lastResetId:s.lastResetId }),
 }));
 

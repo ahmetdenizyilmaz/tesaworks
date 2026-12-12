@@ -15,11 +15,14 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Message};
 
 fn websocket_config() -> WebSocketConfig {
-    // Codex sends a complete JSON-RPC reply in one frame. Saved histories can
-    // exceed tungstenite's 16 MiB frame default even though they fit its 64 MiB
-    // message budget. Keep that bounded budget and allow a frame to fill it.
-    let defaults = WebSocketConfig::default();
-    WebSocketConfig { max_frame_size: defaults.max_message_size, ..defaults }
+    // An individual turn or a legacy, unpaged reply can contain large images.
+    // Codex can send the entire JSON-RPC message in one frame.
+    const LIMIT: usize = 128 << 20;
+    WebSocketConfig {
+        max_message_size: Some(LIMIT),
+        max_frame_size: Some(LIMIT),
+        ..WebSocketConfig::default()
+    }
 }
 
 async fn read_websocket<S>(mut reader: S, client: Weak<Client>)
@@ -85,6 +88,16 @@ impl Client {
         env: HashMap<String, String>,
         app: Option<AppHandle>,
     ) -> Result<Arc<Self>, String> {
+        Self::spawn_tracked(id, executable, terminal, env, app, None).await
+    }
+    pub(super) async fn spawn_tracked(
+        id: &str,
+        executable: Executable,
+        terminal: bool,
+        env: HashMap<String, String>,
+        app: Option<AppHandle>,
+        manager: Option<&super::CodexManager>,
+    ) -> Result<Arc<Self>, String> {
         let mut cmd = executable.command();
         cmd.arg("app-server")
             .stdin(Stdio::piped())
@@ -116,46 +129,58 @@ impl Client {
         } else {
             None
         };
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                if let Some(p) = &token_path {
-                    let _ = std::fs::remove_file(p);
-                }
-                return Err(format!("Cannot start Codex: {e}"));
+        let (client, stdin, stdout, mut rx) = {
+            let mut launch = manager.map(|m| m.launch.lock().unwrap());
+            if launch.as_ref().is_some_and(|state| state.closing) {
+                if let Some(path) = token_path { let _ = std::fs::remove_file(path); }
+                return Err("TesaWorks is closing.".into());
             }
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    if let Some(p) = &token_path {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    return Err(format!("Cannot start Codex: {e}"));
+                }
+            };
+            let stdin = child.stdin.take().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let (outcomes, _) = broadcast::channel(32);
+            let client = Arc::new(Self {
+                id: id.into(),
+                generation: uuid::Uuid::new_v4().to_string(),
+                alive: AtomicBool::new(true),
+                busy: AtomicBool::new(false),
+                thread: Mutex::new(None),
+                turn: Mutex::new(None),
+                requests: Mutex::new(HashMap::new()),
+                events: Mutex::new(VecDeque::new()),
+                settings_event: Mutex::new(None),
+                outcomes,
+                endpoint: endpoint.clone(),
+                token,
+                executable,
+                app,
+                tx,
+                pending: Mutex::new(HashMap::new()),
+                next: AtomicU64::new(1),
+                sequence: AtomicU64::new(1),
+                child: Mutex::new(Some(child)),
+                token_path,
+            });
+            if let Some(state) = &mut launch { state.latest = Arc::downgrade(&client); }
+            (client, stdin, stdout, rx)
         };
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let (outcomes, _) = broadcast::channel(32);
-        let client = Arc::new(Self {
-            id: id.into(),
-            generation: uuid::Uuid::new_v4().to_string(),
-            alive: AtomicBool::new(true),
-            busy: AtomicBool::new(false),
-            thread: Mutex::new(None),
-            turn: Mutex::new(None),
-            requests: Mutex::new(HashMap::new()),
-            events: Mutex::new(VecDeque::new()),
-            settings_event: Mutex::new(None),
-            outcomes,
-            endpoint: endpoint.clone(),
-            token,
-            executable,
-            app,
-            tx,
-            pending: Mutex::new(HashMap::new()),
-            next: AtomicU64::new(1),
-            sequence: AtomicU64::new(1),
-            child: Mutex::new(Some(child)),
-            token_path,
-        });
         if let Some(url) = endpoint {
             drop(stdin);
             drop(stdout);
             let mut connected = None;
             for _ in 0..100 {
+                if !client.alive.load(Ordering::Acquire) {
+                    return Err("Codex launch cancelled.".into());
+                }
                 let mut request = url
                     .clone()
                     .into_client_request()
@@ -273,7 +298,7 @@ impl Client {
         }
     }
 
-    fn receive(&self, value: Value) {
+    fn receive(&self, mut value: Value) {
         if !self.alive.load(Ordering::Acquire) {
             return;
         }
@@ -286,7 +311,7 @@ impl Client {
                             .unwrap_or("Codex request failed")
                             .to_string())
                     } else {
-                        Ok(value["result"].clone())
+                        Ok(value["result"].take())
                     };
                     let _ = tx.send(result);
                 }
@@ -402,9 +427,13 @@ impl Client {
         let _ = self.tx.send(Value::Null);
     }
 
+    pub(super) fn take_child(&self) -> Option<Child> {
+        self.child.lock().unwrap().take()
+    }
+
     pub fn stop(&self) {
         self.fail("Codex panel closed");
-        if let Some(mut child) = self.child.lock().unwrap().take() {
+        if let Some(mut child) = self.take_child() {
             if child.try_wait().ok().flatten().is_none() {
                 crate::util::proc::kill_tree(child.id());
                 let _ = child.kill();
@@ -524,15 +553,72 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saved_history_larger_than_default_frame_resumes_and_keeps_connection_usable() {
+    async fn terminal_attach_does_not_wait_for_backscroll_and_recent_reads_stop_at_limit() {
+        use super::super::history;
+        let (client, mut wire) = mock();
+        let resume = history::resume_terminal(&client, json!({"threadId":"thread-a","sandbox":"read-only"}));
+        let server = async {
+            let req = wire.recv().await.unwrap();
+            assert_eq!(req["method"], "thread/resume");
+            assert_eq!(req["params"]["sandbox"], "read-only");
+            assert_eq!(req["params"]["excludeTurns"], true);
+            assert_eq!(req["params"]["initialTurnsPage"]["itemsView"], "notLoaded");
+            assert_eq!(req["params"]["initialTurnsPage"]["limit"], 1);
+            client.receive(json!({"id":req["id"],"result":{"thread":{"id":"thread-a","turns":[]},
+                "approvalPolicy":"on-request","initialTurnsPage":{"data":[{"id":"3","items":[]}],"nextCursor":"older"}}}));
+        };
+        let (reply, ()) = tokio::join!(resume, server);
+        let reply = reply.unwrap();
+        assert_eq!(reply["approvalPolicy"], "on-request");
+        assert_eq!(reply["thread"]["turns"], json!([{"id":"3","items":[]}]));
+        assert_eq!(reply["historyDeferred"], true);
+        assert!(wire.try_recv().is_err());
+        assert!(reply.get("initialTurnsPage").is_none());
+        let recent = history::recent_turns(&client, "thread-a", 2);
+        let server = async {
+            let req = wire.recv().await.unwrap();
+            assert_eq!(req["params"]["limit"], 2);
+            client.receive(json!({"id":req["id"],"result":{"data":[3,2],"nextCursor":"unneeded"}}));
+        };
+        let (reply, ()) = tokio::join!(recent, server);
+        assert_eq!(reply.unwrap(), json!([2,3]));
+        assert!(wire.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn metadata_only_legacy_resume_defers_the_full_read_until_requested() {
+        let (client, mut wire) = mock();
+        let server = async {
+            let req = wire.recv().await.unwrap();
+            client.receive(json!({"id":req["id"],"result":{"thread":{"id":"thread-a","turns":[]}}}));
+        };
+        let resume = super::super::history::resume_terminal(&client, json!({"threadId":"thread-a"}));
+        let (reply, ()) = tokio::join!(resume, server);
+        assert_eq!(reply.unwrap()["historyDeferred"], true);
+        assert!(wire.try_recv().is_err());
+        let server = async {
+            let req = wire.recv().await.unwrap();
+            assert_eq!(req["method"], "thread/read");
+            client.receive(json!({"id":req["id"],"result":{"thread":{"id":"thread-a","turns":[1,2,3]}}}));
+        };
+        let read = super::super::history::read_thread(&client, "thread-a");
+        let (reply, ()) = tokio::join!(read, server);
+        assert_eq!(reply.unwrap()["thread"]["turns"], json!([1,2,3]));
+    }
+
+    #[tokio::test]
+    async fn reported_oversize_history_resumes_and_keeps_connection_usable() {
         use tokio_tungstenite::{tungstenite::protocol::Role, WebSocketStream};
+        const WIRE_BYTES: usize = 96_385_988;
         // Reproduce the old failure, then exercise the production limit and
         // reader with the same single-frame reply. No real model or history.
         for fixed in [false, true] {
             let (c, mut wire) = mock();
             let c = Arc::new(c);
-            let config = if fixed { websocket_config() } else { WebSocketConfig::default() };
-            assert_eq!(config.max_message_size, Some(64 << 20), "Keep the existing message budget");
+            let config = if fixed { websocket_config() } else {
+                WebSocketConfig {max_frame_size: Some(64 << 20), ..WebSocketConfig::default()}
+            };
+            assert_eq!(config.max_message_size, Some(if fixed { 128 << 20 } else { 64 << 20 }));
             let (transport, server_transport) = tokio::io::duplex(64 * 1024);
             let socket = WebSocketStream::from_raw_socket(transport, Role::Client, Some(config)).await;
             let mut server = WebSocketStream::from_raw_socket(server_transport, Role::Server, None).await;
@@ -542,18 +628,20 @@ mod tests {
                 let request = wire.recv().await.unwrap();
                 assert_eq!(request["method"], "thread/resume");
                 assert_eq!(request["params"]["threadId"], "thread-a");
-                let text = "h".repeat(20 * 1024 * 1024);
-                let message = json!({"id":request["id"],"result":{
-                    "thread":{"id":"thread-a","turns":[{"items":[{"text":text}]}]}
-                }});
-                let sent = server.send(Message::Text(message.to_string())).await;
+                let mut message = format!(r#"{{"id":{},"result":{{"thread":{{"id":"thread-a","turns":[{{"items":[{{"text":""#, request["id"]);
+                let suffix = r#""}]}]}}}"#;
+                let text_len = WIRE_BYTES - message.len() - suffix.len();
+                message.extend(std::iter::repeat_n('h', text_len));
+                message.push_str(suffix);
+                let sent = server.send(Message::Text(message)).await;
                 if fixed { sent.unwrap(); }
+                text_len
             };
-            let (result, _) = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(request, reply) }).await.unwrap();
+            let (result, text_len) = tokio::time::timeout(Duration::from_secs(30), async { tokio::join!(request, reply) }).await.unwrap();
             if fixed {
                 let restored = result.unwrap();
                 assert_eq!(restored["thread"]["id"], "thread-a");
-                assert_eq!(restored["thread"]["turns"][0]["items"][0]["text"].as_str().unwrap().len(), 20 * 1024 * 1024);
+                assert_eq!(restored["thread"]["turns"][0]["items"][0]["text"].as_str().unwrap().len(), text_len);
                 assert!(c.alive.load(Ordering::Acquire));
                 // A successful large reply must not merely survive parsing;
                 // the next request on that same connection must still work.
@@ -567,7 +655,7 @@ mod tests {
             } else {
                 let error = result.unwrap_err();
                 assert!(error.contains("Codex connection failed:"), "{error}");
-                assert!(error.contains("16777216"), "Transport errors must retain the actual size limit: {error}");
+                assert!(error.contains("96385988 > 67108864"), "{error}");
                 assert!(!c.alive.load(Ordering::Acquire));
             }
             c.stop();
@@ -693,6 +781,17 @@ mod tests {
             let sid = initial["thread"]["id"].as_str().unwrap();
             *c.thread.lock().unwrap() = Some(sid.into());
             c.capture_initial_settings(&initial);
+            c.call("thread/settings/update", json!({
+                "threadId":sid, "model":"gpt-6.2-astra", "effort":"medium"
+            })).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let settings = c.settings_event.lock().unwrap().clone().unwrap();
+                    let selected = &settings["message"]["params"]["threadSettings"];
+                    if selected["model"] == "gpt-6.2-astra" && selected["effort"] == "medium" { break; }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await.expect("Native model change was not reported");
             // This is the same experimental RPC used by the native TUI's
             // /permissions menu. The previous capability negotiation rejects
             // it and suppresses the corresponding settings notification.

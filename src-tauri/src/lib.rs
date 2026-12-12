@@ -5,6 +5,9 @@ pub mod antigravity;
 pub mod app_paths;
 pub mod auth;
 pub mod browser;
+pub mod board;
+pub mod wrapped;
+mod cli_updates;
 pub mod checkpoints;
 pub mod codex;
 pub mod opencode;
@@ -141,6 +144,10 @@ pub fn run() {
         .manage(opencode::OpenCodeManager::default())
         .manage(antigravity::AntigravityManager::default())
         .manage(database)
+        .manage(wrapped::Jobs::new(
+            dirs::home_dir().unwrap_or_default(),
+            app_paths::data_dir().join("tessera.db"),
+        ))
         .manage(llm::manager::LlmManager::new())
         .manage(PostHogTracker::new())
         .plugin(tauri_plugin_dialog::init())
@@ -338,6 +345,13 @@ pub fn run() {
             launch::take_launch_dirs,
             // Panel bus (cross-panel messaging)
             panelbus::panel_registry_sync,
+            board::board_snapshot,
+            wrapped::wrapped_generate,
+            cli_updates::update_agent_cli,
+            wrapped::wrapped_cancel,
+            board::board_save_tag,
+            board::board_set_done,
+            board::board_file,
             panelbus::panel_send_text,
             panelbus::panel_bus_set_enabled,
             panelbus::panel_bus_status,
@@ -378,10 +392,14 @@ pub fn run() {
 
 fn stop_panel_processes(app: &tauri::AppHandle) {
     use tauri::Manager;
-    app.state::<PtyManager>().kill_all();
-    app.state::<StreamJsonManager>().kill_all();
-    app.state::<codex::CodexManager>().kill_all();
-    app.state::<opencode::OpenCodeManager>().kill_all();
-    app.state::<antigravity::AntigravityManager>().kill_all();
+    // Independent process owners can shut down together. Join before flushing
+    // so final interrupted turns and disconnect events are recorded.
+    std::thread::scope(|scope| {
+        scope.spawn(|| app.state::<StreamJsonManager>().kill_all());
+        scope.spawn(|| app.state::<codex::CodexManager>().kill_all());
+        scope.spawn(|| app.state::<opencode::OpenCodeManager>().kill_all());
+        scope.spawn(|| app.state::<antigravity::AntigravityManager>().kill_all());
+        app.state::<PtyManager>().kill_all();
+    });
     app.state::<activity::Recorder>().flush();
 }

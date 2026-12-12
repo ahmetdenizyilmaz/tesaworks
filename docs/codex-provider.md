@@ -93,6 +93,12 @@ and TesaWorks does not write Codex's private history format for this startup pat
 Existing saved conversations keep their normal resume path. Change models and
 reasoning effort inside the native terminal once it is attached.
 
+When reopening a terminal, TesaWorks requests up to one turn header and then
+attaches the native terminal, which restores its own scrollback. Opening Office
+chat or forking a conversation loads the structured transcript on demand. Each
+local WebSocket message can carry up to 128 MiB, including on older Codex
+versions that return the whole history in one reply.
+
 Both providers share the same compact header, color chooser, rename behavior,
 and restart/maximize/close icons. Click the color dot (or right-click the title)
 to choose a color; double-click the name to rename. Model and effort appear in

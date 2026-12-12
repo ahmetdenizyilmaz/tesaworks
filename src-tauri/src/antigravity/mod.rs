@@ -161,6 +161,7 @@ struct Inner {
     proc: Option<Proc>,
     epoch: u64,
     startup_failure: Option<String>,
+    recovered_selection: Option<Value>,
     error: Option<String>,
     recovery: Option<&'static str>,
     init: Value,
@@ -195,6 +196,7 @@ impl Session {
                 proc: None,
                 epoch: 0,
                 startup_failure: None,
+                recovered_selection: None,
                 error: None,
                 recovery: None,
                 init: Value::Null,
@@ -256,17 +258,18 @@ impl Session {
             "error": inner.error,
             "recovery": inner.recovery,
             "model": inner.init["model"].as_str().unwrap_or(&inner.config.model),
+            "recoveredSelection": inner.recovered_selection,
             "permissionMode": inner.init["permissionMode"],
             "tools": inner.init["tools"],
             "usage": inner.transcript.cumulative,
         })
     }
 
-    fn spawn(self: &Arc<Self>) -> Result<(), String> {
+    fn spawn(self: &Arc<Self>, config: &Config) -> Result<(), String> {
         let mut inner = self.lock();
         let mut command = inner.executable.command();
         command
-            .args(inner.config.stream_args(inner.conversation_id.as_deref()))
+            .args(config.stream_args(inner.conversation_id.as_deref()))
             .envs(self.env.iter().cloned())
             .current_dir(&inner.config.cwd)
             .stdin(Stdio::piped())
@@ -444,7 +447,9 @@ impl Session {
         }
         // When TesaWorks ended the process for another reason (missing conversation,
         // startup timeout), the caller reports that reason instead.
-        let finished = if cancelled || !proc.expected_exit {
+        // Until init succeeds, send() owns the pending turn. A rejected first
+        // launch can still recover before a single user message is written.
+        let finished = if cancelled || (proc.init && !proc.expected_exit) {
             inner.transcript.abort(cancelled, &message, now())
         } else {
             None
@@ -494,29 +499,41 @@ impl Session {
 
     /// A live process that reported `init` for this panel's conversation.
     async fn ensure_ready(self: &Arc<Self>) -> Result<String, String> {
-        match self.ensure_ready_once().await {
-            // agy checks the effort against the model ("gemini-3.8-flash has no
-            // "max" effort (available: low, medium, high)"). Start again with the
-            // model's default effort rather than leaving the panel dead; the
-            // notice tells the person what to change in the options.
-            Err(e) if e.contains("invalid model selection") && !self.lock().config.effort.is_empty() => {
-                let detail = e.split("): ").nth(1).unwrap_or(&e).trim_end_matches('.').to_string();
-                {
-                    let mut inner = self.lock();
-                    let (model, effort) = (inner.config.model.clone(), std::mem::take(&mut inner.config.effort));
-                    inner.transcript.note("warning", format!(
-                        "Reasoning effort \"{effort}\" cannot be used with model \"{model}\" ({detail}). Started with the model's default effort instead; pick a valid effort in the panel options to keep it."), now());
-                    inner.startup_failure = None;
-                }
-                self.bump();
-                self.ensure_ready_once().await
-            }
-            other => other,
-        }
+        let original = self.lock().config.clone();
+        let error = match self.ensure_ready_once(&original).await {
+            Ok(id) => return Ok(id),
+            Err(error) => error,
+        };
+        let detail = error.lines().find(|line| line.contains("invalid model selection"));
+        let Some(detail) = detail else { return Err(error) };
+        let mut fallback = original.clone();
+        let note = if !original.model.is_empty() && detail.contains(&format!("model {} is not recognized as a known model", original.model)) {
+            fallback.model.clear();
+            format!("Antigravity no longer recognizes model '{}'. This panel now uses agy's default model.", original.model)
+        } else if !original.effort.is_empty() && !original.effort_in_model() && detail.contains("effort") {
+            format!("Antigravity rejected reasoning effort '{}'. This panel now uses the model's default effort. {detail}", original.effort)
+        } else {
+            return Err(error);
+        };
+        fallback.effort.clear();
+        // Keep the saved selection until the fallback starts on the exact same
+        // conversation. A login, network or missing-conversation error stays actionable.
+        let conversation = self.ensure_ready_once(&fallback).await?;
+        let mut inner = self.lock();
+        inner.recovered_selection = Some(json!({
+            "previousModel": original.model, "previousEffort": original.effort,
+            "model": fallback.model, "effort": fallback.effort,
+        }));
+        inner.config.model = fallback.model;
+        inner.config.effort = fallback.effort;
+        inner.transcript.note("warning", note, now());
+        self.persist(&mut inner);
+        self.bump();
+        Ok(conversation)
     }
-    async fn ensure_ready_once(self: &Arc<Self>) -> Result<String, String> {
+    async fn ensure_ready_once(self: &Arc<Self>, config: &Config) -> Result<String, String> {
         if self.lock().proc.is_none() {
-            self.spawn()?;
+            self.spawn(config)?;
             self.bump();
         }
         let deadline = Instant::now() + INIT_TIMEOUT;
@@ -631,20 +648,27 @@ impl Session {
     /// agy has no in-band cancel in stream-json mode (control messages exit with
     /// code 2), so stopping ends the process and the next turn resumes by ID.
     pub fn interrupt(&self) {
-        let (turn, running) = {
-            let mut inner = self.lock();
-            let running = inner.proc.is_some();
-            let turn = inner.transcript.turn.as_mut().map(|turn| {
-                turn.cancelled = true;
-                turn.id.clone()
-            });
-            (turn, running)
-        };
-        if running {
-            self.stop_process();
-        } else if let Some(turn) = turn {
+        if let Some(pid) = self.prepare_interrupt() {
+            crate::util::proc::kill_tree(pid);
+        }
+    }
+
+    fn prepare_interrupt(&self) -> Option<u32> {
+        let mut inner = self.lock();
+        let turn = inner.transcript.turn.as_mut().map(|turn| {
+            turn.cancelled = true;
+            turn.id.clone()
+        });
+        if let Some(proc) = &mut inner.proc {
+            proc.expected_exit = true;
+            proc.stdin.take();
+            return Some(proc.child.id());
+        }
+        drop(inner);
+        if let Some(turn) = turn {
             self.abort_turn(&turn, "Stopped before Antigravity started.");
         }
+        None
     }
 
     /// Give a terminal panel an exact conversation ID: start the headless
@@ -738,7 +762,9 @@ impl AntigravityManager {
     /// so Activity does not keep them "running" forever.
     pub fn kill_all(&self) {
         let sessions: Vec<_> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
-        sessions.iter().for_each(|session| session.interrupt());
+        // Mark all running turns before stopping the processes together.
+        let roots: Vec<_> = sessions.iter().filter_map(|s| s.prepare_interrupt()).collect();
+        crate::util::proc::kill_trees(&roots);
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline && sessions.iter().any(|s| s.lock().proc.is_some()) {
             std::thread::sleep(Duration::from_millis(25));
@@ -851,6 +877,7 @@ pub async fn antigravity_configure(
     let session = if let Some(session) = existing {
         let changed = session.lock().config != config;
         if changed {
+            let _launch = session.gate.try_lock().map_err(|_| "Wait for Antigravity to finish starting before changing this panel's settings.")?;
             // Model and permission flags are process arguments: apply them by
             // restarting an idle process. The conversation resumes by ID.
             if session.lock().transcript.busy() {
@@ -861,6 +888,7 @@ pub async fn antigravity_configure(
             session.wait_stopped(Duration::from_secs(10)).await;
             let mut inner = session.lock();
             inner.config = config;
+            inner.recovered_selection = None;
             inner.executable = executable;
             inner.init = Value::Null;
             drop(inner);
@@ -1167,6 +1195,52 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn retired_model_repairs_only_after_the_saved_conversation_resumes() {
+        let root = std::env::temp_dir().join(format!("tesaworks-agy-retired-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let old = "gemini-4-argon-high";
+        let saved = "saved-conversation";
+        for mode in ["normal", "missing", "startup-error"] {
+            let session = resume_fixture(&root, mode, Some(saved.into()));
+            {
+                let mut inner = session.lock();
+                inner.config.model = old.into();
+                inner.config.permission = "plan".into();
+                inner.config.sandbox = true;
+            }
+            let result = session.terminal_conversation(false).await;
+            if mode == "normal" {
+                assert_eq!(result.unwrap(), (Some(saved.into()), None));
+                assert_eq!(session.lock().config.flags(Some(saved)), ["--mode", "plan", "--sandbox", "--conversation", saved]);
+                assert_eq!(session.snapshot()["recoveredSelection"]["previousModel"], old);
+                assert!(session.lock().proc.is_none());
+            } else {
+                assert!(result.is_err());
+                assert_eq!(session.lock().config.model, old);
+                assert!(session.snapshot()["recoveredSelection"].is_null());
+            }
+            assert_eq!(session.snapshot()["conversationId"], saved);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn retrying_a_retired_chat_model_sends_the_pending_message_once() {
+        let root = std::env::temp_dir().join(format!("tesaworks-agy-retry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let session = resume_fixture(&root, "normal", Some("saved-chat".into()));
+        session.lock().config.model = "gemini-4-argon-high".into();
+        session.send("one message".into()).await.unwrap();
+        fixture_idle(&session).await;
+        let received: Vec<String> = serde_json::from_slice(&std::fs::read(root.join("saved-chat.json")).unwrap()).unwrap();
+        assert_eq!(received, ["one message"]);
+        assert_eq!(session.snapshot()["items"].as_array().unwrap().last().unwrap()["level"], "completed");
+        session.stop_process();
+        assert!(session.wait_stopped(Duration::from_secs(5)).await);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn terminal_resume_keeps_its_id_through_sign_in_and_refuses_unrelated_fallbacks() {
         let root = std::env::temp_dir().join(format!("tessera-agy-resume-errors-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1221,7 +1295,7 @@ mod tests {
     #[ignore]
     async fn live_antigravity_turns_resume_cancel_and_isolation() {
         let path = std::env::var("TESSERA_ANTIGRAVITY_TEST_EXECUTABLE").expect("Set TESSERA_ANTIGRAVITY_TEST_EXECUTABLE to agy");
-        let model = std::env::var("TESSERA_ANTIGRAVITY_TEST_MODEL").unwrap_or_else(|_| "gemini-3.8-flash-low".into());
+        let model = std::env::var("TESSERA_ANTIGRAVITY_TEST_MODEL").unwrap_or_default();
         let root = std::env::temp_dir().join(format!("tessera-agy-live-{}", uuid::Uuid::new_v4()));
         let open = |name: &str, conversation: Option<String>| {
             let cwd = root.join(name);
@@ -1319,19 +1393,29 @@ mod tests {
         assert_eq!(missing.lock().conversation_id.as_deref(), Some("00000000-0000-4000-8000-000000000000"));
         assert!(missing.wait_stopped(Duration::from_secs(10)).await);
 
-        // An unknown model is a visible startup error with the CLI's own explanation.
-        let (bad, _) = open("panel-bad-model", None);
-        bad.lock().config.model = "definitely-not-a-model".into();
-        let error = bad.send("hello".into()).await.unwrap_err();
-        assert!(error.contains("invalid model selection"), "{error}");
-        assert_eq!(bad.snapshot()["busy"], false);
+        for session in [&restored, &b] {
+            session.stop_process();
+            session.wait_stopped(Duration::from_secs(10)).await;
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
 
-        // Terminal pinning: an exact ID with no turn, and the process is gone before the TUI starts.
-        let (terminal, _) = open("panel-terminal", None);
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "Uses the installed signed-in agy CLI and a new test conversation, with no model turns"]
+    async fn live_retired_model_resumes_the_pinned_native_terminal() {
+        let path = std::env::var("TESSERA_ANTIGRAVITY_TEST_EXECUTABLE").expect("Set TESSERA_ANTIGRAVITY_TEST_EXECUTABLE to agy");
+        let root = std::env::temp_dir().join(format!("tesaworks-agy-model-pty-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let mut c = config(&root);
+        c.model.clear();
+        let terminal = Session::open(c, executable::resolve(&path).unwrap(), None, root.join("panel.json"),
+            collecting_sink().0, vec![("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into())]);
         let pinned = terminal.pin().await.unwrap();
         assert!(safe_id(&pinned));
+        terminal.lock().config.model = "tesaworks-retired-test-model".into();
+        assert_eq!(terminal.terminal_conversation(false).await.unwrap(), (Some(pinned.clone()), None));
+        assert!(terminal.lock().config.model.is_empty());
         assert!(terminal.lock().proc.is_none());
-        assert_eq!(terminal.pin().await.unwrap(), pinned, "pinning again verifies the same conversation");
 
         // The native TUI starts on the pinned conversation in a real PTY, exactly as a terminal panel runs it.
         let screen = {
@@ -1345,6 +1429,8 @@ mod tests {
             };
             let mut command = portable_pty::CommandBuilder::new(&executable.program);
             command.args(config.flags(Some(&pinned)));
+            command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+            terminal::configure(&mut command);
             command.cwd(&config.cwd);
             let mut child = pair.slave.spawn_command(command).unwrap();
             drop(pair.slave);
@@ -1390,16 +1476,13 @@ mod tests {
             }
             let _ = child.kill();
             let plain: String = wire.chars().filter(|c| !c.is_control()).collect();
-            println!("TUI alive={alive} bytes={} screen: {}", wire.len(), plain.chars().take(1500).collect::<String>());
+            println!("TUI alive={alive} bytes={}", wire.len());
             assert!(alive, "the native terminal must keep running on the pinned conversation");
             plain
         };
         assert!(screen.len() > 200, "the TUI rendered nothing");
         assert!(!screen.to_lowercase().contains("not found"), "the pinned conversation must be accepted by the TUI");
-        for session in [&restored, &b, &terminal] {
-            session.stop_process();
-            session.wait_stopped(Duration::from_secs(10)).await;
-        }
+        assert!(!screen.contains("invalid model selection"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -10,6 +10,7 @@
  * and receive assistant responses.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { cliStartup } from './cliUpdates';
 import { parseLine } from './streamJsonParser';
 import { useChatStore } from '../store/chatStore';
 import { useEventBusStore } from '../store/eventBusStore';
@@ -190,6 +191,8 @@ async function sendToChat(targetId: string, message: string) {
   useChatStore.getState().addUserMessage(targetId, message);
   useChatStore.getState().setStreaming(targetId, true);
   try {
+    const update = cliStartup('claude');
+    if (update) await update;
     await invoke('stream_send_message', { id: targetId, message });
   } catch (err) {
     console.error(`[streamBridge] chat:send failed for "${targetId}":`, err);

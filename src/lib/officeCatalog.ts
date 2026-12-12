@@ -44,7 +44,7 @@ export function wearableKey(wearables?: Partial<Record<WearableSlot, string>>): 
   return WEARABLE_SLOTS.map(slot => wearables?.[slot] ?? '').join('|');
 }
 export function itemForFurniture(f: { itemId?: string; type: string }) {
-  return officeItem(f.itemId ?? '') ?? OFFICE_CATALOG.find(i => i.furnitureType === f.type);
+  return officeItem(f.itemId ?? '') ?? OFFICE_CATALOG.find(i => i.id.startsWith('shop-') && i.furnitureType === f.type);
 }
 export const itemImage = (item: ShopItem, rotation = 0) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.art![rotation])}`;
 export function bonusLabel(item: ShopItem) {

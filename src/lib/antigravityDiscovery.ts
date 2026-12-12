@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { cliStartup } from './cliUpdates';
 import type { AntigravityDiscovery } from '../types/antigravity';
 
 const TTL_MS = 5 * 60_000;
@@ -10,7 +11,11 @@ export function discoverAntigravity(executablePath: string, fresh = false): Prom
   const key = executablePath.trim();
   const hit = cache.get(key);
   if (hit && !fresh && Date.now() - hit.at < TTL_MS) return hit.value;
-  const value = invoke<AntigravityDiscovery>('antigravity_discover', { executablePath: key });
+  const value = (async () => {
+    const update = cliStartup('antigravity');
+    if (update) await update;
+    return invoke<AntigravityDiscovery>('antigravity_discover', { executablePath: key });
+  })();
   cache.set(key, { at: Date.now(), value });
   value.catch(() => { if (cache.get(key)?.value === value) cache.delete(key); });
   return value;

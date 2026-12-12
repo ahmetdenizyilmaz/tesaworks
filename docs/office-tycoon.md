@@ -33,17 +33,17 @@ There are 64 bundled definitions, organized into separate collections for desks,
 
 Five PCs cost 0 / 450 / 1,350 / 3,600 / 9,000 and multiply their worker by 1.00 / 1.08 / 1.18 / 1.32 / 1.50. Every worker receives a basic computer automatically. Buy an upgrade and assign it in that worker's **Agent details**. Replacing equipment returns the old item to storage. Closing a worker's panel returns its equipment too.
 
-Accessories cost 30-225 and grant small individual bonuses. Most environment items cost 30-1,500; the archive appliance costs 3,000. Only the strongest item per environment family applies, capped at +0.25 overall; stored objects and supplied starter furniture grant no environment bonus. Server upgrades cost 3,000 / 10,000 / 30,000 with +0.06 / +0.16 / +0.30 for Claude, Codex, Antigravity, or OpenRouter. Only the best placed server for each provider applies. This balance revision preserves existing balances and possessions.
+Accessories cost 30-225 and grant small individual bonuses. Most environment items cost 30-1,500; the archive appliance costs 3,000. Only the strongest item per environment family applies, capped at +0.25 overall; stored objects and supplied starter furniture grant no environment bonus. Server upgrades cost 3,000 / 10,000 / 30,000 with +0.06 / +0.16 / +0.30 for Claude, Codex, Antigravity, or OpenRouter. Only the best placed server for each provider applies. The shop shows the additional bonus an item would give your current office. Supplied decorations keep their status when packed and placed again. This balance revision preserves existing balances and possessions.
 
 ## Expanding and arranging
 
-The office appends workstation capacity as panels join without moving existing furniture. **Company > Expand studio** adds a four-tile-deep decorating module, starting at 450 coins and doubling for each purchase. Closing panels frees their basic workstations for reuse.
+Workers take an accessible side of a supplied studio desk first. New desks go into work rooms with a clear approach. A full work room gains a four-row wing automatically. **Company > Expand studio** buys an optional four-row decorating wing for 450 coins initially. Each previous paid expansion adds 225 coins to the next price. Closing panels frees their basic workstations for reuse.
 
-Locations change the exterior while preserving furniture and capacity: starter studio, city office (12,000, +0.06), plaza (40,000, +0.16), and seaside (100,000, +0.30). Only the current location gives a bonus.
+The studio has a planted courtyard. The city office overlooks a brick-lined street (12,000 coins, +0.06), the plaza has a glass skyline (40,000, +0.16), and the seaside studio has a timber jetty (100,000, +0.30). Each property unlocks once per company. Returning is free, and only the current location gives a bonus. An existing save keeps its current home. Earlier visits that the old version never recorded cannot be reconstructed.
 
 Buying furniture opens placement immediately. The first copy is paid for and remains in storage if cancelled. Continue clicking valid spots to place more copies; stored copies are used first, and further copies are charged only on valid placement. Placement and its ghost end automatically when there are no stored copies and insufficient coins. Selecting an item from storage never enables automatic purchases.
 
-Hovering furniture highlights its footprint and slightly lifts it. Double-click an object to pick it up, or use **Decorate > Move**. A translucent preview and the entire rotated grid footprint follow the pointer. **Mouse wheel**, **R**, or **Rotate** changes orientation; click or drag to place; **Escape** cancels without changing the original object. The camera buttons still zoom, and Shift-drag pans. Green footprints are valid; red footprints indicate blocked placements. Keep workstation approaches, seat approaches, and walking routes clear. Rugs and floor decorations can sit beneath furniture. Drag a picked object into the bottom-right **Return to storage** target (or click it) to store the object and finish pickup. Unpurchased repeat previews are not converted to inventory. Supplied workstation capacity cannot be packed away.
+Hovering furniture highlights its footprint and slightly lifts it. Double-click an object to pick it up, or use **Decorate > Move**. A translucent preview and the entire rotated grid footprint follow the pointer. **Mouse wheel**, **R**, or **Rotate** changes orientation; click or drag to place; **Escape** cancels without changing the original object. The camera buttons still zoom, and Shift-drag pans. Green footprints are valid. A red footprint explains the obstruction in the placement bar. The outline in front of a seat or assigned desk shows the tile a worker needs. Characters hold their visible positions while you arrange furniture. Floor painting previews one tile at a time. Keep workstation approaches, seat approaches, and walking routes clear. Rugs and floor decorations can sit beneath furniture. Drag a picked object into the bottom-right **Return to storage** target (or click it) to store the object and finish pickup. Unpurchased repeat previews are not converted to inventory. Supplied workstation capacity cannot be packed away.
 
 Workers use pathfinding for reported task destinations. Idle workers occasionally walk, rest, or reserve a couch/chair seat while Office View is visible. Work interrupts wandering. Animation is cosmetic and does not increase income. Office View does not need to stay open.
 
@@ -51,11 +51,11 @@ Workers use pathfinding for reported task destinations. Idle workers occasionall
 
 Find the red reset action under **Company > Advanced**. A preview and second confirmation explain everything that resets: coins, furniture, outfits, equipment, location, expansions, activity, and model experience. Chats, provider sessions, files, and panel identities are never reset.
 
-The company needs at least 250 fresh **base coins before bonuses**. The spin-off factor is:
+Each spin-off banks at least 250 fresh **base coins before bonuses**. The permanent growth curve uses all base coins banked across spin-offs:
 
-`1 + floor(10 * log2(1 + companyBase / 250)) / 100`
+`1 + floor(10 * log2(1 + bankedBase / 250)) / 100`
 
-750 base coins grants x1.20; 1,750 grants x1.30. Factors multiply permanently, so x1.20 followed by x1.30 yields x1.56. Lifetime statistics survive; other game progression starts over. Earlier records cannot earn again in the new company.
+750 banked base coins yields ×1.20. Banking another 1,750 brings the total to 2,500 and the multiplier to ×1.34, the same as a single spin-off at 2,500. The reset becomes available when the preview adds at least 0.01. Existing permanent multipliers are grandfathered, with future growth measured from the first spin-off after this update. Lifetime statistics survive and earlier records cannot earn again in the new company.
 
 ## Adding content
 

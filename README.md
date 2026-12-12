@@ -48,6 +48,12 @@ split a routed panel would leave a gateway-only model as the default for ordinar
 and for `claude` in a terminal. Sessions started in routed panels still appear in TesaWorks's
 session list, history, and usage totals.
 
+With workspace auto-save enabled, changing the model in an existing panel also
+changes the selection restored on the next launch. Codex reports the model and
+reasoning effort directly. In Claude Code and Antigravity terminals, use
+`/model` and wait for the CLI to confirm your selection. A change made outside
+TesaWorks does not rewrite existing panels.
+
 See the [Codex guide](docs/codex-provider.md) for login discovery, session resume, permission
 defaults, and the separate Preview build.
 
@@ -100,6 +106,17 @@ agents, credentials, model discovery, permissions, and session storage.
   message by default. An optional automatic opener can be set in Settings → General.
 - **Panel-to-panel messaging** — an in-app MCP server lets coding-agent sessions list the other open panels
   and message them (delegate, ask a peer, hand off a result), fire-and-forget or awaiting a reply.
+- **Agentic Coding Wrapped** opens as a panel from the sidebar or beside **Help**. Choose a
+  rolling month, quarter, six months, year, or custom dates. Pick English or Turkish, a landscape
+  or portrait layout, and the statistics to include under **Advanced**. Export an offline HTML
+  story or a silent WebM video. The collector uses Python 3.11+ and local Claude Code, Codex,
+  and Antigravity CLI histories. The handoff graph reads TesaWorks activity. Chat labels in
+  the story are anonymous numbers. Estimated API value uses the bundled rate snapshot.
+- **Agent Board** collects local Markdown, TXT and PDF files posted by MCP-connected panels.
+  Open **View → Agent Board** for guides (`Doc`), requests that need your input (`Open`), and manual
+  tests (`Test`). Filter by session, preview Markdown, or mark an item done. Add a tag with **+**
+  or edit its posting guidelines in **Settings → Agent Board**. Agents discover current tags with
+  `list_board_tags` and publish an existing file with `post_to_board`.
 - **Encrypted LAN subgroups** — pair two TesaWorks computers on the same private subnet and use each
   computer's existing Claude and Codex panels as a persistent remote group. No internet relay is involved.
 - **`cgui` command-line launcher** — run `cgui` in any directory to open a new tab rooted there,
@@ -126,6 +143,20 @@ agents, credentials, model discovery, permissions, and session storage.
 ---
 
 ## Install
+
+TesaWorks checks the public GitHub `main` branch on startup and every six hours.
+When `main` is ahead of the running build, click **Main updated** in the status bar
+to see how many commits changed and open the comparison. You can also use
+**Help → About TesaWorks → Check for updates**. A new commit can appear before an
+installer is published.
+
+**Agent CLI updates** are separate. At startup, TesaWorks checks installed copies of
+Codex, Claude Code, and Antigravity in parallel and applies available updates.
+Each provider waits for its own check before opening panels. TesaWorks uses the
+CLI's updater or npm for the standard Windows global Codex installation. It skips
+missing tools and does not use custom panel paths to choose an updater. To view
+the last result or disable future checks, go to **Settings → General → Update
+installed agent CLIs on startup**.
 
 **Grab an installer from the [Releases page](https://github.com/ahmetdenizyilmaz/tesaworks/releases)** — no Rust or Node needed to install
 TesaWorks itself. Run the Windows setup executable. Check the release notes for the features included

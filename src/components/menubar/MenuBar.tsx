@@ -5,6 +5,7 @@ import { createPluginPanel } from '../../lib/newSessionActions';
 import { AddonManager } from '../plugins/AddonManager';
 import { PluginIcon } from '../icons/PluginIcon';
 import { webAppIcon } from '../../lib/webApps';
+import './wrapped-menu.css';
 import { AppIcon } from '../icons/AppIcon';
 
 interface MenuBarProps {
@@ -20,7 +21,7 @@ interface MenuBarProps {
   onSettings: () => void;
   onAbout: () => void;
   onOfficeView?: () => void;
-  onActivity?: () => void;
+  onViewWidget?: (kind:'activity'|'board'|'wrapped') => void;
   onClaudeMd?: () => void;
 }
 
@@ -54,7 +55,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onSettings,
   onAbout,
   onOfficeView,
-  onActivity,
+  onViewWidget,
   onClaudeMd,
 }) => {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -86,7 +87,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   ];
 
   const viewItems: MenuEntry[] = [
-    { label: 'Activity & Token Flow', action: () => onActivity?.() },
+    { label: 'Activity & Token Flow', action: () => onViewWidget?.('activity') },
+    { label: 'Agent Board', action: () => onViewWidget?.('board') },
     { label: 'Office View', shortcut: 'Ctrl+G', action: () => onOfficeView?.() },
     { separator: true },
     { label: 'CLAUDE.md Editor', shortcut: 'Ctrl+M', action: () => onClaudeMd?.() },
@@ -203,6 +205,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             )}
           </div>
         ))}
+        <button className="menu-bar-btn wrapped-menu-action" aria-label="Agentic Coding Wrapped" title="Agentic Coding Wrapped" onClick={() => { close(); onViewWidget?.('wrapped'); }}>
+          <span>Agentic Coding </span>Wrapped
+        </button>
       </div>
       {managingAddons && <AddonManager initialImport={importingPlugin} onClose={() => setManagingAddons(false)}/>}
     </div>

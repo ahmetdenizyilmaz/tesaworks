@@ -197,7 +197,7 @@ async fn handle(
         "ping" => Ok(json_response(rpc_ok(id, json!({})))),
         "tools/list" => Ok(json_response(rpc_ok(
             id,
-            json!({ "tools": tools::definitions() }),
+            json!({ "tools": tools::definitions(&app) }),
         ))),
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.hoisted(()=>{const data=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v),removeItem:(k:string)=>data.delete(k)});vi.stubGlobal('window',{localStorage:globalThis.localStorage});});
 import { useOfficeGameStore as office, migrateOffice } from '../store/officeGameStore';
 import { OFFICE_CATALOG, OFFICE_SHOP_SECTIONS, shopSection, validateOfficeItem, officeItem } from './officeCatalog';
-import { activityAfter, baseCoins, incomeMultiplier, spinFactor, usageRates, ZERO_USAGE } from './officeEconomy';
+import { activityAfter, baseCoins, expansionCost, incomeMultiplier, placementBonusLabel, spinFactor, usageRates, ZERO_USAGE } from './officeEconomy';
 import { connectedFloor, ensureWorkstations, furnitureCells, interactionTile, placementError, seatsIn } from './officeSpace';
 import { getDefaultLayout } from '../engine/defaultOffice';
 import { OfficeWander } from '../engine/OfficeWander';
@@ -12,7 +12,7 @@ import type { ActivityRecord } from '../types/activity';
 import type { OfficeLayout } from '../types/office';
 const room=():OfficeLayout=>({width:8,height:8,floorTiles:{},wallTiles:{},rooms:[],furniture:[]});
 const record=(overrides:Partial<ActivityRecord>={}):ActivityRecord=>({id:'response',kind:'turn',actor:{id:'a',name:'Worker',provider:'codex',model:'gpt-6-astra',device:null},sessionId:'thread',startedAt:100,updatedAt:200,status:'running',prompt:'Test work',response:'',usage:{...ZERO_USAGE,input:100000,output:10000},parentId:null,target:null,origin:'user',usageNote:null,...overrides});
-beforeEach(()=>office.setState({layout:room(),workers:{},profiles:{},panelAliases:{},currency:0,totalEarned:0,completedTasks:0,inventory:{},purchasedItems:[],rewards:[],claimed:{},startedAt:50,ledger:{},companyBase:0,modelBase:{},permanent:1,location:'studio',expansions:0,spinoffs:0,lifetimeCoins:0,legacyEarned:0,prices:{},pendingRecords:[],editMode:false,movingId:null,selectedItem:null,editAction:'place',rotation:0,repeatPurchase:false}));
+beforeEach(()=>office.setState({layout:room(),workers:{},profiles:{},panelAliases:{},currency:0,totalEarned:0,completedTasks:0,inventory:{},suppliedInventory:{},ownedLocations:['studio'],bankedBase:0,purchasedItems:[],rewards:[],claimed:{},startedAt:50,ledger:{},companyBase:0,modelBase:{},permanent:1,location:'studio',expansions:0,spinoffs:0,lifetimeCoins:0,legacyEarned:0,prices:{},pendingRecords:[],editMode:false,movingId:null,selectedItem:null,editAction:'place',rotation:0,repeatPurchase:false}));
 
 describe('usage economy',()=>{
   it('starts fresh once, backs up only office state and never clears panel persistence',()=>{
@@ -104,7 +104,7 @@ describe('usage economy',()=>{
     expect(spinFactor(10000)-spinFactor(9000)).toBeLessThan(spinFactor(1000)-spinFactor(0));
     for(const daily of [20,100,500]) expect(Math.ceil(300/daily)*daily).toBeGreaterThanOrEqual(300);
   });
-  it('multiplies successive spin-offs and excludes old records and bonus income',()=>{
+  it('awards the same permanent growth for the same banked base across spin-offs',()=>{
     expect(office.getState().spinoff()).toBe(false);
     office.setState({companyBase:750,totalEarned:99999,lifetimeCoins:99999,inventory:{headphones:1},currency:200});
     expect(office.getState().spinoff()).toBe(true);
@@ -112,11 +112,76 @@ describe('usage economy',()=>{
     expect(office.getState().inventory).toEqual({});expect(office.getState().currency).toBe(0);
     office.getState().settleUsage(record());expect(office.getState().currency).toBe(0);
     office.setState({companyBase:1750});office.getState().spinoff();
-    expect(office.getState().permanent).toBeCloseTo(1.56);expect(office.getState().lifetimeCoins).toBe(99999);
+    expect(office.getState().permanent).toBeCloseTo(spinFactor(2500));expect(office.getState().lifetimeCoins).toBe(99999);
+    expect(office.getState().bankedBase).toBe(2500);
+    office.setState({bankedBase:1e8,companyBase:250,currency:123});
+    expect(office.getState().spinoff()).toBe(false);
+    expect(office.getState().currency).toBe(123);
   });
 });
 
 describe('items, migration, and space',()=>{
+  it('keeps supplied decorations bonus-free through packing, mixed inventory, and restoration', async()=>{
+    office.setState({layout:{...room(),furniture:[{id:'starter-plant-test',type:'plant',rotation:0,position:{gridX:1,gridY:1}}]},currency:30});
+    const plant='shop-plant-small', state=office.getState();
+    state.beginMove('starter-plant-test');expect(state.storeHeldItem()).toBe(true);
+    expect(state.buyAndPlace(plant)).toBe(true);
+    expect(state.placeAt({gridX:2,gridY:1})).toBe(true);
+    const upgraded=incomeMultiplier(office.getState(),'a','codex','x');
+    expect(upgraded).toBeGreaterThan(1);
+    expect(state.placeAt({gridX:3,gridY:1})).toBe(true);
+    const paid=office.getState().layout.furniture.find(f=>!f.id.startsWith('starter-'))!;
+    state.packFurniture(paid.id);
+    expect(incomeMultiplier(office.getState(),'a','codex','x')).toBe(1);
+    const free=office.getState().layout.furniture[0];
+    state.setEditMode(true);office.setState({editAction:'pack'});
+    expect(state.placeAt(free.position)).toBe(true);
+    await office.persist.rehydrate();
+    expect(office.getState().suppliedInventory[plant]).toBe(1);
+    expect(office.getState().inventory[plant]).toBe(2);
+  });
+  it('shows marginal benefits for competing server tiers and decorations',()=>{
+    const layout={...room(),furniture:[{id:'paid',type:'server_rack' as const,itemId:'server-codex-2',rotation:0 as const,position:{gridX:1,gridY:1}}]};
+    expect(placementBonusLabel(layout,officeItem('server-codex-1')!)).toContain('decoration only');
+    expect(placementBonusLabel(layout,officeItem('server-codex-3')!)).toContain('14.0%');
+    expect(placementBonusLabel(layout,officeItem('server-claude-1')!)).toContain('6.0%');
+  });
+  it('honors an older save’s current property, charges once per unlock, and prices expansions linearly',async()=>{
+    office.setState({location:'city',currency:40000});
+    const state=office.getState();state.relocate('plaza');expect(office.getState().currency).toBe(0);
+    state.relocate('studio');state.relocate('city');expect(office.getState().location).toBe('city');
+    await office.persist.rehydrate();state.relocate('plaza');
+    expect(office.getState().location).toBe('plaza');
+    state.relocate('seaside');expect(office.getState().location).toBe('plaza');
+    expect([0,1,2,10].map(expansionCost)).toEqual([450,675,900,2700]);
+  });
+  it('uses the furnished studio desks first, keeps desks in work rooms and preserves seat access as the team grows',()=>{
+    const layout=getDefaultLayout();
+    const four=ensureWorkstations(layout,['a','b','c','d']);
+    expect(four.furniture.length).toBe(layout.furniture.length);
+    const large=ensureWorkstations(four,Array.from({length:35},(_,i)=>String(i)));
+    const desks=large.furniture.filter(f=>f.workstationFor);
+    expect(desks).toHaveLength(35);
+    expect(new Set(desks.map(f=>JSON.stringify(interactionTile(f)))).size).toBe(35);
+    for (const f of desks) expect(large.rooms.some(r=>r.type==='open_floor' && furnitureCells(f).every(p=>p.gridX>=r.bounds.x && p.gridX<r.bounds.x+r.bounds.w && p.gridY>=r.bounds.y && p.gridY<r.bounds.y+r.bounds.h))).toBe(true);
+    for (const s of seatsIn(large)) expect(findPath(large,{gridX:0,gridY:0},s.approach).length).toBeGreaterThan(0);
+  });
+  it('allows repairs in older rooms while still rejecting a newly obstructed seat',()=>{
+    const couch={id:'old',itemId:'shop-couch',type:'couch' as const,rotation:0 as const,position:{gridX:2,gridY:7}};
+    const next={...room(),furniture:[couch]};
+    const chair={id:'new',itemId:'shop-chair-ergo',type:'chair' as const,rotation:0 as const,position:{gridX:1,gridY:1}};
+    expect(placementError(next,chair,{})).toBeNull();
+    expect(placementError(next,{...chair,position:{gridX:1,gridY:7}},{})).toContain('seat');
+  });
+  it('uses the visible worker position while arranging and still protects the destination',()=>{
+    const state=office.getState();
+    state.addWorker('walker',{gridX:1,gridY:1});
+    state.updateWorker('walker','thinking','','',{gridX:5,gridY:1});
+    const workers=office.getState().workers, poses=new Map([['walker',{x:3,y:1}]]);
+    const item={id:'plant',type:'plant' as const,rotation:0 as const,position:{gridX:1,gridY:1}};
+    expect(placementError(room(),item,workers,poses)).toBeNull();
+    for (const x of [3,5]) expect(placementError(room(),{...item,position:{gridX:x,gridY:1}},workers,poses)).toContain('agent');
+  });
   it('buys into placement, charges extra copies only on valid drops, and stops at the budget',()=>{
     const price=officeItem('shop-plant-small')!.price;
     office.setState({currency:price*3,shopOpen:true});

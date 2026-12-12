@@ -157,6 +157,22 @@ it('leaves a terminal panel\'s status to its PTY', async () => {
   expect(instance(id).status).toBe('stopped');
 });
 
+it('saves a recovered terminal selection and ignores stale recovery after choosing another model', async () => {
+  const id = add('C:/project', 'terminal');
+  await ensureAntigravity(id);
+  const config = instance(id).config;
+  const options = { ...config.antigravity!, model: 'gemini-4-argon-high', permission: 'skip' as const, sandbox: true };
+  useInstanceStore.getState().updateInstance(id, { config: { ...config, model: options.model, antigravity: options } });
+  vi.mocked(invoke).mockResolvedValue(snapshot('conv-saved', { revision: 'backend:2',
+    recoveredSelection: { previousModel: options.model, previousEffort: '', model: '', effort: '' } }));
+  await refreshAntigravity(id, true);
+  expect(instance(id)).toMatchObject({ antigravityConversationId: 'conv-saved',
+    config: { model: '', antigravity: { ...options, model: '' } } });
+  await reconfigureAntigravity(id, { model: 'gemini-4-neon-high' });
+  await refreshAntigravity(id, true);
+  expect(instance(id).config.model).toBe('gemini-4-neon-high');
+});
+
 it('registers a restored panel inside a collapsed group for LAN and panel messages, without starting agy', async () => {
   const id = add();
   const group = useGroupStore.getState().createGroup(null);

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X, Coins, RotateCw, Package, ArrowLeft, ChevronRight } from 'lucide-react';
 import { useOfficeGameStore } from '../../store/officeGameStore';
+import { placementBonusLabel } from '../../lib/officeEconomy';
 import { OFFICE_CATALOG, OFFICE_SHOP_SECTIONS, shopSection, bonusLabel, itemImage } from '../../lib/officeCatalog';
 
 export function OfficeShop() {
@@ -19,7 +20,7 @@ export function OfficeShop() {
       const owned=item.category==='floor' && s.purchasedItems.includes(item.id), count=s.inventory[item.id]??0;
       return <article className="office-shop-item" key={item.id} data-shop-item={item.id}>
         <button className="office-item-art" aria-label={`Preview ${item.name}`} onClick={()=>{setPreview(item.id);setRotation(0);}}><img src={itemImage(item)} alt="" loading="lazy"/></button>
-        <div className="office-item-title"><strong>{item.name}</strong><span>{bonusLabel(item)}</span><small>{item.furnitureType?`${item.footprint!.w} × ${item.footprint!.h} tiles` : item.category==='accessory'?'One worker':item.category==='pc'?'One workstation':'Reusable finish'}{count>0?` · ${count} stored`:''}</small></div>
+        <div className="office-item-title"><strong>{item.name}</strong><span>{bonusLabel(item)}</span>{item.furnitureType && <small>{placementBonusLabel(s.layout,item)}</small>}<small>{item.furnitureType?`${item.footprint!.w} × ${item.footprint!.h} tiles` : item.category==='accessory'?'One worker':item.category==='pc'?'One workstation':'Reusable finish'}{count>0?` · ${count} stored`:''}</small></div>
         <div className="office-item-actions"><button disabled={owned||s.currency<item.price} onClick={()=>s.buyAndPlace(item.id)} aria-label={`Buy ${item.name}`}><Coins size={13}/>{owned?'Owned':item.price.toLocaleString()}{!owned && item.furnitureType && <span> · Place</span>}</button>
         {(item.furnitureType && count>0 || owned) && <button onClick={()=>s.selectItem(item.id)} aria-label={`Place ${item.name}`}><Package size={13}/>Place</button>}</div>
       </article>;

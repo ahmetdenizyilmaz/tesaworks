@@ -91,6 +91,7 @@ export interface AppSettings {
   fontSize: number;
   fontFamily: string;
   autoSave: boolean;
+  autoUpdateClis: boolean;
   /** Zero disables automatic panel hibernation. Counts only TesaWorks running time. */
   panelHibernationMinutes: number;
   autoSaveDir: string;

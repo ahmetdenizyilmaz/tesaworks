@@ -54,6 +54,7 @@ export const useCodexStore = create<{
         ...emptyCodexState(snapshot.generation),
         threadId: snapshot.threadId,
         items: historyItems(snapshot.thread),
+        historyDeferred: snapshot.historyDeferred,
         busy: snapshot.busy,
         connected: snapshot.alive,
         materialized: snapshot.materialized ?? !!snapshot.thread.turns?.length,
@@ -85,7 +86,10 @@ export const useCodexStore = create<{
         next.resumable = !!(next.resumable || existing.resumable);
         // New backends retain a sequenced settings event independently of
         // replay. Older snapshots may only have the frontend's known policy.
-        if (!snapshot.settingsEvent) next.permissions = existing.permissions ?? next.permissions;
+        if (!snapshot.settingsEvent) {
+          next.permissions = existing.permissions ?? next.permissions;
+          next.selection = existing.selection ?? next.selection;
+        }
       }
       return {
         sessions: { ...state.sessions, [id]: next },

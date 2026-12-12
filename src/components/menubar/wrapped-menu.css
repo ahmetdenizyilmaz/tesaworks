@@ -1,0 +1,32 @@
+.menu-bar-btn.wrapped-menu-action {
+  align-self: center;
+  margin-inline: 5px;
+  padding: 2px 11px;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--accent);
+  font:
+    italic 600 15px Georgia,
+    serif;
+  white-space: nowrap;
+}
+.wrapped-side-action {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.wrapped-side-action:hover,
+.wrapped-side-action:focus-visible {
+  background: var(--bg-elevated);
+}
+@media (max-width: 700px) {
+  .wrapped-menu-action span {
+    display: none;
+  }
+}

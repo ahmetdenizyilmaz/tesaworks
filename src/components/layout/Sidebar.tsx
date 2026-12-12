@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { FolderOpen, Bot, Server, BarChart3, GitBranch, ChevronLeft, ChevronRight, ExternalLink, Activity } from 'lucide-react';
+import { FolderOpen, Bot, Server, BarChart3, GitBranch, ChevronLeft, ChevronRight, ExternalLink, Activity, ChartNoAxesColumnIncreasing, ClipboardList } from 'lucide-react';
 import { ProjectBrowser } from '../projects/ProjectBrowser';
 import { ClaudeMdEditor } from '../projects/ClaudeMdEditor';
 import AgentList from '../agents/AgentList';
@@ -8,11 +8,12 @@ import { lazy, Suspense } from 'react';
 // Lazy: UsageDashboard drags in recharts — keep it out of the startup chunk
 const UsageDashboard = lazy(() => import('../analytics/UsageDashboard'));
 const ActivityView = lazy(() => import('../activity/ActivityView'));
+const BoardView = lazy(() => import('../board/BoardView'));
 import CheckpointTimeline from '../checkpoints/CheckpointTimeline';
 import { useLayoutStore, sidebarDragState, detectSnapZone, MAX_PANELS } from '../../store/layoutStore';
 import type { ProjectInfo } from '../../store/projectStore';
 
-type SidebarTab = 'projects' | 'agents' | 'mcp' | 'analytics' | 'timeline' | 'activity';
+type SidebarTab = 'projects' | 'agents' | 'mcp' | 'analytics' | 'timeline' | 'activity' | 'board';
 
 const SIDEBAR_TABS: { id: SidebarTab; icon: React.ReactNode; label: string }[] = [
   { id: 'projects', icon: <FolderOpen size={18} />, label: 'Projects' },
@@ -20,10 +21,11 @@ const SIDEBAR_TABS: { id: SidebarTab; icon: React.ReactNode; label: string }[] =
   { id: 'mcp', icon: <Server size={18} />, label: 'MCP' },
   { id: 'analytics', icon: <BarChart3 size={18} />, label: 'Analytics' },
   { id: 'activity', icon: <Activity size={18} />, label: 'Activity' },
+  { id: 'board', icon: <ClipboardList size={18} />, label: 'Agent Board' },
   { id: 'timeline', icon: <GitBranch size={18} />, label: 'Timeline' },
 ];
 
-export function Sidebar() {
+export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
   const focusedId = useLayoutStore(s => s.focusedId);
   const widgetKinds = useLayoutStore(s => s.widgetKinds);
   const dragReturnToSidebar = useLayoutStore(s => s.dragReturnToSidebar);
@@ -169,6 +171,8 @@ export function Sidebar() {
         return <Suspense fallback={null}><UsageDashboard /></Suspense>;
       case 'activity':
         return <Suspense fallback={null}><ActivityView /></Suspense>;
+      case 'board':
+        return <Suspense fallback={null}><BoardView /></Suspense>;
       case 'timeline':
         return focusedId
           ? <CheckpointTimeline instanceId={focusedId} />
@@ -225,6 +229,7 @@ export function Sidebar() {
           );
         })}
 
+        <button type="button" className="wrapped-side-action" aria-label="Agentic Coding Wrapped" title="Agentic Coding Wrapped" onClick={onOpenWrapped}><ChartNoAxesColumnIncreasing size={19}/></button>
         <div style={{ flex: 1 }} />
 
         <button

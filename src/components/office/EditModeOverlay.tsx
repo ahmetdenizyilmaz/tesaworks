@@ -3,7 +3,7 @@ import { X, Package, Move, RotateCw, ShoppingBag, Mouse } from 'lucide-react';
 import { useOfficeGameStore } from '../../store/officeGameStore';
 import { OFFICE_CATALOG, officeItem, itemImage, itemForFurniture } from '../../lib/officeCatalog';
 
-export function EditModeOverlay({storageRef,storageHovered=false}:{storageRef?:RefObject<HTMLButtonElement|null>;storageHovered?:boolean}) {
+export function EditModeOverlay({storageRef,storageHovered=false,placementHint=''}:{storageRef?:RefObject<HTMLButtonElement|null>;storageHovered?:boolean;placementHint?:string}) {
   const s = useOfficeGameStore();
   const items = OFFICE_CATALOG.filter(i => i.furnitureType ? s.inventory[i.id] > 0 : i.category === 'floor' && s.purchasedItems.includes(i.id));
   const moving=s.layout.furniture.find(f=>f.id===s.movingId);
@@ -14,10 +14,10 @@ export function EditModeOverlay({storageRef,storageHovered=false}:{storageRef?:R
     return <>
       <aside className="office-placement-bar" aria-label="Place furniture">
         <img src={itemImage(selected,s.rotation)} alt=""/>
-        <div><strong>{moving?'Moving':'Placing'} {selected.name}</strong><small>{moving?'Choose a new spot':selected.category==='floor'?'Reusable floor finish':stored>0?`${stored} in storage${s.repeatPurchase?` · then ${selected.price.toLocaleString()} coins each`:''}`:`${selected.price.toLocaleString()} coins per copy`}</small><span role="status">{s.notice || 'Click or drag to place'}</span></div>
-        <button onClick={()=>useOfficeGameStore.setState({rotation:((s.rotation+1)%4) as 0|1|2|3})} aria-label="Rotate furniture"><RotateCw size={17}/><span>{s.rotation*90}°</span></button>
+        <div><strong>{moving?'Moving':'Placing'} {selected.name}</strong><small>{moving?'Choose a new spot':selected.category==='floor'?'Reusable floor finish':stored>0?`${stored} in storage${s.repeatPurchase?` · then ${selected.price.toLocaleString()} coins each`:''}`:`${selected.price.toLocaleString()} coins per copy`}</small><span role="status">{placementHint || s.notice || 'Click or drag to place'}</span></div>
+        {selected.category!=='floor' && <button onClick={()=>useOfficeGameStore.setState({rotation:((s.rotation+1)%4) as 0|1|2|3})} aria-label="Rotate furniture"><RotateCw size={17}/><span>{s.rotation*90}°</span></button>}
         <button onClick={()=>s.setEditMode(false)} aria-label="Finish decorating"><X size={18}/></button>
-        <p><Mouse size={13}/> Wheel / R to rotate · Escape to cancel</p>
+        <p><Mouse size={13}/>{selected.category==='floor'?'Click tiles to paint':selected.seats?.length || moving?.workstationFor?'Outlined tiles need clearance · Wheel / R to rotate':'Wheel / R to rotate'} · Escape to finish</p>
       </aside>
       <button ref={storageRef} data-office-storage-target className={`office-storage-drop${storageHovered?' is-over':''}`} disabled={protectedDesk} aria-label="Store held item" onClick={()=>s.storeHeldItem()}>
         <Package size={27}/><strong>{protectedDesk?'Assigned workstation':moving || stored>0?'Return to storage':'Finish placing'}</strong><span>{protectedDesk?'Move this desk to keep it available':storageHovered?'Release here':moving || stored>0?'Drag here or click to store':'Drag here or click to finish'}</span>

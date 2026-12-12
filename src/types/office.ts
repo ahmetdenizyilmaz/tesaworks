@@ -26,6 +26,8 @@ export interface OfficeFurniture {
   itemId?: string;
   /** Automatically supplied equipment is never sellable or packable. */
   workstationFor?: string;
+  /** Column along the front of a desk reserved for its worker. */
+  accessOffset?: number;
 }
 
 export interface OfficeWorker {

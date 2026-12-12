@@ -3,7 +3,9 @@ import { actorKey, byTime, tokenTotal } from './activityGraph';
 
 export const CHAT_INDICES_KEY = 'tessera.activity.chat-indices.v1';
 export const MIN_TOKEN_RADIUS = 64;
-export const MAX_TOKEN_RADIUS = 112;
+const TOKEN_SIZE_CAP = 10_000_000_000;
+export const MAX_TOKEN_RADIUS = bubbleTokenRadius(TOKEN_SIZE_CAP);
+export const TOKEN_BUBBLE_SPACING = 1.5;
 
 export function readChatIndices(value: unknown): Map<string, number> {
   const result = new Map<string, number>(), used = new Set<number>();
@@ -48,8 +50,8 @@ export function bubbleChatUsage(records: ActivityRecord[], through: ActivityReco
   return totals;
 }
 
-/** About seven pixels per tenfold increase, with readable and non-overlapping bounds. */
+/** Add about 20 radius units per decade, up to the radius of a 10B-token chat. */
 export function bubbleTokenRadius(tokens: number) {
   if (Number.isNaN(tokens) || tokens <= 0) return MIN_TOKEN_RADIUS;
-  return Math.min(MAX_TOKEN_RADIUS, MIN_TOKEN_RADIUS + 7 * Math.log10(1 + tokens / 100));
+  return MIN_TOKEN_RADIUS + 20 * Math.log10(1 + Math.min(tokens, TOKEN_SIZE_CAP) / 100_000);
 }

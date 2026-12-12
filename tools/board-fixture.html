@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Agent Board validation</title>
+  </head>
+  <body>
+    <main id="root" style="height: 95vh; display: flex; flex-direction: column"></main>
+    <script type="module">
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { invoke } from '@tauri-apps/api/core';
+      import BoardView from '/src/components/board/BoardView.tsx';
+      import { BoardSettings } from '/src/components/board/BoardTags.tsx';
+      import '/src/styles/global.css';
+      import '/src/styles/chat.css';
+      window.boardFixture = { invoke };
+      const el = React.createElement;
+      function Fixture() {
+        const [settings, setSettings] = React.useState(false);
+        return el(
+          React.Fragment,
+          null,
+          el('button', { onClick: () => setSettings((v) => !v) }, settings ? 'Show board' : 'Show settings'),
+          settings ? el(BoardSettings) : el(BoardView),
+        );
+      }
+      createRoot(document.querySelector('#root')).render(el(Fixture));
+    </script>
+  </body>
+</html>

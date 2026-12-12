@@ -1,9 +1,10 @@
+import { drawOfficeExterior } from './officeExterior';
 import { drawOfficeSvg } from './officeSvg';
 import { Application, Container, Graphics, Matrix, Rectangle, Text } from 'pixi.js';
-import type { OfficeLayout, OfficeFurniture, OfficeLocation, WorkerProfile } from '../types/office';
+import type { OfficeLayout, OfficeFurniture, OfficeLocation, GridPosition } from '../types/office';
 import { BUBBLE_FRAMES, drawOfficeCharacter, drawOfficeFurniture, drawSpeechBubble, type BubbleKind, type CharacterMood } from './officeArt';
 import { itemForFurniture, officeItem } from '../lib/officeCatalog';
-import { furnitureCells, furnitureFootprint } from '../lib/officeSpace';
+import { furnitureCells, furnitureFootprint, interactionTile, seatsIn } from '../lib/officeSpace';
 import type { WorkerPose } from './WorkerAnimator';
 import { orderOfficeDepth, type OfficeDepth } from './officeDepth';
 import { OfficeCamera, type CameraPose } from './OfficeCamera';
@@ -28,7 +29,7 @@ export class IsometricEngine {
   private furnitureGraphics = new Map<string,Graphics>();
   private depths = new Map<Graphics, OfficeDepth>();
   private depthDirty = false;
-  private furnitureProfiles: Record<string, WorkerProfile> = {};
+  private computers: Record<string, string> = {};
   private hoverTile?: {gx:number;gy:number};
   private onTileHoverHandler?: (gx:number,gy:number)=>void;
   private onFurnitureDoubleClickHandler?: (id:string)=>void;
@@ -46,7 +47,7 @@ export class IsometricEngine {
   private resizeObserver: ResizeObserver | null = null;
   private cleanup: (() => void) | null = null;
   private workerGraphics = new Map<string, { body: Graphics; label: Text; bubble: Graphics; glyph: Text; key: string; bubbleKey: string }>();
-  private onTileClickHandler?: (gx: number, gy: number) => void;
+  private onTileClickHandler?: (gx: number, gy: number, furnitureId?:string) => void;
   private onWorkerClickHandler?: (id: string) => void;
   private onBackgroundClickHandler?: () => void;
   private onWorkerHoverHandler?: (id: string | null, x: number, y: number) => void;
@@ -88,13 +89,24 @@ export class IsometricEngine {
   screenToGrid(x: number, y: number) { return { gx: Math.floor((x / 32 + y / 16) / 2), gy: Math.floor((y / 16 - x / 32) / 2) }; }
   private clear(container: Container) { container.removeChildren().forEach(child => child.destroy({ children: true })); }
   drawFloor(layout: OfficeLayout) {
+    const previous = this.layout;
     this.layout = layout;
+    if (previous?.floorTiles === layout.floorTiles && previous.rooms === layout.rooms && previous.width === layout.width && previous.height === layout.height) return;
     this.clear(this.floor);
     const colors: Record<string, number> = { default: 0x849183, carpet: 0x6b8990, wood: 0x9d886c, marble: 0xa3afa3, server: 0x637b83, meeting: 0x8b979c, break_room: 0xa09b80, archive: 0x8f9c81, manager: 0x9d886c, computer_lab: 0x739590, maintenance: 0x829091 };
     const g = new Graphics();
     for (let y = 0; y < layout.height; y++) for (let x = 0; x < layout.width; x++) {
-      const p = this.gridToScreen(x, y), color = colors[layout.floorTiles[`${x},${y}`]] ?? colors.default;
+      const finish = layout.floorTiles[`${x},${y}`], p = this.gridToScreen(x, y), color = colors[finish] ?? colors.default;
       g.poly([p.x, p.y, p.x + 32, p.y + 16, p.x, p.y + 32, p.x - 32, p.y + 16]).fill({ color, alpha: (x + y) % 2 ? .97 : 1 }).stroke({ color: 0x283c3e, alpha: .13, width: 1 });
+      if (finish === 'wood') {
+        g.moveTo(p.x-16,p.y+8).lineTo(p.x+16,p.y+24).stroke({color:0x675943,width:1,alpha:.28});
+        const joint=(x+y)%2 ? 9 : -7;
+        g.moveTo(p.x+joint,p.y+16+joint/2).lineTo(p.x+joint-15,p.y+23.5+joint/2).stroke({color:0x675943,width:1,alpha:.23});
+      } else if (finish === 'server' || finish === 'computer_lab') {
+        g.circle(p.x,p.y+4,1.1).fill({color:0xd4e2d6,alpha:.48});
+      } else if (finish === 'marble' && (x+y)%2 === 0) {
+        g.poly([p.x,p.y+13,p.x+5,p.y+16,p.x,p.y+19,p.x-5,p.y+16]).fill({color:0xdce1cf,alpha:.38});
+      }
     }
     g.eventMode = 'none'; this.floor.addChild(g);
     for (const room of layout.rooms) {
@@ -109,46 +121,34 @@ export class IsometricEngine {
       const p = this.gridToScreen(x + w / 2, y + h - .4 - label.height * scale / 64);
       // Both text axes follow the tile axes: the lettering lies on the floor.
       label.setFromMatrix(new Matrix(scale, scale / 2, -scale, scale / 2, p.x, p.y));
-      label.alpha = .86; label.eventMode = 'none'; label.label = 'room-name';
+      label.alpha = .72; label.eventMode = 'none'; label.label = 'room-name';
       this.floor.addChild(label);
     }
   }
-  drawWalls(layout: OfficeLayout) {
+  drawWalls(layout: Pick<OfficeLayout,'rooms'>) {
     this.clear(this.walls);
     const g = new Graphics();
     for (const room of layout.rooms) {
       const { x, y, w, h } = room.bounds;
       const a = this.gridToScreen(x, y), b = this.gridToScreen(x + w, y), c = this.gridToScreen(x, y + h);
-      g.poly([a.x, a.y, b.x, b.y, b.x, b.y - 15, a.x, a.y - 15]).fill(0xc8cebd);
-      g.poly([a.x, a.y, c.x, c.y, c.x, c.y - 15, a.x, a.y - 15]).fill(0xa8b6ac);
+      // Flush transitions connect interior rooms wherever workers can walk.
+      if (!y) g.poly([a.x,a.y,b.x,b.y,b.x,b.y-13,a.x,a.y-13]).fill(0xd1cdb7);
+      else g.moveTo(a.x,a.y).lineTo(b.x,b.y).stroke({color:0xe1d6b8,width:2,alpha:.66});
+      if (!x) g.poly([a.x,a.y,c.x,c.y,c.x,c.y-13,a.x,a.y-13]).fill(0xb1bfb0);
+      else g.moveTo(a.x,a.y).lineTo(c.x,c.y).stroke({color:0xbfcab6,width:2,alpha:.66});
     }
     g.eventMode = 'none'; this.walls.addChildAt(g, 0);
   }
-  drawExterior(layout:OfficeLayout, location:OfficeLocation) {
-    const g=this.exterior;g.clear();
-    const colors={studio:0x354a47,city:0x3b4d50,plaza:0x4b606e,seaside:0x407e90};
-    const x=-layout.height*32-180,y=-110,w=(layout.width+layout.height)*32+360,h=(layout.width+layout.height)*16+280;
-    g.roundRect(x,y,w,h,40).fill(colors[location]);
-    if(location==='seaside') {
-      g.roundRect(x+15,y+15,w-30,h-30,32).fill(0x4c96a6);
-      for(let row=0;row<12;row++) for(let col=0;col<12;col++) g.moveTo(x+30+col*110,y+30+row*65).quadraticCurveTo(x+55+col*110,y+18+row*65,x+85+col*110,y+30+row*65).stroke({color:0xb0e4dd,alpha:.24,width:2});
-      const a=this.gridToScreen(-1,-1),b=this.gridToScreen(layout.width+1,-1),c=this.gridToScreen(layout.width+1,layout.height+1),d=this.gridToScreen(-1,layout.height+1);
-      g.poly([a,b,c,d]).fill(0xd7c69c);
-    } else {
-      for(let i=0;i<6;i++) {
-        const bx=x+50+i*w/6;
-        if(location==='studio' || location==='city') {g.circle(bx,y+45,20).fill(0x64856c);g.circle(bx+9,y+40,12).fill(0x7c9b7b);}
-        else {g.rect(bx,y+15,70,80).fill(0x728b9d);for(let n=0;n<4;n++)g.rect(bx+8+n*15,y+25,6,57).fill(0xa3bcc5);}
-      }
-    }
+  drawExterior(layout: Pick<OfficeLayout,'width'|'height'>, location: OfficeLocation) {
+    drawOfficeExterior(this.exterior,layout.width,layout.height,location);
   }
-  drawFurniture(furniture: OfficeFurniture[], profiles:Record<string,WorkerProfile> = {}) {
-    this.furnitureProfiles = profiles;
+  drawFurniture(furniture: OfficeFurniture[], computers: Record<string,string> = {}) {
+    this.computers = computers;
     for (const child of this.furnitureGraphics.values()) { this.depths.delete(child); child.destroy({ children: true }); }
     this.furnitureGraphics.clear();
     for (const f of furniture) {
       const g = new Graphics(); g.label = 'furniture'; g.eventMode = 'none';
-      const item=f.workstationFor ? officeItem(profiles[f.workstationFor]?.pc ?? 'pc-0') : itemForFurniture(f);
+      const item=f.workstationFor ? officeItem(computers[f.workstationFor] ?? 'pc-0') : itemForFurniture(f);
       if(item?.art) {g.save();g.context.translate(-item.anchor!.x,-item.anchor!.y);drawOfficeSvg(g,item.art[f.rotation]);g.restore();}
       else drawOfficeFurniture(g,f.type);
       const p = this.gridToScreen(f.position.gridX, f.position.gridY);
@@ -174,13 +174,22 @@ export class IsometricEngine {
       }
     }
   }
-  showPlacement(f?:OfficeFurniture, error?:string|null) {
+  showPlacement(f?:OfficeFurniture, error?:string|null, floorTile?:GridPosition) {
     this.ghost.clear();this.ghostArt.clear();
     this.heldFurniture=f?.id??null;this.updateFurnitureFeedback();
+    if (floorTile) {
+      const p=this.gridToScreen(floorTile.gridX,floorTile.gridY);
+      this.ghost.poly([p.x,p.y,p.x+32,p.y+16,p.x,p.y+32,p.x-32,p.y+16]).fill({color:error?0xe38f86:0x9ed9b3,alpha:.5});
+    }
     if(!f) return;
     const color=error ? 0xe38f86 : 0x9ed9b3;
     for(const cell of furnitureCells(f)) {const p=this.gridToScreen(cell.gridX,cell.gridY);this.ghost.poly([p.x,p.y,p.x+32,p.y+16,p.x,p.y+32,p.x-32,p.y+16]).fill({color,alpha:.28}).stroke({color,width:1.5});}
-    const item=f.workstationFor ? officeItem(this.furnitureProfiles[f.workstationFor]?.pc ?? 'pc-0') : itemForFurniture(f);
+    const access=f.workstationFor ? [interactionTile(f)] : seatsIn({furniture:[f]}).map(s => s.approach);
+    for (const cell of access) {
+      const p=this.gridToScreen(cell.gridX,cell.gridY);
+      this.ghost.poly([p.x,p.y+4,p.x+24,p.y+16,p.x,p.y+28,p.x-24,p.y+16]).stroke({color:0xbde9ee,width:2});
+    }
+    const item=f.workstationFor ? officeItem(this.computers[f.workstationFor] ?? 'pc-0') : itemForFurniture(f);
     const p=this.gridToScreen(f.position.gridX,f.position.gridY);
     this.ghostArt.position.set(p.x,p.y);this.ghostArt.alpha=.55;
     if(item?.art) {this.ghostArt.save();this.ghostArt.context.translate(-item.anchor!.x,-item.anchor!.y);drawOfficeSvg(this.ghostArt,item.art[f.rotation]);this.ghostArt.restore();}
@@ -295,11 +304,11 @@ export class IsometricEngine {
     this.camera.zoomBy(delta, anchor, this.animateCamera()); this.updateCamera();
   }
   private updateCamera() { this.world.position.set(this.cameraX, this.cameraY); this.world.scale.set(this.zoomLevel); }
-  onTileClick(handler?: (gx: number, gy: number) => void) { this.onTileClickHandler = handler; }
+  onTileClick(handler?: (gx: number, gy: number, furnitureId?:string) => void) { this.onTileClickHandler = handler; }
   onWorkerClick(handler: (id: string) => void) { this.onWorkerClickHandler = handler; }
   onBackgroundClick(handler: () => void) { this.onBackgroundClickHandler = handler; }
   onWorkerHover(handler: (id: string | null, x: number, y: number) => void) { this.onWorkerHoverHandler = handler; }
-  showGrid(layout: OfficeLayout, enabled: boolean) {
+  showGrid(layout: Pick<OfficeLayout,'width'|'height'>, enabled: boolean) {
     this.edit = enabled; this.grid.clear(); this.ghost.clear();this.ghostArt.clear();
     if (!enabled) {
       this.showPlacement();
@@ -344,14 +353,19 @@ export class IsometricEngine {
       const hovered=over && !holding && !workerAt(e) && !dragging ? furnitureAt(e)??null : null;
       if(hovered!==this.hoveredFurniture){this.hoveredFurniture=hovered;this.updateFurnitureFeedback();}
       parent.style.cursor=holding?'grabbing':hovered?'grab':this.edit?'crosshair':'';
-      if(this.edit && over) {this.hoverTile=point(e);this.onTileHoverHandler?.(this.hoverTile.gx,this.hoverTile.gy);}
+      if(this.edit && over) {
+        const tile=point(e);
+        if(tile.gx!==this.hoverTile?.gx || tile.gy!==this.hoverTile.gy) {
+          this.hoverTile=tile; this.onTileHoverHandler?.(tile.gx,tile.gy);
+        }
+      }
       else {this.hoverTile=undefined;this.ghost.clear();this.ghostArt.clear();}
     };
     const up = (e: PointerEvent) => {
       if(!dragging || e.pointerId!==pointerId)return;
       if (e.button === 0 && (!moved || heldOnDown) && !panning) {
         if(heldOnDown && this.placementControls?.storageAt(e.clientX,e.clientY)) this.placementControls.store();
-        else if (this.edit && overCanvas(e)) { const { gx, gy } = point(e); this.onTileClickHandler?.(gx, gy); }
+        else if (this.edit && overCanvas(e)) { const { gx, gy } = point(e); this.onTileClickHandler?.(gx, gy, heldOnDown ? undefined : furnitureAt(e)); }
       } else if (!this.edit && !moved && e.button===0 && overCanvas(e)) {
           const worker = workerAt(e);
           if (worker && worker === pressedWorker) this.onWorkerClickHandler?.(worker);

@@ -1,9 +1,10 @@
 import { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Minus, Plus, Scan, Users } from 'lucide-react';
 import { IsometricEngine } from '../../engine/IsometricEngine';
 import { OfficeWander } from '../../engine/OfficeWander';
-import { placementError } from '../../lib/officeSpace';
-import { WorkerAnimator } from '../../engine/WorkerAnimator';
+import { insideOffice, placementError } from '../../lib/officeSpace';
+import { WorkerAnimator, type WorkerPose } from '../../engine/WorkerAnimator';
 import { getProviderColor } from '../../engine/SpriteManager';
 import { useOfficeGameStore } from '../../store/officeGameStore';
 import { useInstanceStore } from '../../store/instanceStore';
@@ -24,6 +25,7 @@ export function OfficeView({ onBack }: { onBack: () => void }) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const storageRef = useRef<HTMLButtonElement>(null);
   const [storageHovered,setStorageHovered]=useState(false);
+  const [placementHint,setPlacementHint]=useState('');
   const engineRef = useRef<IsometricEngine | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
@@ -33,7 +35,7 @@ export function OfficeView({ onBack }: { onBack: () => void }) {
   const editMode = useOfficeGameStore(s => s.editMode);
   const shopOpen = useOfficeGameStore(s => s.shopOpen);
   const companyOpen = useOfficeGameStore(s=>s.companyOpen);
-  const profiles = useOfficeGameStore(s=>s.profiles);
+  const computers = useOfficeGameStore(useShallow(s=>Object.fromEntries(Object.entries(s.profiles).filter(([,p])=>p.pc && p.pc!=='pc-0').map(([id,p])=>[id,p.pc!]))));
   const location = useOfficeGameStore(s=>s.location);
   const rotation = useOfficeGameStore(s=>s.rotation);
   const movingId = useOfficeGameStore(s=>s.movingId);
@@ -49,6 +51,7 @@ export function OfficeView({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     if (!canvasRef.current) return;
     let disposed = false, frameId = 0;
+    let poses = new Map<string,WorkerPose>();
     const engine = new IsometricEngine(), animator = new WorkerAnimator(), wander=new OfficeWander();
     engineRef.current = engine;
     engine.onWorkerClick(selectAgent);
@@ -66,15 +69,23 @@ export function OfficeView({ onBack }: { onBack: () => void }) {
       const s=useOfficeGameStore.getState();
       const existing=s.layout.furniture.find(f=>f.id===s.movingId), item=officeItem(s.selectedItem??'');
       const type=existing?.type??item?.furnitureType;
+      if(s.editMode && item?.category==='floor') {
+        const position={gridX,gridY}, issue=insideOffice(s.layout,position)?'':'Keep the finish inside the office.';
+        setPlacementHint(issue || 'Click to paint this tile.');engine.showPlacement(undefined,issue,position);return;
+      }
       if(!s.editMode || !type || (!existing && s.editAction!=='place')) {engine.showPlacement();return;}
       const f={...existing,id:existing?.id??'preview',type,itemId:existing?.itemId??item?.id,position:{gridX,gridY},rotation:s.rotation};
-      engine.showPlacement(f,placementError(s.layout,f,s.workers));
+      const issue=placementError(s.layout,f,s.workers,poses);
+      setPlacementHint(issue ?? 'Click to place here.');engine.showPlacement(f,issue);
     });
-    engine.onTileClick((gridX, gridY) => useOfficeGameStore.getState().placeAt({ gridX, gridY }));
+    engine.onTileClick((gridX, gridY, furnitureId) => {
+      const store=useOfficeGameStore.getState();
+      if (!store.placeAt({gridX,gridY},furnitureId,poses)) setPlacementHint(useOfficeGameStore.getState().notice ?? '');
+    });
     void engine.init(canvasRef.current).then(() => {
       if (disposed) return;
       const initial = useOfficeGameStore.getState();
-      engine.drawFloor(initial.layout); engine.drawWalls(initial.layout); engine.drawFurniture(initial.layout.furniture,initial.profiles);engine.drawExterior(initial.layout,initial.location);
+      engine.drawFloor(initial.layout);
       engine.syncWorkers(Object.keys(initial.workers));
       engine.updateWorkerPositions(new Map(Object.entries(initial.workers).map(([id, worker]) => [id, { ...worker.position, direction: worker.direction, isWalking: false, seat: worker.seat }])));
       engine.showGrid(initial.layout, initial.editMode); engine.centerCamera(false); setReady(true);
@@ -98,7 +109,7 @@ export function OfficeView({ onBack }: { onBack: () => void }) {
           if (targets.get(id) !== key || lastLayout !== state.layout) { targets.set(id, key); animator.assignPath(id, worker, state.layout); }
         }
         lastLayout = state.layout;
-        const poses = animator.update(dt, state.workers);
+        poses = animator.update(state.editMode ? 0 : dt, state.workers);
         engine.updateWorkerPositions(poses);
         const now = Date.now(), exchanges = liveExchanges(now), talking = new Set(exchanges.map(e => e.from));
         for (const [id, worker] of Object.entries(state.workers)) {
@@ -124,10 +135,13 @@ export function OfficeView({ onBack }: { onBack: () => void }) {
   }, [selectAgent, closeChat]);
   useEffect(() => {
     if (!ready) return;
-    const engine = engineRef.current!;
-    engine.drawFloor(layout); engine.drawWalls(layout); engine.drawFurniture(layout.furniture,profiles);engine.drawExterior(layout,location); engine.showGrid(layout, editMode);
-  }, [layout, editMode, ready, profiles, location]);
-  useEffect(()=>{engineRef.current?.refreshPlacement();},[rotation,movingId,selectedItem,layout,editMode]);
+    engineRef.current!.drawFloor(layout);
+  }, [layout, ready]);
+  useEffect(()=>{if(ready) engineRef.current!.drawWalls({rooms:layout.rooms});},[ready,layout.rooms]);
+  useEffect(()=>{if(ready) engineRef.current!.drawFurniture(layout.furniture,computers);},[ready,layout.furniture,computers]);
+  useEffect(()=>{if(ready) engineRef.current!.drawExterior({width:layout.width,height:layout.height},location);},[ready,layout.width,layout.height,location]);
+  useEffect(()=>{if(ready) engineRef.current!.showGrid({width:layout.width,height:layout.height},editMode);},[ready,layout.width,layout.height,editMode]);
+  useEffect(()=>{setPlacementHint('');engineRef.current?.refreshPlacement();},[rotation,movingId,selectedItem,layout,editMode]);
   useEffect(()=>{engineRef.current?.highlightWorker(hover??selected);},[hover,selected]);
   useLayoutEffect(()=>{if (ready) engineRef.current?.focusWorker(selected);},[ready,selected]);
   useEffect(() => { if (shopOpen || editMode || !selectedInstance) closeChat(); }, [shopOpen, editMode, selectedInstance?.id, closeChat]);
@@ -152,6 +166,6 @@ export function OfficeView({ onBack }: { onBack: () => void }) {
     {selectedInstance && <OfficeChat key={`${selectedInstance.id}:${selectedInstance.claudeSessionId ?? selectedInstance.codexThreadId ?? selectedInstance.opencodeSessionId ?? selectedInstance.antigravityConversationId ?? ''}`} instance={selectedInstance} onClose={closeChat} onOpen={openPanel} />}
     {shopOpen && <OfficeShop />}
     {companyOpen && <OfficeCompany />}
-    {editMode && <EditModeOverlay storageRef={storageRef} storageHovered={storageHovered} />}
+    {editMode && <EditModeOverlay storageRef={storageRef} storageHovered={storageHovered} placementHint={placementHint} />}
   </div>;
 }

@@ -1,4 +1,5 @@
 import { AppearanceSettings } from '../settings/AppearanceSettings';
+import { BoardSettings } from '../board/BoardTags';
 import React, { useState } from 'react';
 import { GeneralSettings } from '../settings/GeneralSettings';
 import { PermissionsSettings } from '../settings/PermissionsSettings';
@@ -24,6 +25,7 @@ const TABS = [
   { id: 'network', label: 'Local Network', icon: '⇄' },
   { id: 'general', label: 'General', icon: '⚙' },
   { id: 'appearance', label: 'Appearance', icon: '◐' },
+  { id: 'board', label: 'Agent Board', icon: '▤' },
   { id: 'permissions', label: 'Permissions', icon: '🔒' },
   { id: 'environment', label: 'Environment', icon: '📦' },
   { id: 'advanced', label: 'Advanced', icon: '🔧' },
@@ -48,6 +50,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose 
       case 'network': return <NetworkSettings />;
       case 'general': return <GeneralSettings />;
       case 'appearance': return <AppearanceSettings />;
+      case 'board': return <BoardSettings />;
       case 'permissions': return <PermissionsSettings />;
       case 'environment': return <EnvironmentSettings />;
       case 'advanced': return <AdvancedSettings />;

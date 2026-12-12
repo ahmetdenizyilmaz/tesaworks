@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { cliStartup } from "../../lib/cliUpdates";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useWizardStore } from "../../store/wizardStore";
@@ -38,6 +39,7 @@ export function CodexSetup({ wizardId }: { wizardId: string }) {
     setError("");
     setInfo(undefined);
     try {
+      await cliStartup('codex');
       const data = await invoke<CodexDiscovery>("codex_discover", {
         executablePath: config.executablePath || null,
       });

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { useDroppable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { FolderOpen, Folder, Bot, Server, BarChart3, GitBranch, Plus, Monitor, Activity, X } from 'lucide-react';
+import { FolderOpen, Folder, Bot, Server, BarChart3, GitBranch, Plus, Monitor, ChartNoAxesColumnIncreasing, Activity, X, ClipboardList } from 'lucide-react';
 import { PluginIcon } from '../icons/PluginIcon';
 import { useInstanceStore } from '../../store/instanceStore';
 import { useLayoutStore } from '../../store/layoutStore';
@@ -36,6 +36,8 @@ const WIDGET_TAB_INFO: Record<string, { icon: React.ReactNode; label: string }> 
   mcp: { icon: <Server size={13} />, label: 'MCP' },
   analytics: { icon: <BarChart3 size={13} />, label: 'Analytics' },
   activity: { icon: <Activity size={13} />, label: 'Activity' },
+  wrapped: { icon: <ChartNoAxesColumnIncreasing size={13} />, label: 'Agentic Coding Wrapped' },
+  board: { icon: <ClipboardList size={13} />, label: 'Agent Board' },
   timeline: { icon: <GitBranch size={13} />, label: 'Timeline' },
   'new-session': { icon: <Plus size={13} />, label: 'New Session' },
 };

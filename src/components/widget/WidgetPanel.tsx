@@ -1,4 +1,4 @@
-import { X, FolderOpen, Bot, Server, BarChart3, GitBranch, Plus, Activity } from 'lucide-react';
+import { X, FolderOpen, Bot, Server, BarChart3, GitBranch, Plus, ChartNoAxesColumnIncreasing, Activity, ClipboardList } from 'lucide-react';
 import { useLayoutStore } from '../../store/layoutStore';
 import { closePanel } from '../../lib/panelCleanup';
 import { ProjectBrowser } from '../projects/ProjectBrowser';
@@ -7,6 +7,8 @@ import { McpManager } from '../mcp/McpManager';
 import { lazy, Suspense } from 'react';
 const UsageDashboard = lazy(() => import('../analytics/UsageDashboard'));
 const ActivityView = lazy(() => import('../activity/ActivityView'));
+const WrappedPanel = lazy(() => import('../wrapped/WrappedPanel'));
+const BoardView = lazy(() => import('../board/BoardView'));
 import CheckpointTimeline from '../checkpoints/CheckpointTimeline';
 import NewSessionWizard from '../wizard/NewSessionWizard';
 import { PanelShortcutBadge } from '../layout/PanelShortcutBadge';
@@ -20,6 +22,8 @@ const WIDGET_INFO: Record<string, { icon: React.ReactNode; label: string }> = {
   mcp: { icon: <Server size={14} />, label: 'MCP Servers' },
   analytics: { icon: <BarChart3 size={14} />, label: 'Analytics' },
   activity: { icon: <Activity size={14} />, label: 'Activity' },
+  wrapped: { icon: <ChartNoAxesColumnIncreasing size={14} />, label: 'Agentic Coding Wrapped' },
+  board: { icon: <ClipboardList size={14} />, label: 'Agent Board' },
   timeline: { icon: <GitBranch size={14} />, label: 'Timeline' },
   'new-session': { icon: <Plus size={14} />, label: 'New Session' },
 };
@@ -46,6 +50,10 @@ export function WidgetPanel({ instanceId }: WidgetPanelProps) {
         return <Suspense fallback={null}><UsageDashboard /></Suspense>;
       case 'activity':
         return <Suspense fallback={null}><ActivityView /></Suspense>;
+      case 'wrapped':
+        return <Suspense fallback={null}><WrappedPanel /></Suspense>;
+      case 'board':
+        return <Suspense fallback={null}><BoardView /></Suspense>;
       case 'new-session':
         return <NewSessionWizard instanceId={instanceId} />;
       case 'timeline': {

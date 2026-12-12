@@ -10,6 +10,8 @@ import ReactDOM from 'react-dom/client';
 import { AuthGate } from './auth/AuthGate';
 import App from './App';
 import { initStreamBridge } from './lib/streamBridge';
+import { startCliUpdates } from './lib/cliUpdates';
+import { useSettingsStore } from './store/settingsStore';
 import { initPanelBus } from './lib/panelBus';
 import { initOfficeTalk } from './lib/officeTalk';
 import { initLaunchBridge } from './lib/launchBridge';
@@ -23,6 +25,7 @@ import './styles/chat.css';
 import './styles/mosaic.css';
 
 // Register global callbacks for Rust → JS stream data delivery
+startCliUpdates(useSettingsStore.getState().settings.autoUpdateClis);
 initStreamBridge();
 initPanelBus();
 initOfficeTalk();

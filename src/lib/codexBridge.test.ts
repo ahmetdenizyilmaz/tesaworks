@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { ensureCodex, initCodexBridge } from "./codexBridge";
+import { ensureCodex, initCodexBridge, loadDeferredCodexHistory } from "./codexBridge";
 import { useInstanceStore } from "../store/instanceStore";
 import { useCodexStore } from "../store/codexStore";
 import { permissionsFromThreadSettings } from "./codexPermissions";
-import type { CodexEvent, CodexSnapshot } from "../types/codex";
+import type { CodexEvent, CodexSnapshot, CodexThread } from "../types/codex";
 
 const listener = vi.hoisted(() => ({ receive: (_: { payload: CodexEvent }) => {} }));
 vi.mock("@tauri-apps/api/event", () => ({
@@ -64,6 +64,27 @@ it("keeps a persisted empty terminal resumable through hydration and remount", a
   expect(vi.mocked(invoke).mock.calls.every(([command]) => command === "codex_configure")).toBe(true);
 });
 
+it("loads deferred terminal history once on demand and preserves live updates during the read", async () => {
+  useCodexStore.getState().remove(id);
+  useCodexStore.getState().hydrate(id, { ...snapshot(), historyDeferred: true, resumable: true });
+  let finish!: (value: { thread: CodexThread }) => void;
+  vi.mocked(invoke).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const first = loadDeferredCodexHistory(id);
+  const second = loadDeferredCodexHistory(id);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("codex_read_thread", { threadId: "thread", executablePath: null });
+  useCodexStore.getState().receive({ id, generation: "active", sequence: 2, message: {
+    method: "item/completed", params: { item: { id: "last", type: "agentMessage", text: "finished" } },
+  } });
+  finish({ thread: { ...snapshot().thread, turns: [{ id: "turn", status: "completed", items: [
+    { id: "first", type: "agentMessage", text: "first" }, { id: "last", type: "agentMessage", text: "partial" },
+  ] }] } });
+  await Promise.all([first, second]);
+  await loadDeferredCodexHistory(id);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(useCodexStore.getState().sessions[id].items.map(item => item.text)).toEqual(["first", "finished"]);
+});
+
 it("saves a native /permissions change without restarting or answering its pending request", () => {
   const request = { id: 5, method: "item/commandExecution/requestApproval", params: { threadId: "thread" } };
   useCodexStore.setState(s => ({ sessions: { ...s.sessions,
@@ -83,6 +104,36 @@ it("ignores native settings from a retired connection or another conversation", 
   listener.receive({ payload: settings(1, "retired") });
   listener.receive({ payload: settings(2, "active", "other-thread") });
   expect(useInstanceStore.getState().instances.get(id)!.config.codex?.approvalPolicy).toBe("on-request");
+});
+
+it("resumes the same terminal with the model and effort selected via /model", async () => {
+  const change = settings();
+  Object.assign(change.message.params.threadSettings as object, { model: "selected-model", effort: "xhigh" });
+  listener.receive({ payload: change });
+  const saved = useInstanceStore.getState().instances.get(id)!;
+  expect(saved.config.model).toBe("selected-model");
+  expect(saved.config.codex?.effort).toBe("xhigh");
+  expect(invoke).not.toHaveBeenCalled();
+  useCodexStore.getState().remove(id);
+  vi.mocked(invoke).mockResolvedValueOnce(snapshot());
+  await ensureCodex(id);
+  expect(invoke).toHaveBeenCalledWith("codex_configure", expect.objectContaining({
+    threadId: "thread", config: expect.objectContaining({ model: "selected-model", effort: "xhigh" }),
+  }));
+});
+
+it("replays a selection independently of permission support and ignores stale models", async () => {
+  const event = settings(7);
+  event.message.params.threadSettings = { model: "updated", effort: null };
+  vi.mocked(invoke).mockResolvedValueOnce({ ...snapshot(), settingsEvent: event });
+  await ensureCodex(id);
+  for (const stale of [settings(6), settings(8, "retired"), settings(9, "active", "other")]) {
+    stale.message.params.threadSettings = { model: "stale", effort: "high" };
+    listener.receive({ payload: stale });
+  }
+  expect(useInstanceStore.getState().instances.get(id)!.config).toMatchObject({
+    model: "updated", codex: { effort: "", approvalPolicy: "on-request" },
+  });
 });
 
 it("does not overwrite a panel selection while its old terminal is shutting down", () => {

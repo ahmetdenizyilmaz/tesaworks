@@ -7,6 +7,8 @@ import { useLayoutStore } from '../store/layoutStore';
 import { useGroupStore } from '../store/groupStore';
 import { isPanelSuspended } from '../store/panelHibernationStore';
 import { touchPanel } from './panelActivityClock';
+import { notify } from './toast';
+import { cliStartup } from './cliUpdates';
 
 const configuring = new Map<string, Promise<void>>();
 const watchers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -29,8 +31,22 @@ function apply(id: string, snapshot: AntigravitySnapshot) {
   // A terminal's status belongs to its PTY; a chat panel is usable whenever it is configured.
   const status = terminal ? inst.status : 'running';
   const conversation = snapshot.conversationId ?? undefined;
-  if (inst.antigravityConversationId !== conversation || inst.status !== status)
-    useInstanceStore.getState().updateInstance(id, { antigravityConversationId: conversation, status });
+  const recovery = snapshot.recoveredSelection;
+  const options = inst.config.antigravity;
+  // Only repair the setting that agy actually rejected. A late snapshot
+  // must not undo a newer choice made from the panel menu.
+  const repaired = recovery && options && inst.config.model === recovery.previousModel
+    && (options.effort || '') === recovery.previousEffort
+    ? { ...options, model: recovery.model, effort: recovery.effort } : null;
+  if (repaired || inst.antigravityConversationId !== conversation || inst.status !== status) {
+    useInstanceStore.getState().updateInstance(id, {
+      antigravityConversationId: conversation, status,
+      ...(repaired && { config: { ...inst.config, model: repaired.model, antigravity: repaired } }),
+    });
+    if (terminal && repaired) notify(recovery!.previousModel !== repaired.model
+      ? `${inst.name} switched to agy’s default model because ${recovery!.previousModel} is unavailable.`
+      : `${inst.name} switched to the model’s default reasoning effort.`);
+  }
 }
 
 export async function refreshAntigravity(id: string, force = false): Promise<void> {
@@ -65,6 +81,8 @@ export function stopAntigravityWatch(id: string) {
  *  its conversation ID (new chat panels); restored panels stay process-free until
  *  their next message, so opening a workspace costs no CLI start or model call. */
 export async function ensureAntigravity(id: string, start = false): Promise<void> {
+  const update = cliStartup('antigravity');
+  if (update) await update;
   if (isPanelSuspended(id)) return;
   if (configuring.has(id)) return configuring.get(id);
   if (useAntigravityStore.getState().sessions[id]?.configured && !start) return;

@@ -1,7 +1,14 @@
 ---
 name: panel-messaging
-description: Message or read other Claude and Codex sessions in TesaWorks. Use when the user says send, tell, ask, message, or forward to another panel, session, subwindow, sub-window, pane, tab, chat, conversation, other agent, or "the other one"; also when another open session has relevant project context.
+description: Message or read other agent sessions in TesaWorks, or post a document, user action or manual test to the Agent Board. Use when the user refers to the board or asks to send, tell, ask, message, or forward to another panel, session, subwindow, pane, tab, conversation, or "the other one".
 ---
+
+# Agent Board
+
+When preparing a guide, a request for user input, or a manual test for the board,
+call `list_board_tags` for the user's current tab names and routing guidelines.
+Write the Markdown, text or PDF document in the workspace, then call `post_to_board`
+with its path and a matching tag. The board records your session automatically.
 
 # Messaging other panels
 

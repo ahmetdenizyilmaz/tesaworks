@@ -1,4 +1,5 @@
 import { ensureCodex } from '../lib/codexBridge';
+import { cliStartup } from '../lib/cliUpdates';
 import { ensureOpenCode } from '../lib/opencodeBridge';
 import { ensureAntigravity, refreshAntigravity } from '../lib/antigravityBridge';
 import { takeTerminalForkPrompt } from '../lib/antigravitySessions';
@@ -82,6 +83,9 @@ function registerExitListener(id: string) {
 
 export function usePty(instanceId: string) {
   const spawn = async (cols: number, rows: number) => {
+    const provider = useInstanceStore.getState().getInstance(instanceId)?.config.agentProvider ?? 'claude';
+    const update = provider !== 'opencode' && cliStartup(provider);
+    if (update) await update;
     if (isPanelSuspended(instanceId)) return;
     const currentState = spawnedPtys.get(instanceId);
     if (currentState === 'spawning' || currentState === 'running') return;

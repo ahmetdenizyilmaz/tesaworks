@@ -31,8 +31,9 @@ how many events contribute to the bubble connections; loading older pages extend
   renames, and app restarts. Provider icons remain visible. This changes labels,
   not the contents of messages or exported records.
 - **Size by total tokens (log scale)** uses each chat's recorded input, cache and
-  output tokens across the loaded date range. Sizes grow logarithmically and have
-  a minimum and maximum so small chats stay readable and large chats fit the map.
+  output tokens across the loaded date range. A chat with 1B tokens has a radius
+  of about 144 units, 3B gives 154, and 10B reaches the maximum of about 164.
+  Above 10B the bubble keeps that size and its token count continues to update.
   Replay uses cumulative usage up to its cursor; the end of replay and Live Follow
   use all loaded usage. Search and connection trails do not discard usage from
   these totals. Handoffs and reasoning already included in output are not counted

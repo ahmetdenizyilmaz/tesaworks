@@ -1,8 +1,10 @@
 import { useSettingsStore } from '../../store/settingsStore';
+import { cliNames, cliProviders, updateSummary, useCliUpdates } from '../../lib/cliUpdates';
 import { CodexPermissionSelect } from '../codex/CodexPermissionSelect';
 
 export function GeneralSettings() {
   const { settings, updateSettings } = useSettingsStore();
+  const updates = useCliUpdates();
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -124,6 +126,20 @@ export function GeneralSettings() {
         />
       </div>
 
+      <div className="form-group">
+        <label className="form-checkbox-label">
+          <input type="checkbox" checked={settings.autoUpdateClis}
+            onChange={e => updateSettings({ autoUpdateClis: e.target.checked })} />
+          Update installed agent CLIs on startup
+        </label>
+        <div className="form-hint">Each agent starts after its own update check. Changes apply on the next launch.</div>
+        <div aria-live="polite" style={{ display: 'grid', gap: 4, marginTop: 8, fontSize: 12 }}>
+          {cliProviders.map(p => <div key={p} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+            <span>{cliNames[p]}</span>
+            <span style={{ color: 'var(--text-secondary)' }}>{updateSummary(updates[p])}</span>
+          </div>)}
+        </div>
+      </div>
       <div className="form-group">
         <label className="form-checkbox-label">
           <input

@@ -3,7 +3,7 @@ import { ArrowRight, Focus, Pause, Play, Radio, RotateCcw, Settings2, SkipBack, 
 import type { ActivityActor, ActivityRecord } from '../../types/activity';
 import { actorKey, byTime, providerName, shortTokens } from '../../lib/activityGraph';
 import { bubbleFrame, bubblePosition, bubbleRoute, DEFAULT_REPLAY, USER_BUBBLE, type ReplaySettings } from '../../lib/activityReplay';
-import { bubbleChatUsage, bubbleTokenRadius, MAX_TOKEN_RADIUS, type BubbleUsage } from '../../lib/activityBubbleAppearance';
+import { bubbleChatUsage, bubbleTokenRadius, MAX_TOKEN_RADIUS, TOKEN_BUBBLE_SPACING, type BubbleUsage } from '../../lib/activityBubbleAppearance';
 import { useActivityReplay } from '../../hooks/useActivityReplay';
 import { ProviderIcon } from '../icons/ProviderIcons';
 import '../../styles/activityBubbles.css';
@@ -61,10 +61,10 @@ export function ActivityBubbles({ records, usageRecords, chatName, hideNames, si
     }
     const result: Bubble[] = [];
     if (ordered.some(r => r.kind === 'turn' && r.origin === 'user')) result.push({ key: USER_BUBBLE, actor: null, x: 0, y: 0, radius: 50 });
+    const spacing = sizeByTokens ? TOKEN_BUBBLE_SPACING : 1;
     for (const [key, actor] of actors) {
       if (!slots.current.has(key)) slots.current.set(key, slots.current.size);
       const point = bubblePosition(slots.current.get(key)!);
-      const spacing = sizeByTokens ? 1.12 : 1;
       result.push({ key, actor, x: point.x * spacing, y: point.y * spacing, radius: sizeByTokens ? bubbleTokenRadius(cumulativeUsage.get(key)?.tokens ?? 0) : 72 });
     }
     return result;

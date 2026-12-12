@@ -56,6 +56,18 @@ export default function App() {
   // Stable identity — an inline closure would reset SplashScreen's timers on every App render
   const hideSplash = useCallback(() => setShowSplash(false), []);
   const [viewMode, setViewMode] = useState<'panels' | 'office'>('panels');
+  const openWidget = useCallback((kind: 'activity' | 'board' | 'wrapped') => {
+    setViewMode('panels');
+    const existing = Object.entries(useLayoutStore.getState().widgetKinds).find(([, value]) => value === kind)?.[0];
+    if (existing && focusShortcutPanel(existing)) return;
+    if (!canAddPanel()) { notifyPanelLimit(); return; }
+    const id = useLayoutStore.getState().addWidgetPanel(kind);
+    if (id) {
+      const group = useGroupStore.getState().getCurrentGroupId();
+      if (group) useGroupStore.getState().addToGroup(group, id);
+      useLayoutStore.getState().setFocused(id);
+    }
+  }, []);
   const showPanels = useCallback(() => setViewMode('panels'), []);
   const [showNewInstance, setShowNewInstance] = useState(false);
   const [showResumeSession, setShowResumeSession] = useState(false);
@@ -245,17 +257,7 @@ export default function App() {
           onSettings={() => setShowSettings(true)}
           onAbout={() => setShowAbout(true)}
           onOfficeView={() => setViewMode(v => v === 'panels' ? 'office' : 'panels')}
-          onActivity={() => {
-            setViewMode('panels');
-            const existing = Object.entries(useLayoutStore.getState().widgetKinds).find(([, kind]) => kind === 'activity')?.[0];
-            if (existing && focusShortcutPanel(existing)) return;
-            const id = useLayoutStore.getState().addWidgetPanel('activity');
-            if (id) {
-              const group = useGroupStore.getState().getCurrentGroupId();
-              if (group) useGroupStore.getState().addToGroup(group, id);
-              useLayoutStore.getState().setFocused(id);
-            }
-          }}
+          onViewWidget={openWidget}
           onClaudeMd={() => setShowClaudeMd(true)}
         />
 
@@ -264,7 +266,7 @@ export default function App() {
         <div style={{ gridArea: '1 / 1', display: 'flex', flexDirection: 'column', minHeight: 0, opacity: viewMode === 'panels' ? 1 : 0, pointerEvents: viewMode === 'panels' ? undefined : 'none' }} aria-hidden={viewMode !== 'panels'} inert={viewMode !== 'panels'}>
             <TabBar />
             <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-              <Sidebar />
+              <Sidebar onOpenWrapped={() => openWidget('wrapped')} />
               <div style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
                 <MosaicLayout />
               </div>
@@ -282,6 +284,7 @@ export default function App() {
         <StatusBar
           onNewInstance={openNewSessionWizard}
           onUsageClick={() => setShowUsage(true)}
+          onAbout={() => setShowAbout(true)}
         />
         <DetachedWindows />
 

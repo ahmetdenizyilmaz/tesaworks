@@ -46,6 +46,10 @@ export interface AntigravitySnapshot {
   error?: string | null;
   recovery?: AntigravityRecovery | null;
   model?: string;
+  recoveredSelection?: {
+    previousModel: string; previousEffort: AntigravityEffort;
+    model: string; effort: AntigravityEffort;
+  } | null;
   /** From agy's init event: request-review | always-proceed. */
   permissionMode?: string | null;
   tools?: number | null;

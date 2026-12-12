@@ -24,3 +24,6 @@
 .memory-panel-spinner{animation:memory-panel-spin 1s linear infinite}
 @keyframes memory-panel-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.memory-panel-spinner{animation:none}}
+.status-main-update{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;border:0;border-radius:4px;padding:3px 5px;background:transparent;color:var(--accent);font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}
+.status-main-update:hover,.status-main-update:focus-visible{background:var(--bg-elevated)}
+@container(max-width:600px){.status-main-update>span{display:none}}

@@ -9,6 +9,7 @@ import { useLlmChatStore } from '../../store/llmChatStore';
 import { useOfficeGameStore } from '../../store/officeGameStore';
 import { officeProvider, PROVIDER_NAMES } from '../../lib/officeActivity';
 import { historyItems } from '../../lib/codexReducer';
+import { loadDeferredCodexHistory } from '../../lib/codexBridge';
 import { stripForkPreamble } from '../../lib/forkTranscript';
 import { ACTIVITY_LABELS, getProviderColor } from '../../engine/SpriteManager';
 import { ChatMessage } from '../chat/ChatMessage';
@@ -75,7 +76,8 @@ function ActiveOfficeChat({ instance, onClose, onOpen }: OfficeChatProps) {
   const isLlm = !!instance.config.llmConfig;
   const terminal = instance.config.panelView === 'terminal';
   const claudeHistory = !isLlm && provider === 'claude' && (terminal || !claude?.messages.length);
-  const codexHistory = !isLlm && provider === 'codex' && !codex?.items.length;
+  const deferredCodex = !!codex?.historyDeferred;
+  const codexHistory = !isLlm && provider === 'codex' && (deferredCodex || !codex?.items.length);
   const openCodeHistory = !isLlm && provider === 'opencode' && !opencode;
   const antigravityHistory = !isLlm && provider === 'antigravity' && !antigravity;
   const sid = instance.claudeSessionId, threadId = instance.codexThreadId, cwd = instance.config.cwd;
@@ -83,13 +85,14 @@ function ActiveOfficeChat({ instance, onClose, onOpen }: OfficeChatProps) {
   const read = useCallback(async (): Promise<History> => {
     if (claudeHistory && sid) return { claude: await invoke<HistoryMessage[]>('session_load_history', { sessionId: sid, projectPath: cwd }) };
     if (codexHistory && threadId) {
+      if (deferredCodex) { await loadDeferredCodexHistory(id); return {}; }
       const result = await invoke<{ thread: CodexThread }>('codex_read_thread', { threadId, executablePath: executable || null });
       return { codex: result?.thread ? historyItems(result.thread) : [] };
     }
     if (openCodeHistory) return { opencode: await invoke<OpenCodeSnapshot>('opencode_snapshot', { id, knownRevision: null }) };
     if (antigravityHistory) return { antigravity: (await invoke<AntigravitySnapshot | null>('antigravity_snapshot', { id, knownRevision: null })) ?? undefined };
     return {};
-  }, [id, claudeHistory, codexHistory, openCodeHistory, antigravityHistory, sid, threadId, cwd, executable]);
+  }, [id, claudeHistory, codexHistory, deferredCodex, openCodeHistory, antigravityHistory, sid, threadId, cwd, executable]);
   const needsHistory = (claudeHistory && !!sid) || (codexHistory && !!threadId) || openCodeHistory || antigravityHistory;
   useEffect(() => {
     let active = true, timer: ReturnType<typeof setTimeout>;

@@ -279,10 +279,12 @@ try {
   await expect(mcp.locator('.antigravity-mcp-state')).toContainText('Not enabled');
   expect((await calls('antigravity_mcp_panel_tools')).length + (await calls('antigravity_mcp_import')).length).toBe(0);
   await expect(mcp.getByText('mcp(tessera-panels/send_to_panel)')).toBeVisible();
+  await expect(mcp.getByText('mcp(tessera-panels/list_board_tags)')).toBeVisible();
+  await expect(mcp.getByText('mcp(tessera-panels/post_to_board)')).toBeVisible();
   await mcp.getByRole('button', { name: 'Enable panel messaging' }).click();
   await expect(mcp.locator('.antigravity-mcp-state')).toContainText('Enabled · chat and terminal panels can use it.');
   expect((await calls('antigravity_mcp_panel_tools')).at(-1)).toEqual({ executablePath: '', enable: true, allowInChat: true });
-  await mcp.getByLabel('Let chat panels call these three tools without a prompt').uncheck();
+  await mcp.getByLabel('Let chat panels call the listed tools without a prompt').uncheck();
   await mcp.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(mcp.locator('.antigravity-mcp-state')).toContainText('Chat panels cannot: calls are auto-denied');
   expect((await calls('antigravity_mcp_panel_tools')).at(-1)).toMatchObject({ enable: true, allowInChat: false });

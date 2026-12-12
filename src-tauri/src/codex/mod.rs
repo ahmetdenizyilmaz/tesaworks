@@ -1,5 +1,6 @@
 pub mod executable;
 pub mod rpc;
+mod history;
 mod panel_delivery;
 mod terminal_runtime;
 mod terminal_startup;
@@ -103,6 +104,15 @@ pub struct CodexManager {
     sessions: Mutex<HashMap<String, Session>>,
     discovery: Mutex<Option<Arc<Client>>>,
     gate: tokio::sync::Mutex<()>,
+    launch: Mutex<Launch>,
+}
+
+// The async gate serializes launches, but can be held for a long history
+// read. Shutdown must also see the one process still in its handshake.
+#[derive(Default)]
+struct Launch {
+    closing: bool,
+    latest: std::sync::Weak<Client>,
 }
 impl CodexManager {
     pub fn client(&self, id: &str) -> Result<Arc<Client>, String> {
@@ -119,10 +129,20 @@ impl CodexManager {
         }
     }
     pub fn kill_all(&self) {
-        for (_, session) in self.sessions.lock().unwrap().drain() {
-            session.client.stop();
+        let pending = {
+            let mut launch = self.launch.lock().unwrap();
+            launch.closing = true;
+            launch.latest.upgrade()
+        };
+        let sessions = std::mem::take(&mut *self.sessions.lock().unwrap());
+        let discovery = self.discovery.lock().unwrap().take();
+        let mut clients: Vec<_> = sessions.into_values().map(|s| s.client).chain(discovery).collect();
+        if let Some(client) = pending {
+            if !clients.iter().any(|c| Arc::ptr_eq(c, &client)) { clients.push(client); }
         }
-        if let Some(client) = self.discovery.lock().unwrap().take() {
+        let children = clients.iter().filter_map(|client| client.take_child()).collect();
+        crate::util::proc::stop_children(children);
+        for client in clients {
             client.stop();
         }
     }
@@ -143,7 +163,7 @@ impl CodexManager {
         if let Some(old) = self.discovery.lock().unwrap().take() {
             old.stop();
         }
-        let client = Client::spawn("_discovery", exe, false, HashMap::new(), None).await?;
+        let client = Client::spawn_tracked("_discovery", exe, false, HashMap::new(), None, Some(self)).await?;
         *self.discovery.lock().unwrap() = Some(client.clone());
         Ok(client)
     }
@@ -362,11 +382,7 @@ pub async fn codex_read_thread(
     state: tauri::State<'_, CodexManager>,
 ) -> Result<Value, String> {
     let c = state.discovery(executable_path.as_deref()).await?;
-    c.call(
-        "thread/read",
-        json!({"threadId":thread_id,"includeTurns":true}),
-    )
-    .await
+    history::read_thread(&c, &thread_id).await
 }
 
 pub async fn configure(
@@ -396,12 +412,13 @@ pub async fn configure(
     }
     manager.close(&id);
     let (overrides, env) = panel_overrides(app, &id)?;
-    let client = Client::spawn(
+    let client = Client::spawn_tracked(
         &id,
         executable::resolve(Some(&config.executable_path))?,
         config.terminal,
         env,
         Some(app.clone()),
+        Some(manager),
     )
     .await?;
     let mut params = config.thread_params(overrides);
@@ -420,7 +437,12 @@ pub async fn configure(
         }
         "thread/start"
     };
-    let mut initial = match client.call(method, params).await {
+    let opened = if config.terminal && method == "thread/resume" {
+        history::resume_terminal(&client, params).await
+    } else {
+        client.call(method, params).await
+    };
+    let mut initial = match opened {
         Ok(value) => value,
         Err(e) => {
             client.stop();
@@ -461,6 +483,7 @@ pub async fn configure(
 
 fn snapshot_session(s: &Session) -> Value {
     json!({"generation":s.client.generation,"thread":s.initial["thread"],"resumable":s.resumable,
+        "historyDeferred":s.initial["historyDeferred"].as_bool().unwrap_or(false),
         "threadId":s.client.thread.lock().unwrap().clone(),
         "events":s.client.events.lock().unwrap().iter().cloned().collect::<Vec<_>>(),
         "settingsEvent":s.client.settings_event.lock().unwrap().clone(),
@@ -648,7 +671,7 @@ pub async fn codex_terminal_spawn(
     let mut readable = false;
     for _ in 0..40 {
         match c
-            .call("thread/read", json!({"threadId":sid,"includeTurns":true}))
+            .call("thread/read", json!({"threadId":sid,"includeTurns":false}))
             .await
         {
             Ok(_) => {
@@ -804,21 +827,7 @@ pub async fn read_recent(app: &AppHandle, id: &str, limit: usize) -> Result<Valu
             (manager.discovery(path).await?, sid)
         }
     };
-    let data = c
-        .call("thread/read", json!({"threadId":sid,"includeTurns":true}))
-        .await?;
-    let turns = data["thread"]["turns"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    Ok(json!(turns
-        .into_iter()
-        .rev()
-        .take(limit)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()))
+    history::recent_turns(&c, &sid, limit).await
 }
 
 #[cfg(test)]

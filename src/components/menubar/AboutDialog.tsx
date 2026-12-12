@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Keyboard, Search, X } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-shell';
-import { BUILD_LABEL, buildDateLabel } from '../../lib/buildInfo';
+import { BUILD_LABEL, BUILD_LOCAL_EDITS, BUILD_REVISION, buildDateLabel } from '../../lib/buildInfo';
+import { githubRepository, hasBuildRevision, updateMessage, useMainUpdates } from '../../lib/mainUpdates';
 import { AppIcon } from '../icons/AppIcon';
 import './about.css';
 
@@ -29,6 +30,7 @@ const SHORTCUTS: { key: string; label: string }[] = [
 
 export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => {
   const ref = useRef<HTMLDivElement>(null), [search,setSearch] = useState(''), [linkError,setLinkError] = useState('');
+  const { result, checking, error, check } = useMainUpdates();
   useEffect(() => {
     if (!isOpen) return;
     const previous = document.activeElement as HTMLElement | null;
@@ -44,7 +46,20 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => 
     }}>
       <header><div className="about-brand"><AppIcon size={48} /><div><span className="about-eyebrow">Your work, together</span><h2 id="about-title">TesaWorks</h2></div></div><button type="button" className="about-close" aria-label="Close About" onClick={onClose}><X size={19}/></button></header>
       <div className="about-content">
-        <div className="about-build"><span>{BUILD_LABEL}</span><small>Built {buildDateLabel()}</small></div>
+        <div className="about-build"><span>{BUILD_LABEL}</span><small>Built {buildDateLabel()}{BUILD_LOCAL_EDITS && ' · includes local edits'}</small></div>
+        <div className="about-update">
+          <div role="status">
+            {checking ? 'Checking GitHub main…' : error || updateMessage(result)}
+          </div>
+          <div className="about-update-actions">
+            <button type="button" className="btn btn-secondary" disabled={checking || !hasBuildRevision} onClick={() => void check()}>
+              Check for updates
+            </button>
+            {result?.kind === 'available' && <button type="button" className="btn btn-secondary" onClick={() => {
+              void open(`${githubRepository}/compare/${BUILD_REVISION}...${result.tip}`).catch(() => setLinkError('Could not open GitHub in your browser.'));
+            }}>View changes <ExternalLink size={12} aria-hidden="true" /></button>}
+          </div>
+        </div>
         <p className="about-description">AI agents, terminals, and apps in one flexible workspace. Use Claude Code, Codex, OpenCode, Antigravity, cloud models, and local models side by side. Arrange panels and keep your conversations together.</p>
         <div className="about-credit"><div><span>Created by</span><strong>Ahmet Deniz YILMAZ</strong></div><a href="https://ady.com.tr" onClick={e=>{e.preventDefault();void open('https://ady.com.tr').catch(()=>setLinkError('Could not open the browser. Visit ady.com.tr in your browser.'));}}>ady.com.tr<ExternalLink size={13}/></a></div>
         {linkError&&<p role="alert" className="about-link-error">{linkError}</p>}

@@ -17,6 +17,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import { notify } from './toast';
 import { openNewSessionWizard } from './newSessionActions';
 import { historyItems } from './codexReducer';
+import { loadDeferredCodexHistory } from './codexBridge';
 import {
   claudeMessagesToMessages,
   codexItemsToMessages,
@@ -63,6 +64,7 @@ export async function collectTranscript(instanceId: string): Promise<ForkMessage
   }
 
   if (inst.config.agentProvider === 'codex') {
+    await loadDeferredCodexHistory(instanceId);
     const live = codexItemsToMessages(useCodexStore.getState().sessions[instanceId]?.items ?? []);
     if (live.length || !inst.codexThreadId || inst.codexHasTurns === false) return live;
     const result = await invoke<CodexThread | { thread: CodexThread }>('codex_read_thread', {

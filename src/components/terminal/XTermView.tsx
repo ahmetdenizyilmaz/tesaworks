@@ -10,6 +10,7 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { useInstanceStore } from '../../store/instanceStore';
 import { usePanelLayout } from '../windows/PanelWindowContext';
 import { useCodexStore } from '../../store/codexStore';
+import { watchTerminalModel, withTerminalModel } from '../../lib/terminalModel';
 import { installTerminalCursorGuard } from '../../lib/terminalCursor';
 import { installTerminalScrollGuard, type TerminalScrollState } from '../../lib/terminalScroll';
 import { terminalPlatform } from '../../lib/terminalPlatform';
@@ -378,6 +379,14 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
     // ─── Data listeners ────────────────────────────────────────────────
 
     // Terminal onData -> PTY write
+    const provider = useInstanceStore.getState().instances.get(instanceId)?.config.agentProvider;
+    const unwatchModel = watchTerminalModel(terminal, provider, model => {
+      const store = useInstanceStore.getState();
+      const config = store.instances.get(instanceId)?.config;
+      if (config && config.agentProvider === provider) {
+        store.updateInstance(instanceId, { config: withTerminalModel(config, model) });
+      }
+    });
     const dataDisposable = terminal.onData((data) => {
       write(data);
     });
@@ -548,6 +557,7 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
       };
 
       dataDisposable.dispose();
+      unwatchModel?.();
       unsubscribeCursor();
       pathLinks.dispose();
       unwatchBackground();

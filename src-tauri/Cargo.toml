@@ -27,6 +27,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
+dunce = "1"
+open = { version = "5", features = ["shellexecute-on-windows"] }
 tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
@@ -61,7 +63,7 @@ zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38.2"
-windows = { version = "0.61.3", features = ["Media_Control", "Storage_Streams", "Win32_System_WinRT"] }
+windows = { version = "0.61.3", features = ["Media_Control", "Storage_Streams", "Win32_System_WinRT", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.61.3", features = ["Media_Playback", "Storage"] }

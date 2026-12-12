@@ -51,7 +51,7 @@ export function AntigravityOptionsForm({ value, onChange, disabled = false, view
       </>}
       {problem && <>
         <span className="antigravity-auth antigravity-auth--signed-out"><strong>CLI not available</strong> · {problem}</span>
-        <span>Install it in PowerShell with <code>{ANTIGRAVITY_INSTALL_COMMAND}</code> (other systems: {ANTIGRAVITY_INSTALL_URL}), run <code>agy</code> once to sign in, then check again. TesaWorks does not install or update it for you.</span>
+        <span>Install it in PowerShell with <code>{ANTIGRAVITY_INSTALL_COMMAND}</code> (other systems: {ANTIGRAVITY_INSTALL_URL}), run <code>agy</code> once to sign in, then check again. Manage startup updates in Settings → General.</span>
       </>}
       <button type="button" className="btn btn-secondary" onClick={() => void check(true)} disabled={checking}>{checking ? 'Checking…' : 'Check again'}</button>
     </div>

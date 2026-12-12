@@ -70,6 +70,7 @@ export interface CodexEvent {
   };
 }
 export interface CodexSnapshot {
+  historyDeferred?: boolean;
   generation: string;
   thread: CodexThread;
   threadId: string;
@@ -84,6 +85,7 @@ export interface CodexSnapshot {
   resumable?: boolean;
 }
 export interface CodexState {
+  historyDeferred?: boolean;
   generation: string;
   sequence: number;
   threadId?: string;
@@ -97,4 +99,6 @@ export interface CodexState {
   resumable?: boolean;
   /** Effective permissions reported by the native terminal's app-server. */
   permissions?: Required<Pick<CodexConfig, "sandbox" | "approvalPolicy" | "approvalsReviewer">>;
+  /** Selection confirmed by this terminal's app-server, including /model. */
+  selection?: { model: string; effort?: string };
 }

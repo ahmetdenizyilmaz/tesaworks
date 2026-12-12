@@ -10,8 +10,10 @@ import { readFileSync } from 'fs';
 // promoted stable build apart from an older one.
 const pkgVersion = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8')).version;
 let gitHash = 'nogit';
+let localEdits = false;
 try {
-  gitHash = execSync('git rev-parse --short HEAD', { cwd: __dirname }).toString().trim();
+  gitHash = execSync('git rev-parse HEAD', { cwd: __dirname }).toString().trim();
+  localEdits = !!execSync('git status --porcelain', { cwd: __dirname }).toString().trim();
 } catch {
   // not a git checkout — leave the placeholder
 }
@@ -21,6 +23,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkgVersion),
     __BUILD_HASH__: JSON.stringify(gitHash),
+    __BUILD_LOCAL_EDITS__: JSON.stringify(localEdits),
     __BUILD_TIME__: JSON.stringify(buildTime),
   },
   plugins: [react(), tailwindcss()],

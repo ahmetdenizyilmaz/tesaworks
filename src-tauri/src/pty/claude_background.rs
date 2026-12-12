@@ -378,7 +378,9 @@ mod tests {
         // The attached worker switches to a different conversation. Its old
         // hook settings need not belong to this app run, so job identity matters.
         records[0]["sessionId"] = "55555555-5555-4555-8555-555555555555".into();
-        std::fs::write(exe_path(&dir), format!("@echo off\r\necho %*>>\"%TESSERA_FAKE_LOG%\"\r\nif \"%1\"==\"agents\" echo {records}\r\nexit /b 0\r\n")).unwrap();
+        // The two stop commands run concurrently. cmd.exe can deny a second
+        // append handle, so log each target separately and fail on I/O errors.
+        std::fs::write(exe_path(&dir), format!("@echo off\r\necho %*>>\"%TESSERA_FAKE_LOG%.%2\"|| exit /b 1\r\nif \"%1\"==\"agents\" echo {records}\r\nexit /b 0\r\n")).unwrap();
         std::fs::write(&log, "").unwrap();
         let ids = Arc::new(Mutex::new(HashSet::from([
             "11111111-1111-4111-8111-111111111111".into(),
@@ -387,7 +389,14 @@ mod tests {
         ])));
         let owner = Owner { client, ids };
         stop_owned(vec![owner.clone(), owner]).unwrap();
-        let calls = std::fs::read_to_string(&log).unwrap();
+        let mut calls = String::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name().to_string_lossy().starts_with("calls.log.") {
+                calls.push_str(&std::fs::read_to_string(entry.path()).unwrap());
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
         assert_eq!(calls.lines().filter(|s| *s == "agents --json").count(), 1);
         assert_eq!(calls.lines().filter(|s| *s == "stop 11111111").count(), 1);
         assert_eq!(calls.lines().filter(|s| *s == "stop 22222222").count(), 1);

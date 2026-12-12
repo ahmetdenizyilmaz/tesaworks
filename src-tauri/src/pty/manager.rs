@@ -108,19 +108,37 @@ impl PtyManager {
         Ok(())
     }
 
-    /// Stop owned background workers through Claude's supervisor before killing
-    /// PTY clients. Closing an attach client alone leaves its worker running.
+    /// Attached workers are separate from their PTY clients. Keep ownership
+    /// records alive until both supervisor cleanup and tree termination finish.
     pub fn kill_all(&self) {
         self.closing.store(true, Ordering::Release);
         let gates: Vec<_> = self.panel_gates.lock().map(|gates| gates.values().cloned().collect()).unwrap_or_default();
-        let _guards: Vec<_> = gates.iter().filter_map(|gate| gate.lock().ok()).collect();
         let mut instances: Vec<_> = self.instances.lock()
             .map(|mut instances| instances.drain().map(|(_, instance)| instance).collect()).unwrap_or_default();
-        if let Err(error) = claude_background::stop_owned(instances.iter().filter_map(|i| i.claude_background.clone()).collect()) {
-            eprintln!("[claude shutdown] {error}");
-        }
-        for instance in &mut instances {
-            kill_instance(instance);
+        let owners = instances.iter().filter_map(|i| i.claude_background.clone()).collect();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                if let Err(error) = claude_background::stop_owned(owners) {
+                    eprintln!("[claude shutdown] {error}");
+                }
+            });
+            let mut roots = Vec::new();
+            for instance in &mut instances {
+                instance.suppress_events.store(true, Ordering::Release);
+                if matches!(instance.child.try_wait(), Ok(None)) {
+                    roots.extend(instance.child.process_id());
+                }
+            }
+            crate::util::proc::kill_trees(&roots);
+            for instance in &mut instances {
+                // The child handles also give us a per-process fallback.
+                kill_instance(instance);
+            }
+        });
+        // install_pair checks closing under the map lock and reaps any
+        // concurrent spawn. Wait for those operations after the bulk stop.
+        for gate in gates {
+            drop(gate.lock());
         }
     }
 }

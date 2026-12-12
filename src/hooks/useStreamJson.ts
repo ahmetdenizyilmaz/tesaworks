@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { markForkConsumed, peekForkContext } from '../lib/forkActions';
 import { invoke } from '@tauri-apps/api/core';
+import { cliStartup } from '../lib/cliUpdates';
 import { useChatStore } from '../store/chatStore';
 import type {
   ChatMessage,
@@ -90,6 +91,8 @@ export function useStreamJson(instanceId: string): UseStreamJsonReturn {
     // message. The transcript shows only what the user typed.
     const forkContext = message.startsWith('/') ? null : peekForkContext(instanceId);
     try {
+      const update = cliStartup('claude');
+      if (update) await update;
       await invoke('stream_send_message', {
         id: instanceId,
         message: forkContext ? `${forkContext}\n\n${message}` : message,

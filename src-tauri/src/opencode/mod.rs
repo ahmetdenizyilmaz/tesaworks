@@ -254,7 +254,13 @@ impl OpenCodeManager {
             .ok_or_else(|| "Open or resume this OpenCode panel first.".into())
     }
     pub fn kill_all(&self) {
-        for (_, s) in self.sessions.lock().unwrap().drain() {
+        let sessions = std::mem::take(&mut *self.sessions.lock().unwrap());
+        let roots: Vec<_> = sessions.values().filter_map(|s| {
+            let mut child = s.child.lock().unwrap();
+            matches!(child.try_wait(), Ok(None)).then(|| child.id())
+        }).collect();
+        crate::util::proc::kill_trees(&roots);
+        for (_, s) in sessions {
             s.stop();
         }
     }

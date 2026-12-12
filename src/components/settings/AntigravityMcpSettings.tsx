@@ -26,14 +26,14 @@ export function AntigravityMcpSettings({ executablePath }: { executablePath: str
     <h4>MCP tools for Antigravity</h4>
     <p className="opencode-hint">agy keeps a single MCP list for every agy session on this PC (<code>~/.gemini/config/mcp_config.json</code>), inside and outside TesaWorks. TesaWorks changes it only when you press a button here, through agy's own <code>agy mcp add</code> / <code>remove</code>. Antigravity panels that are already open pick up changes on their own.</p>
 
-    <h5>Panel messaging</h5>
-    <p className="opencode-hint">Lets the Antigravity agent list, message and read your other panels (<code>list_panels</code>, <code>send_to_panel</code>, <code>read_panel</code>), like Claude and Codex panels can. It adds one entry that starts this TesaWorks executable as a small local bridge; outside a TesaWorks panel that entry offers no tools.</p>
+    <h5>Panel messaging and Agent Board</h5>
+    <p className="opencode-hint">Connect Antigravity to other TesaWorks panels and let it publish local documents under your board tags. Both features use the same local bridge.</p>
     {panel && <p role="status" className="opencode-hint antigravity-mcp-state">
       <strong>{!panel.registered ? 'Not enabled' : panel.current ? 'Enabled' : 'Enabled for a different TesaWorks install'}</strong>
       {panel.registered && !panel.current && ' · the entry points at another TesaWorks executable. Press Update to point it at this one.'}
       {panel.registered && panel.current && (panel.allowedInChat ? ' · chat and terminal panels can use it.' : ' · terminal panels can use it (agy asks you). Chat panels cannot: calls are auto-denied until you allow them below.')}
     </p>}
-    <label className="form-checkbox-label"><input type="checkbox" checked={allowInChat} disabled={!!busy} onChange={e => setAllowInChat(e.target.checked)} /> Let chat panels call these three tools without a prompt</label>
+    <label className="form-checkbox-label"><input type="checkbox" checked={allowInChat} disabled={!!busy} onChange={e => setAllowInChat(e.target.checked)} /> Let chat panels call the listed tools without a prompt</label>
     <p className="opencode-hint">Chat runs agy headless, which cannot show its approval prompt and refuses instead. This adds exactly these rules to <code>permissions.allow</code> in agy's <code>settings.json</code>, and removes them again when you turn it off: {panel?.rules.map(rule => <code key={rule} style={{ marginRight: 6 }}>{rule}</code>)}</p>
     <div className="form-row">
       <button type="button" className="btn btn-primary" disabled={!!busy || !panel} onClick={() => void act('panel', 'antigravity_mcp_panel_tools', { enable: true, allowInChat }, 'Panel messaging is set up for Antigravity. Restart an open Antigravity panel if its agent does not see the tools.')}>

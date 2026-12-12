@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Wrapped validation</title>
+  </head>
+  <body>
+    <main id="root"></main>
+    <script type="module">
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { invoke } from '@tauri-apps/api/core';
+      import WrappedPanel from '/src/components/wrapped/WrappedPanel.tsx';
+      import { MenuBar } from '/src/components/menubar/MenuBar.tsx';
+      import { Sidebar } from '/src/components/layout/Sidebar.tsx';
+      import '/src/styles/global.css';
+      window.exitFixture = () => invoke('fixture_exit');
+      function App() {
+        const [open, setOpen] = React.useState(false),
+          el = React.createElement;
+        return el(
+          React.Fragment,
+          null,
+          el(MenuBar, { onViewWidget: () => setOpen(true) }),
+          el(
+            'div',
+            { style: { display: 'flex' } },
+            el(Sidebar, { onOpenWrapped: () => setOpen(true) }),
+            open &&
+              el(
+                'div',
+                { style: { width: '80vw' } },
+                el(WrappedPanel),
+                el('button', { onClick: () => setOpen(false) }, 'Close fixture panel'),
+              ),
+          ),
+        );
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(App));
+    </script>
+  </body>
+</html>

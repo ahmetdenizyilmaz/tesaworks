@@ -48,8 +48,18 @@ export function reduceCodex(state: CodexState, event: CodexEvent): CodexState {
     return next;
   }
   switch (event.message.method) {
-    case "thread/settings/updated":
-      return { ...next, permissions: permissionsFromThreadSettings(p.threadSettings) };
+    case "thread/settings/updated": {
+      const settings = p.threadSettings as Record<string, unknown> | undefined;
+      const selection = typeof settings?.model === "string" && settings.model.trim()
+        ? {
+            model: settings.model,
+            // null explicitly restores the CLI default. Older servers omit effort.
+            effort: typeof settings.effort === "string" ? settings.effort
+              : settings.effort === null ? "" : undefined,
+          }
+        : state.selection;
+      return { ...next, permissions: permissionsFromThreadSettings(settings), selection };
+    }
     case "tessera/ready":
       return { ...next, threadId: String(p.threadId), connected: true,
         resumable: next.resumable || p.resumable === true };

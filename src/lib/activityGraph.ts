@@ -5,7 +5,12 @@ export const ACTIVITY_GRAPH_LIMIT = 500;
 export const providerName = (provider: string) => ({ claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', unknown: 'Agent' }[provider] ?? provider);
 export const actorKey = (actor: ActivityActor) => `${actor.provider}:${actor.id}`;
 export const tokenTotal = (usage: ActivityUsage | null) => usage ? usage.input + usage.output + usage.cacheRead + usage.cacheWrite : 0;
-export const shortTokens = (tokens: number) => tokens >= 1e6 ? `${(tokens / 1e6).toFixed(1)}M` : tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens);
+export function shortTokens(tokens: number) {
+  if (tokens >= 1e9) return `${(tokens / 1e9).toFixed(1)}B`;
+  if (tokens >= 1e6) return `${(tokens / 1e6).toFixed(1)}M`;
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(1)}k`;
+  return String(tokens);
+}
 export const byTime = (a: ActivityRecord, b: ActivityRecord) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function mergeActivity(previous: ActivityRecord[], incoming: ActivityRecord[]) {

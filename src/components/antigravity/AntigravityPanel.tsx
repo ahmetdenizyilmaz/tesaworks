@@ -125,7 +125,7 @@ export function AntigravityPanel({ instanceId }: { instanceId: string }) {
   const lastQuestion = session?.items.filter(i => i.type === 'user').at(-1)?.text;
   const permission = instance.config.antigravity?.permission ?? 'review';
   return <section className="terminal-panel codex-panel opencode-panel antigravity-panel" style={{ borderTopColor: instance.color }}>
-    <AgentPanelHeader instanceId={instanceId} metadata={`Antigravity · ${antigravityModelLabel(session?.model || instance.config.model)} · ${ANTIGRAVITY_PERMISSIONS[permission].label}`}
+    <AgentPanelHeader instanceId={instanceId} metadata={`Antigravity · ${antigravityModelLabel((terminal && instance.config.model) || session?.model || instance.config.model)} · ${ANTIGRAVITY_PERMISSIONS[permission].label}`}
       status={status.label} statusColor={status.color}
       onClose={() => void closePanel(instanceId)} onFork={terminal ? undefined : () => void startFork(instanceId)}
       onRestart={!busy && !pending ? () => void restart() : undefined} restarting={pending && !ready}

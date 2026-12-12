@@ -1,31 +1,67 @@
 import { invoke } from "@tauri-apps/api/core";
+import { cliStartup } from './cliUpdates';
 import { listen } from "@tauri-apps/api/event";
 import { isPanelSuspended } from '../store/panelHibernationStore';
 import { touchPanel } from './panelActivityClock';
 import { useCodexStore } from "../store/codexStore";
 import { useInstanceStore } from "../store/instanceStore";
-import type { CodexConfig, CodexEvent, CodexSnapshot } from "../types/codex";
+import type { CodexConfig, CodexEvent, CodexSnapshot, CodexThread } from "../types/codex";
+import { historyItems } from "./codexReducer";
 import type { InstanceConfig } from "../types/instance";
 
 let listener: Promise<unknown> | undefined;
 const configuring = new Map<string, Promise<void>>();
+const historyReads = new Map<string, Promise<void>>();
 
-function syncPermissions(id: string) {
+/** Fetch the structured transcript only for consumers that actually display or copy it. */
+export async function loadDeferredCodexHistory(id: string): Promise<void> {
+  const session = useCodexStore.getState().sessions[id];
+  if (!session?.historyDeferred || !session.threadId) return;
+  const { generation, threadId } = session;
+  const pending = historyReads.get(generation);
+  if (pending) return pending;
+  const executablePath = useInstanceStore.getState().instances.get(id)?.config.codex?.executablePath || null;
+  const read = invoke<{ thread: CodexThread }>("codex_read_thread", { threadId, executablePath })
+    .then(({ thread }) => {
+      if (thread.id !== threadId) throw new Error("Codex returned a different saved conversation");
+      useCodexStore.setState(state => {
+        const current = state.sessions[id];
+        if (current?.generation !== generation || current.threadId !== threadId) return state;
+        const merged = new Map(historyItems(thread).map(item => [item.id, item]));
+        for (const item of current.items) merged.set(item.id, item);
+        return { sessions: { ...state.sessions, [id]: {
+          ...current, items: [...merged.values()], historyDeferred: false,
+          materialized: current.materialized || !!thread.turns?.length,
+        } } };
+      });
+    })
+    .finally(() => historyReads.delete(generation));
+  historyReads.set(generation, read);
+  return read;
+}
+
+function syncThreadSettings(id: string) {
   const store = useInstanceStore.getState();
   const instance = store.instances.get(id);
   const session = useCodexStore.getState().sessions[id];
   const permissions = session?.permissions;
   // Ignore a retiring terminal while an explicit panel change reconnects it.
-  if (!permissions || !session.connected || instance?.status === "starting" ||
+  if (!session?.connected || instance?.status === "starting" ||
       instance?.config.agentProvider !== "codex") return;
   const current = codexConfig(instance.config);
-  if (current.sandbox === permissions.sandbox &&
-      current.approvalPolicy === permissions.approvalPolicy &&
-      current.approvalsReviewer === permissions.approvalsReviewer) return;
+  // Chat dropdowns are authoritative and may be ahead of the next turn.
+  const selection = current.terminal ? session.selection : undefined;
+  const model = selection?.model ?? current.model;
+  const effort = selection?.effort ?? current.effort;
+  const policyChanged = permissions && (current.sandbox !== permissions.sandbox ||
+      current.approvalPolicy !== permissions.approvalPolicy ||
+      current.approvalsReviewer !== permissions.approvalsReviewer);
+  if (!policyChanged && model === current.model && effort === current.effort) return;
   store.updateInstance(id, {
     config: {
       ...instance.config,
-      codex: { ...instance.config.codex, ...permissions },
+      model,
+      codex: { ...instance.config.codex, ...permissions, effort },
     },
   });
 }
@@ -42,7 +78,7 @@ export function initCodexBridge() {
     if (payload.message.method === "thread/settings/updated" &&
         session?.generation === payload.generation && session.sequence === payload.sequence &&
         payload.message.params.threadId === session.threadId)
-      syncPermissions(payload.id);
+      syncThreadSettings(payload.id);
     if (session?.threadId)
       useInstanceStore
         .getState()
@@ -69,6 +105,8 @@ export function codexConfig(config: InstanceConfig): CodexConfig {
   };
 }
 export async function ensureCodex(id: string): Promise<void> {
+  const update = cliStartup('codex');
+  if (update) await update;
   if (isPanelSuspended(id)) return;
   if (configuring.has(id)) return configuring.get(id);
   const task = (async () => {
@@ -95,7 +133,7 @@ export async function ensureCodex(id: string): Promise<void> {
         status: "running",
       });
     // Native changes may be in replay when a previously hidden panel mounts.
-    syncPermissions(id);
+    syncThreadSettings(id);
   })();
   configuring.set(id, task);
   try {

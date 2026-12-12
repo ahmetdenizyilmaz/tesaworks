@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ActivityRecord } from '../types/activity';
-import { assignChatIndices, readChatIndices, bubbleChatUsage, bubbleTokenRadius, MIN_TOKEN_RADIUS, MAX_TOKEN_RADIUS } from './activityBubbleAppearance';
+import { assignChatIndices, readChatIndices, bubbleChatUsage, bubbleTokenRadius, MIN_TOKEN_RADIUS, MAX_TOKEN_RADIUS, TOKEN_BUBBLE_SPACING } from './activityBubbleAppearance';
 import { activityViewSettings, DEFAULT_ACTIVITY_VIEW } from './activityHistory';
 import { bubblePosition } from './activityReplay';
 
@@ -48,14 +48,19 @@ describe('bubble appearance', () => {
     expect(radii[0]).toBe(MIN_TOKEN_RADIUS);
     expect(radii.at(-1)).toBe(MAX_TOKEN_RADIUS);
     expect(radii.every((radius, i) => radius >= MIN_TOKEN_RADIUS && radius <= MAX_TOKEN_RADIUS && (!i || radius >= radii[i - 1]))).toBe(true);
-    expect(bubbleTokenRadius(1e6) - bubbleTokenRadius(1e5)).toBeCloseTo(bubbleTokenRadius(1e5) - bubbleTokenRadius(1e4), 1);
+    expect(bubbleTokenRadius(100_000)).toBeCloseTo(MIN_TOKEN_RADIUS + 20 * Math.log10(2));
+    expect(bubbleTokenRadius(1e9)).toBeCloseTo(144, 2);
+    expect(bubbleTokenRadius(3e9)).toBeCloseTo(153.54, 2);
+    expect(bubbleTokenRadius(1e10 - 1)).toBeLessThan(MAX_TOKEN_RADIUS);
+    expect(bubbleTokenRadius(1e10)).toBe(MAX_TOKEN_RADIUS);
+    expect(MAX_TOKEN_RADIUS).toBeCloseTo(164, 2);
     expect(bubbleTokenRadius(NaN)).toBe(MIN_TOKEN_RADIUS);
     expect(bubbleTokenRadius(-100)).toBe(MIN_TOKEN_RADIUS);
     expect(bubbleTokenRadius(Infinity)).toBe(MAX_TOKEN_RADIUS);
-    // Even neighboring chats at the largest allowed size retain a gap around their halos.
+    // Leave room for a turn label 28 units below one disc and the next disc's halo.
     const points = Array.from({ length: 100 }, (_, i) => bubblePosition(i));
     for (let i = 0; i < points.length; i++) for (let j = 0; j < i; j++)
-      expect(Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y) * 1.12).toBeGreaterThan((MAX_TOKEN_RADIUS + 10) * 2);
+      expect(Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y) * TOKEN_BUBBLE_SPACING).toBeGreaterThan(2 * MAX_TOKEN_RADIUS + 28 + 10);
   });
   it('keeps old preferences compatible and validates the two independent options', () => {
     expect(activityViewSettings({ hidePanelNames: 'yes', sizeByTokens: 1 })).toEqual(DEFAULT_ACTIVITY_VIEW);

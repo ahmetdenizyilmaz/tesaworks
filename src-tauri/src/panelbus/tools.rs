@@ -1,4 +1,4 @@
-//! The three MCP tools, and their implementations.
+//! Panel messaging and Agent Board MCP tools.
 //!
 //! Everything here runs in Rust. Delivery goes straight into the target's
 //! stdin via `stream::manager::send_user_turn`; the webview is only told about
@@ -16,8 +16,8 @@ use crate::stream::manager::{StreamJsonManager, TurnOutcome};
 const DEFAULT_WAIT_SECS: u64 = 60;
 const MAX_WAIT_SECS: u64 = 300;
 
-pub fn definitions() -> Vec<Value> {
-    vec![
+pub fn definitions(app: &AppHandle) -> Vec<Value> {
+    let mut definitions = vec![
         json!({
             "name": "list_panels",
             "description": "Find the agent sessions (Claude, Codex, OpenCode, Antigravity) open in this TesaWorks window, including \
@@ -72,7 +72,9 @@ pub fn definitions() -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
-    ]
+    ];
+    definitions.extend(crate::board::tools(&crate::board::live_tags(app).unwrap_or_default()));
+    definitions
 }
 
 pub async fn call(
@@ -106,6 +108,13 @@ pub async fn call(
         "list_panels" => list_panels(app, caller_id),
         "send_to_panel" => send_to_panel(app, caller_id, args).await,
         "read_panel" => read_panel(app, caller_id, args).await,
+        "list_board_tags" | "post_to_board" => {
+            let panel = bus.with_registry(|r| r.get(caller_id).cloned())
+                .filter(|p| p.remote_device_id.is_none() && matches!(p.kind.as_str(), "terminal" | "chat"))
+                .ok_or("Agent Board requires a local MCP-connected agent panel.")?;
+            if name == "list_board_tags" { Ok(json!({"tags":crate::board::live_tags(app)?})) }
+            else { crate::board::publish(app.clone(),panel,args).await }
+        }
         other => Err(format!("unknown tool: {}", other)),
     }
 }

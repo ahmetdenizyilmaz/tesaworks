@@ -1,5 +1,5 @@
 import type { ActivityUsage } from '../types/activity';
-import type { OfficeLayout, OfficeLocation, OfficeRates, WorkerProfile } from '../types/office';
+import type { OfficeLayout, OfficeLocation, OfficeRates, ShopItem, WorkerProfile } from '../types/office';
 import { itemForFurniture, officeItem } from './officeCatalog';
 
 /** Game values, not provider invoices. All tuning is centralized here. */
@@ -44,23 +44,44 @@ export function baseCoins(usage: ActivityUsage, rates: OfficeRates) {
 export const globalCoefficient = (base: number) => 1 + .001*Math.log2(1 + Math.max(0,base)/100);
 export const modelCoefficient = (base: number) => 1 + .002*Math.log2(1 + Math.max(0,base)/100);
 export const spinFactor = (base: number) => 1 + Math.floor(10*Math.log2(1 + Math.max(0,base)/250) + 1e-9)/100;
+export function spinOffReward(bankedBase: number, companyBase: number) {
+  return Math.round(100 * (spinFactor(bankedBase + companyBase) - spinFactor(bankedBase))) / 100;
+}
+export const expansionCost = (previous: number) => OFFICE_BALANCE.expansionPrice * (1 + previous * .5);
+export function relocationCost(destination: OfficeLocation, owned: readonly OfficeLocation[]) {
+  return owned.includes(destination) ? 0 : OFFICE_LOCATIONS[destination].price;
+}
 export const activeWork = (activity: string) => !['idle','new','unknown','error','awaiting_permission'].includes(activity);
 export function activityAfter(profile: WorkerProfile, now: number, offline = false) {
   const hours = Math.max(0, now - (profile.activityAt ?? now))/3600000;
   const gain = !offline && activeWork(profile.activityState ?? 'unknown') ? OFFICE_BALANCE.activePerHour : -OFFICE_BALANCE.idlePerHour;
   return Math.max(1, Math.min(2, (profile.activity ?? 1) + hours*gain));
 }
-export function officeBonuses(layout: OfficeLayout, provider: string) {
+export function officeBonuses(layout: OfficeLayout, provider: string, prospective?: ShopItem) {
   const families: Record<string, number> = {};
   let server = 0;
+  function include(item?: ShopItem) {
+    const b=item?.bonus;
+    if (b?.scope === 'environment') {
+      const family=b.family ?? item!.furnitureType!;
+      families[family]=Math.max(families[family] ?? 0,b.amount);
+    }
+    if (b?.scope === 'provider' && b.provider === provider) server=Math.max(server,b.amount);
+  }
   for (const f of layout.furniture) {
     // Starter equipment is supplied for capacity, never a free paid bonus.
     if (f.workstationFor || f.id.startsWith('starter-') || f.id.startsWith('auto-desk-')) continue;
-    const b = itemForFurniture(f)?.bonus;
-    if (b?.scope === 'environment') families[b.family ?? f.type] = Math.max(families[b.family ?? f.type] ?? 0, b.amount);
-    if (b?.scope === 'provider' && b.provider === provider) server = Math.max(server, b.amount);
+    include(itemForFurniture(f));
   }
+  include(prospective);
   return { environment: Math.min(OFFICE_BALANCE.environmentCap, Object.values(families).reduce((a,b) => a+b,0)), server };
+}
+export function placementBonusLabel(layout: OfficeLayout, item: ShopItem) {
+  const b=item.bonus;
+  if (!b || b.scope === 'worker') return '';
+  const provider=b.provider ?? '', key=b.scope === 'provider' ? 'server' : 'environment';
+  const gain=officeBonuses(layout,provider,item)[key]-officeBonuses(layout,provider)[key];
+  return gain > .000001 ? `Adds ${(gain*100).toFixed(1)}% here` : 'Already matched · decoration only';
 }
 export function workerEquipment(profile?: WorkerProfile) {
   const pc = officeItem(profile?.pc ?? 'pc-0')?.pcMultiplier ?? 1;

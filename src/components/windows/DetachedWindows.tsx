@@ -23,8 +23,11 @@ import { useWorkspaceHistoryStore } from '../../store/workspaceHistoryStore';
 import './windows.css';
 
 function panelName(id: string): string {
+  const widget = useLayoutStore.getState().widgetKinds[id];
+  if (widget === 'wrapped') return 'Agentic Coding Wrapped';
+  if (widget === 'board') return 'Agent Board';
   return useInstanceStore.getState().instances.get(id)?.name ?? usePluginStore.getState().instances.get(id)?.title
-    ?? useGroupStore.getState().groups.get(id)?.name ?? (useLayoutStore.getState().widgetKinds[id] === 'new-session' ? 'New session' : 'Panel');
+    ?? useGroupStore.getState().groups.get(id)?.name ?? (widget === 'new-session' ? 'New session' : 'Panel');
 }
 
 function DetachedTab({ id, active, select, menu }: { id: string; active: boolean; select: () => void; menu: (x: number, y: number) => void }) {

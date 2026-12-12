@@ -43,7 +43,7 @@ try {
   const status = await invoke('antigravity_mcp_status');
   expect(status.panelTools).toMatchObject({ registered: true, current: true, allowedInChat: true });
   const server = status.panelTools.name;
-  console.log(`PASS (live): ${server} registered with agy for this executable, with its three chat allow rules`);
+  console.log(`PASS (live): ${server} registered with agy for this executable, with its panel tool allow rules`);
 
   // The receiver first, so its renamed entry is in the roster before the sender looks.
   const receiver = await create(names[1]);

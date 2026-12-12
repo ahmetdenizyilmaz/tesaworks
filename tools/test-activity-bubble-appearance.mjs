@@ -65,11 +65,16 @@ try {
 
   await page.evaluate(() => {
     const base = window.activityRecords[0];
-    window.activityRecords.push({ ...base, id: 'huge-turn', actor: { ...base.actor, id: 'huge-chat', name: 'A huge private chat' },
-      startedAt: Date.now(), updatedAt: Date.now(), usage: { input: 1e12, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 } });
+    for (const [id, tokens] of [['large-chat', 3e9], ['cap-chat', 1e10], ['huge-chat', 12e9]]) {
+      window.activityRecords.push({ ...base, id: id + '-turn', actor: { ...base.actor, id, name: id },
+        startedAt: Date.now(), updatedAt: Date.now(), usage: { input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 } });
+    }
   });
   await expect(bubble('claude:huge-chat')).toBeVisible();
-  expect(await radius('claude:huge-chat')).toBe(112);
+  expect(await radius('claude:large-chat')).toBeCloseTo(153.54, 2);
+  expect(await radius('claude:cap-chat')).toBeCloseTo(164, 2);
+  expect(await radius('claude:huge-chat')).toBe(await radius('claude:cap-chat'));
+  await expect(bubble('claude:huge-chat')).toContainText('12.0B tokens');
   for (const [key, name] of Object.entries(aliases)) expect((await names())[key]).toBe(name);
   await page.getByRole('button', { name: 'Fit bubbles', exact: true }).click();
   await page.waitForTimeout(800);
@@ -130,8 +135,8 @@ try {
   await expect(page.locator('.activity-footer')).toContainText('10000 loaded records');
   await expect(bubble(backend).locator('title')).toContainText('400,080,000 recorded tokens');
   await expect(bubble(tester).locator('title')).toContainText('166,650,000 recorded tokens');
-  expect(await radius(backend)).toBeGreaterThan(await radius(tester));
-  expect(await radius(backend)).toBeLessThan(112);
+  expect(await radius(backend) - await radius(tester)).toBeGreaterThan(4);
+  expect(await radius(backend)).toBeLessThan(164);
   await page.getByRole('slider', { name: 'Replay position' }).fill('0');
   await expect(bubble(backend)).toContainText('120.0k');
   await page.getByRole('slider', { name: 'Replay position' }).fill('9999');

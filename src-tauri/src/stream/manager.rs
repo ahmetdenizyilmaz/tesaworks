@@ -104,15 +104,13 @@ impl StreamJsonManager {
     /// Kill every running stream child. Called on app exit so no claude.exe
     /// processes outlive the window.
     pub fn kill_all(&self) {
-        if let Ok(mut instances) = self.instances.lock() {
-            for (_, mut instance) in instances.drain() {
-                instance.generation += 1;
-                instance.stdin = None;
-                if let Some(mut child) = instance.child.take() {
-                    crate::util::proc::kill_tree(child.id());
-                    let _ = child.kill();
-                }
-            }
+        let mut instances = std::mem::take(&mut *self.instances.lock().unwrap_or_else(|e| e.into_inner()));
+        // Keep stdin alive until the tree snapshot includes each parent and
+        // its tools. Closing pipes first can orphan a tool during shutdown.
+        let children = instances.values_mut().filter_map(|instance| instance.child.take()).collect();
+        crate::util::proc::stop_children(children);
+        for instance in instances.values_mut() {
+            teardown_process(instance, false);
         }
     }
 }

@@ -14,7 +14,8 @@ storage paths are untouched. Verified on native Windows with **agy 1.2.15**.
    ```
 
    It installs to `%LOCALAPPDATA%\agy\bin\agy.exe` (macOS/Linux: `~/.local/bin/agy`).
-   TesaWorks does not install or update it.
+   Install it once. TesaWorks can then run `agy update` on startup. You can
+   turn this off or see the latest result in **Settings → General**.
 2. Sign in once with the CLI's own flow: run `agy` in any terminal (or open an Antigravity
    **Terminal** panel) and complete the browser sign-in. The token is kept by the CLI in the
    OS credential store (Windows Credential Manager). TesaWorks never reads, stores or forwards it.
@@ -36,6 +37,11 @@ On macOS/Linux the status reads "not checked" for the same reason.
 
 Models come from `agy models` for your account. Leaving the model empty uses the one saved in
 agy's own settings (`/model` in the TUI).
+
+If agy rejects a saved panel model as unknown, TesaWorks retries startup once using
+agy's default model and effort. It keeps the conversation ID, folder and permissions,
+and saves the new panel selection after agy confirms the conversation. Use the
+panel's menu to choose another available model.
 
 **Reasoning effort** is checked by agy against the model. A model whose ID names its effort
 (`gemini-3.8-flash-high`, `…-low`) rejects any `--effort`, so TesaWorks never passes one for
@@ -109,7 +115,7 @@ it is what makes save/restore deterministic. Limits of the installed version:
   shows "conversation was not found on this PC" with **Start a new conversation here**.
   The visible transcript is kept and marked as not being in the new conversation's context.
   (agy has by then created an empty conversation of its own; that cannot be prevented.)
-- Missing executable, expired sign-in, an unknown model, a crashed or killed process, and a
+- Missing executable, expired sign-in, a model selection that still fails after recovery, a crashed or killed process, and a
   failed start each end the turn as failed with the CLI's own message and a recovery action
   (**Open sign-in terminal**, **Send the last message again**, **Reconnect**, **Retry**).
   A process that exits while idle is restarted with the next message.
@@ -168,10 +174,10 @@ including ones outside TesaWorks, pick the change up live.
   The bridge only ever talks to `127.0.0.1`. If TesaWorks is closed or restarted, tool calls fail
   with a message telling the agent to have the panel restarted.
 - **Chat needs allow rules.** agy treats every MCP call as an action needing approval, and
-  headless chat auto-denies those. The checkbox adds exactly three rules to `permissions.allow`
-  in `~/.gemini/antigravity-cli/settings.json` (`mcp(tessera-panels/list_panels)`,
-  `.../send_to_panel`, `.../read_panel`) and removes them when turned off; nothing else in that
-  file is changed. agy matches `mcp(server/tool)` exactly, a bare `mcp(server)` does not work.
+  headless chat auto-denies those. The checkbox manages individual `mcp(server/tool)` entries
+  in `~/.gemini/antigravity-cli/settings.json` for `list_panels`, `send_to_panel`, `read_panel`,
+  `list_board_tags` and `post_to_board`. If you enabled chat access before Agent Board was added,
+  reapply the listed tools in Settings to grant the two new permissions.
   Without the rules, terminal panels can still use the tools because agy asks you there.
 - **Your other MCP servers.** Servers enabled in TesaWorks's MCP manager and in Claude Code's user
   settings are listed with **Add to Antigravity**, which copies the command, arguments and

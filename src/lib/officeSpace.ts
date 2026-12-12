@@ -26,10 +26,10 @@ export function collisionCells(f: OfficeFurniture): GridPosition[] {
 }
 export function interactionTile(f: OfficeFurniture): GridPosition {
   const [x,y] = itemForFurniture(f)?.interaction?.[0] ?? [0,1];
-  const p = rotatePoint(f,x+.5,y+.5);
+  const p = rotatePoint(f,x+.5+(f.accessOffset ?? 0),y+.5);
   return { gridX: Math.floor(p.gridX), gridY: Math.floor(p.gridY) };
 }
-export function seatsIn(layout: OfficeLayout) {
+export function seatsIn(layout: Pick<OfficeLayout,'furniture'>) {
   return layout.furniture.flatMap(f => (itemForFurniture(f)?.seats ?? []).map((s,index) => {
     const a = rotatePoint(f,s.approach[0]+.5,s.approach[1]+.5);
     return { furnitureId: f.id, index, position: rotatePoint(f,s.x,s.y), rotation: f.rotation,
@@ -37,60 +37,114 @@ export function seatsIn(layout: OfficeLayout) {
   }));
 }
 /** Flood-fill access: furniture may not split the walkable floor into islands. */
-export function connectedFloor(layout: OfficeLayout) {
-  const blocked = blockedCells(layout), seen = new Set<string>(), queue: GridPosition[] = [];
-  for (let y=0;y<layout.height && !queue.length;y++) for (let x=0;x<layout.width;x++) if (!blocked.has(`${x},${y}`)) { queue.push({gridX:x,gridY:y}); break; }
-  if (!queue.length) return false;
-  seen.add(`${queue[0].gridX},${queue[0].gridY}`);
-  for (let n=0;n<queue.length;n++) for (const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-    const p = {gridX:queue[n].gridX+dx,gridY:queue[n].gridY+dy}, key = `${p.gridX},${p.gridY}`;
-    if (insideOffice(layout,p) && !blocked.has(key) && !seen.has(key)) {seen.add(key);queue.push(p);}
+function floorRegions(layout: OfficeLayout, blocked = blockedCells(layout)) {
+  const seen = new Set(blocked);
+  let regions = 0;
+  for (let y = 0; y < layout.height; y++) for (let x = 0; x < layout.width; x++) {
+    if (seen.has(`${x},${y}`)) continue;
+    regions++;
+    const queue = [{ gridX: x, gridY: y }];
+    seen.add(`${x},${y}`);
+    for (const cell of queue) for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const p = { gridX: cell.gridX + dx, gridY: cell.gridY + dy }, key = `${p.gridX},${p.gridY}`;
+      if (insideOffice(layout, p) && !seen.has(key)) { seen.add(key); queue.push(p); }
+    }
   }
-  return seen.size === layout.width*layout.height - blocked.size;
+  return regions;
 }
-export function placementError(layout: OfficeLayout, furniture: OfficeFurniture, workers: Record<string, OfficeWorker>): string | null {
+export const connectedFloor = (layout: OfficeLayout) => floorRegions(layout) === 1;
+const cellKey = (p: GridPosition) => `${p.gridX},${p.gridY}`;
+function accessIssues(layout: OfficeLayout, blocked: Set<string>) {
+  const issues = new Map<string, { id:string; message:string }>(), desks = new Set<string>();
+  for (const desk of layout.furniture.filter(f => f.workstationFor)) {
+    const p = interactionTile(desk), key = cellKey(p);
+    if (!insideOffice(layout, p) || blocked.has(key) || desks.has(key)) issues.set(desk.id, {id:desk.id,message:'Keep the workstation approach clear.'});
+    desks.add(key);
+  }
+  for (const seat of seatsIn(layout)) {
+    if (!insideOffice(layout, seat.approach) || blocked.has(cellKey(seat.approach)) || desks.has(cellKey(seat.approach))) {
+      issues.set(`${seat.furnitureId}:${seat.index}`,{id:seat.furnitureId,message:'Leave space in front of every seat.'});
+    }
+  }
+  return issues;
+}
+export function placementError(layout: OfficeLayout, furniture: OfficeFurniture, workers: Record<string, OfficeWorker>, poses?: ReadonlyMap<string,{x:number;y:number}>): string | null {
   const cells = furnitureCells(furniture);
   if (cells.some(p => !insideOffice(layout, p))) return 'Keep the whole item inside the office.';
   const isFloor = (f: OfficeFurniture) => ['rug','poster'].includes(f.type);
   const occupied = new Set(layout.furniture.filter(f => f.id !== furniture.id && isFloor(f) === isFloor(furniture)).flatMap(f => furnitureCells(f).map(p => `${p.gridX},${p.gridY}`)));
   if (cells.some(p => occupied.has(`${p.gridX},${p.gridY}`))) return 'That spot is occupied. Choose an empty tile.';
-  if (!isFloor(furniture) && cells.some(p => Object.values(workers).some(w =>
-    (Math.round(w.position.x) === p.gridX && Math.round(w.position.y) === p.gridY) ||
-    (w.targetPosition.gridX === p.gridX && w.targetPosition.gridY === p.gridY)))) return 'An agent is using that spot. Choose another tile.';
+  if (!isFloor(furniture) && Object.values(workers).some(w => {
+    const position=poses?.get(w.instanceId) ?? w.position;
+    return cells.some(p=>(Math.round(position.x)===p.gridX && Math.round(position.y)===p.gridY) ||
+      (w.targetPosition.gridX===p.gridX && w.targetPosition.gridY===p.gridY));
+  })) return 'An agent is using that spot. Choose another tile.';
   const next = {...layout, furniture:[...layout.furniture.filter(f => f.id !== furniture.id), furniture]};
   const blocked = blockedCells(next);
-  if (next.furniture.some(f => f.workstationFor && (f.type === 'desk') && (!insideOffice(next,interactionTile(f)) || blocked.has(`${interactionTile(f).gridX},${interactionTile(f).gridY}`)))) return 'Keep the workstation approach clear.';
-  if (!connectedFloor(next)) return 'Leave a connected walking route through the office.';
-  if (seatsIn(next).some(s => !insideOffice(next,s.approach) || blocked.has(`${s.approach.gridX},${s.approach.gridY}`))) return 'Leave space in front of every seat.';
+  const issues = accessIssues(next, blocked);
+  if (issues.size) {
+    const prior = accessIssues(layout, blockedCells(layout));
+    for (const [key, issue] of issues) if (issue.id === furniture.id || !prior.has(key)) return issue.message;
+  }
+  const regions = floorRegions(next, blocked);
+  if (!regions || (regions > 1 && regions > floorRegions(layout))) return 'Leave a connected walking route through the office.';
   return null;
 }
 
 export function expandOffice(layout: OfficeLayout): OfficeLayout {
-  const y = layout.height, floorTiles = {...layout.floorTiles};
-  for (let row=y;row<y+4;row++) for (let x=0;x<layout.width;x++) floorTiles[`${x},${row}`]='carpet';
-  return {...layout,height:y+4,floorTiles,rooms:[...layout.rooms,{type:'open_floor',bounds:{x:0,y,w:layout.width,h:4}}]};
+  const y = layout.height, width = Math.max(4,layout.width), floorTiles = {...layout.floorTiles};
+  for (let row=y;row<y+4;row++) for (let x=0;x<width;x++) floorTiles[`${x},${row}`]='carpet';
+  return {...layout,width,height:y+4,floorTiles,rooms:[...layout.rooms,{type:'open_floor',bounds:{x:0,y,w:width,h:4}}]};
 }
 /** Append-only capacity growth keeps the user's furniture and room positions intact. */
-export function ensureWorkstations(layout: OfficeLayout, ids: string[]): OfficeLayout {
-  let next = layout;
-  let furniture = layout.furniture.map(f => f.workstationFor && !ids.includes(f.workstationFor) ? {...f,workstationFor:undefined} : f);
+export function ensureWorkstations(layout: OfficeLayout, ids: string[], workers: Record<string, OfficeWorker> = {}): OfficeLayout {
+  const active = new Set(ids);
+  const furniture = layout.furniture.map(f => f.workstationFor && !active.has(f.workstationFor) ? {...f,workstationFor:undefined} : f);
+  const assigned = new Set(furniture.map(f => f.workstationFor));
   let changed = furniture.some((f,i) => f !== layout.furniture[i]);
+  if (!changed && ids.every(id => assigned.has(id))) return layout;
+  let next = { ...layout, furniture };
   for (const id of ids) {
-    if (furniture.some(f => f.type === 'desk' && f.workstationFor === id)) continue;
-    const spare = furniture.find(f => f.type === 'desk' && !f.workstationFor && (f.id.startsWith('auto-desk-') || f.id.startsWith('starter-')) && !blockedCells({...next,furniture}).has(`${interactionTile(f).gridX},${interactionTile(f).gridY}`));
-    if (spare) { furniture = furniture.map(f => f===spare ? {...f,workstationFor:id} : f); changed=true; continue; }
-    // Allocate in a fresh module if no existing clear 3x3 workstation bay fits.
-    let placed = false;
-    while (!placed) {
-      const blocked = blockedCells({...next,furniture});
-      for (let y=1;y<next.height-2 && !placed;y+=3) for (let x=1;x<next.width-3 && !placed;x+=3) {
-        const clear = Array.from({length:9},(_,n)=>`${x+n%3},${y+Math.floor(n/3)}`).every(k=>!blocked.has(k));
-        if (clear) { furniture.push({id:`auto-desk-${crypto.randomUUID()}`,type:'desk',itemId:'shop-desk-oak',rotation:0,position:{gridX:x,gridY:y},workstationFor:id}); placed=true; changed=true; }
+    if (assigned.has(id)) continue;
+    const rooms = next.rooms.filter(r => r.type === 'open_floor').map(r => r.bounds);
+    if (!next.rooms.length) rooms.push({ x: 0, y: 0, w: next.width, h: next.height });
+    const reserved = new Set([...furniture.filter(f => f.workstationFor).map(f => cellKey(interactionTile(f))), ...seatsIn(next).map(s => cellKey(s.approach))]);
+    const blocked = blockedCells(next);
+    let desk: OfficeFurniture | undefined;
+    for (const f of furniture) {
+      if (f.type !== 'desk' || f.workstationFor || !(f.id.startsWith('starter-') || f.id.startsWith('auto-desk-'))) continue;
+      if (!rooms.some(r => f.position.gridX >= r.x && f.position.gridX < r.x+r.w && f.position.gridY >= r.y && f.position.gridY < r.y+r.h)) continue;
+      for (const accessOffset of [0,1]) {
+        const candidate = { ...f, workstationFor: id, accessOffset };
+        const p = interactionTile(candidate);
+        if (insideOffice(next,p) && !blocked.has(cellKey(p)) && !reserved.has(cellKey(p))) { desk = candidate; break; }
       }
-      if (!placed) {next=expandOffice(next);changed=true;}
+      if (desk) break;
     }
+    if (desk) furniture[furniture.findIndex(f => f.id === desk!.id)] = desk;
+    else {
+      const candidate: OfficeFurniture = { id: `auto-desk-${crypto.randomUUID()}`, type: 'desk', itemId: 'shop-desk-oak', rotation: 0, position: {gridX:0,gridY:0}, workstationFor: id };
+      const findBay = (r: {x:number;y:number;w:number;h:number}) => {
+        for (let y=r.y+1; y+1<r.y+r.h; y+=3) for (let x=r.x+1; x+2<r.x+r.w; x+=3) {
+          candidate.position = {gridX:x,gridY:y};
+          if (!reserved.has(cellKey(interactionTile(candidate))) && !placementError(next,candidate,workers)) return true;
+        }
+        return false;
+      };
+      if (!rooms.some(findBay)) {
+        const previous = next;
+        next = expandOffice(next);
+        const annex = next.rooms[next.rooms.length-1].bounds;
+        // Older layouts may already contain out-of-bounds furniture in the proposed wing.
+        // Keep the office usable and retry capacity after the next layout change.
+        if (!findBay(annex)) { next = previous; continue; }
+      }
+      furniture.push(candidate);
+    }
+    assigned.add(id);
+    changed = true;
   }
-  return changed ? {...next,furniture} : layout;
+  return changed ? next : layout;
 }
 
 export const STATION_LABELS: Record<WorkerActivity, string> = {

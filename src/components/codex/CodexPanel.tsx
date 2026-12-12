@@ -4,6 +4,7 @@ import { useInstanceStore } from "../../store/instanceStore";
 import { useCodexStore } from "../../store/codexStore";
 import { usePanelDraft } from '../../hooks/usePanelDraft';
 import { ensureCodex } from "../../lib/codexBridge";
+import { cliStartup } from "../../lib/cliUpdates";
 import {
   findCodexPanel,
   focusCodexPanel,
@@ -66,13 +67,18 @@ export function CodexPanel({ instanceId }: { instanceId: string }) {
         if (active) setReady(true);
       })
       .catch(error);
-    invoke<CodexDiscovery>("codex_discover", {
-      executablePath: instance?.config.codex?.executablePath || null,
-    })
-      .then((d) => {
+    // Native terminals have their own model picker. Avoid starting a second
+    // discovery server for each restored terminal workspace.
+    if (!isTerminal) {
+      void (async () => {
+        await cliStartup('codex');
+        if (!active) return;
+        const d = await invoke<CodexDiscovery>("codex_discover", {
+          executablePath: instance?.config.codex?.executablePath || null,
+        });
         if (active) setModels(d.models);
-      })
-      .catch(() => {});
+      })().catch(() => {});
+    }
     return () => {
       active = false;
     };

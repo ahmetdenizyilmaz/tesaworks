@@ -25,6 +25,26 @@ try {
   await page.screenshot({path:`${out}/tycoon-office.png`});
   console.log('PASS native usage adapter, five assigned workstations, live renderer');
 
+  // An income tick should leave the furniture graphics intact.
+  const keepsScene = await page.evaluate(async()=>{
+    const engine = window.officeEngine, floor = engine.floor.children[0], desk = engine.furnitureGraphics.values().next().value;
+    window.office.getState().tickActivity();
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    return engine.floor.children[0]===floor && engine.furnitureGraphics.values().next().value===desk;
+  });
+  expect(keepsScene).toBe(true);
+  // Unlock each property and capture the real canvas at the same camera position.
+  await page.evaluate(()=>window.office.setState({currency:152000}));
+  for (const [id,name] of [['studio','Starter studio'],['city','City office'],['plaza','Plaza headquarters'],['seaside','Seaside studio']]) {
+    await page.evaluate(id=>window.office.getState().relocate(id),id);
+    await expect(page.locator('.office-hud h2')).toContainText(name);
+    await page.locator('.office-canvas canvas').screenshot({path:`${out}/location-${id}.png`});
+  }
+  expect(await page.evaluate(()=>window.office.getState().currency)).toBe(0);
+  await page.evaluate(()=>{window.office.getState().relocate('city');window.office.getState().relocate('studio');});
+  expect(await page.evaluate(()=>window.office.getState().location)).toBe('studio');
+  console.log('PASS four location exteriors, free return trips and stable scenery during income updates');
+
   // Synthetic funds let the same run exercise every store interaction.
   await page.evaluate(()=>window.office.setState({currency:200000}));
   await page.getByRole('button',{name:'Shop',exact:true}).click();
@@ -98,7 +118,7 @@ try {
   expect(await page.evaluate(()=>window.office.getState().permanent)).toBe(1.2);
   expect(await page.evaluate(()=>window.office.getState().currency)).toBe(0);
   expect(await page.evaluate(()=>window.instances.getState().instances.size)).toBe(30);
-  console.log('PASS relocation, previewed multiplicative spin-off, chat/panel identities retained');
+  console.log('PASS relocation, banked spin-off reward, chat/panel identities retained');
 
   await page.setViewportSize({width:600,height:850});
   await page.getByRole('button',{name:'Shop',exact:true}).click();

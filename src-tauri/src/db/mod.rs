@@ -25,6 +25,7 @@ impl Database {
 
         schema::create_tables(&conn)
             .map_err(|e| format!("Failed to create tables: {}", e))?;
+        crate::board::create_tables(&conn).map_err(|e| format!("Failed to initialize Agent Board: {e}"))?;
         crate::activity::create_tables(&conn)
             .map_err(|e| format!("Failed to create activity tables: {}", e))?;
 

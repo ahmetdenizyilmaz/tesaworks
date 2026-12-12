@@ -7,6 +7,12 @@ const args = process.argv.slice(2);
 const requested = args.includes('--conversation') ? args[args.indexOf('--conversation') + 1] : null;
 const mode = process.env.TESSERA_AGY_RESUME_FIXTURE;
 const emit = value => console.log(JSON.stringify(value));
+const model = args.includes('--model') && args[args.indexOf('--model') + 1];
+if (model === 'gemini-4-argon-high') {
+  emit({ event: 'result', result: { status: 'ERROR',
+    error: `invalid model selection (--model "${model}" --effort ""): model ${model} is not recognized as a known model or custom model in settings\nAvailable models:\n  Gemini 4 Neon (High)` } });
+  process.exit(1);
+}
 if (mode === 'startup-error' || mode === 'login-error') {
   emit({ event: 'result', result: { status: 'ERROR', error: mode === 'login-error'
     ? 'You are not logged into Antigravity.' : 'Network unavailable during conversation startup.' } });

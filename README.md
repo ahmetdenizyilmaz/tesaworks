@@ -109,7 +109,9 @@ agents, credentials, model discovery, permissions, and session storage.
 - **Agentic Coding Wrapped** opens as a panel from the sidebar or beside **Help**. Choose a
   rolling month, quarter, six months, year, or custom dates. Pick English or Turkish, a landscape
   or portrait layout, and the chapters to include under **Advanced**. Play the animated story,
-  jump between chapters, or save the highlights card as a PNG. Switching folders pauses playback
+  jump between chapters, or save the highlights card as a PNG. Select **Full screen** or
+  double-click a slide to present it in the app or offline HTML. Use the arrow keys to move
+  between slides, Space to pause or play, and Escape to return. Switching folders pauses playback
   at the current slide while scans and exports continue. Closing the panel clears its report.
   Export the full story as offline HTML or a silent WebM video. The collector uses Python 3.11+
   and local Claude Code, Codex,

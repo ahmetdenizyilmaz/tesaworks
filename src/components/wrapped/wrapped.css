@@ -1,4 +1,5 @@
 @import './motion.css';
+@import './presentation.css';
 .coding-wrapped {
   container-type: inline-size;
   background: var(--bg-primary);

@@ -174,6 +174,48 @@ try {
   await expect(page.locator('.cw-stage')).toContainText('Messages');
   await expect(page.locator('.cw-stage')).toContainText('8');
   await expect(page.locator('.cw-story output')).toHaveText('2 / 8');
+  // Use the actual WebView2 fullscreen element and the self-contained file
+  // player. Starting on a paused middle slide catches accidental resets.
+  async function checkPresentation(view, lang, native = false) {
+    const story = view.locator('.cw-story');
+    const toggle = story.locator('.cw-fullscreen');
+    const output = story.locator('output');
+    const savedPosition = await output.textContent();
+    const fullscreen = () => story.evaluate(el => el.ownerDocument.fullscreenElement === el);
+    const isTurkish = lang === 'tr';
+    await expect(toggle).toHaveAccessibleName(isTurkish ? 'Tam ekran' : 'Full screen');
+    await toggle.click();
+    await expect.poll(fullscreen).toBe(true);
+    await expect(toggle).toHaveAccessibleName(isTurkish ? 'Tam ekrandan çık' : 'Exit full screen');
+    if (native) {
+      await expect.poll(() => view.evaluate(async () => {
+        const { getCurrentWindow } = await import('/node_modules/@tauri-apps/api/window.js');
+        return getCurrentWindow().isFullscreen();
+      })).toBe(true);
+    }
+    await expect(output).toHaveText(savedPosition);
+    await expect.poll(() => story.locator('.cw-stage').evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.x === 0 && box.y === 0 && Math.abs(box.width - innerWidth) < 1 && Math.abs(box.height - innerHeight) < 1;
+    })).toBe(true);
+    await view.keyboard.press('ArrowRight');
+    await expect(output).not.toHaveText(savedPosition);
+    await view.keyboard.press('ArrowLeft');
+    await expect(output).toHaveText(savedPosition);
+    await view.keyboard.press('Space');
+    await expect(story.locator('.cw-play')).toContainText(isTurkish ? 'Duraklat' : 'Pause');
+    await view.keyboard.press('Space');
+    await expect(story.locator('.cw-play')).toContainText(isTurkish ? 'Oynat' : 'Play');
+    await view.keyboard.press('Escape');
+    await expect.poll(fullscreen).toBe(false);
+    await expect(output).toHaveText(savedPosition);
+    await story.locator('.cw-stage').dblclick();
+    await expect.poll(fullscreen).toBe(true);
+    await toggle.click();
+    await expect.poll(fullscreen).toBe(false);
+    await expect(output).toHaveText(savedPosition);
+  }
+  await checkPresentation(page, 'en', true);
   await page.getByRole('button', { name: 'Save slide' }).click();
   await expect(page.locator('.cw-saved')).toContainText('.png');
   await page.getByRole('button', { name: 'Export HTML' }).click();
@@ -208,6 +250,7 @@ try {
     if (slideCount > 1) {
       await doc.locator('#next').click();
       await expect(doc.locator('output')).toContainText('2 /');
+      await checkPresentation(doc, lang);
       await doc.keyboard.press('ArrowLeft');
       await expect(doc.locator('output')).toContainText('1 /');
     }
@@ -288,6 +331,7 @@ try {
   await page.getByRole('button', { name: 'Wrapped oluştur' }).click();
   await page.getByRole('button', { name: 'Sohbet balonları', exact: true }).click();
   await expect(page.locator('.cw-stage')).toContainText('2 sohbet');
+  await checkPresentation(page, 'tr', true);
   await page.getByRole('button', { name: 'HTML olarak kaydet' }).click();
   await expect(page.locator('.cw-saved')).toContainText('.html');
   const turkish = await verifyHtml('tr', 'portrait', 5);
@@ -297,7 +341,7 @@ try {
   await video('tr', 720, 1280);
   expect(errors).toEqual([]);
   console.log(
-    'PASS native menu/sidebar, periods, anonymous story, folder switches during scan, playback and recording, PNG, Turkish + English offline HTML, decoded portrait + landscape WebM.',
+    'PASS native menu/sidebar, periods, anonymous story, folder switches during scan, fullscreen controls, playback and recording, PNG, Turkish + English offline HTML, decoded portrait + landscape WebM.',
   );
 } catch (e) {
   console.error(stderr.slice(-1200));

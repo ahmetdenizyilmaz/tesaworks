@@ -1,5 +1,7 @@
 import player from './player.html?raw';
 import motion from './motion.css?raw';
+import presentation from './presentation.js?raw';
+import presentationStyles from './presentation.css?raw';
 import { slideLayers, slideSvg } from './artwork';
 import type { Story } from './story';
 
@@ -9,6 +11,9 @@ export function storyHtml(story: Story) {
     .map((_, i) => '<section ' + (i ? 'hidden' : '') + '>' + slideSvg(story, i) + '</section>')
     .join('');
   const slots: Record<string, string> = {
+    PRESENTATION: presentation, STYLES: presentationStyles,
+    ENTER: tr ? 'Tam ekran' : 'Full screen', EXIT: tr ? 'Tam ekrandan çık' : 'Exit full screen',
+    UNAVAILABLE: tr ? 'Bu pencerede tam ekran kullanılamıyor.' : 'Full screen is unavailable in this window.',
     LANG: story.lang, SLIDES: pages, MOTION: motion, REPLAY: tr ? 'Tekrar oynat' : 'Replay', PREV: tr ? 'Önceki' : 'Previous',
     NEXT: tr ? 'Sonraki' : 'Next', PLAY: tr ? 'Oynat' : 'Play', PAUSE: tr ? 'Duraklat' : 'Pause',
   };

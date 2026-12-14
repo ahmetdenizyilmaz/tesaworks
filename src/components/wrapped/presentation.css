@@ -1,0 +1,90 @@
+.cw-story .cw-fullscreen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cw-story:not(:fullscreen) .cw-shrink,
+.cw-story:fullscreen .cw-expand {
+  display: none;
+}
+.cw-story:fullscreen {
+  display: block;
+  background: #080b10;
+  overflow: hidden;
+  outline: none;
+  color: #f8fafc;
+}
+.cw-story:fullscreen .cw-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border-radius: 0;
+}
+.cw-story:fullscreen .cw-stage svg {
+  width: 100%;
+  height: 100%;
+}
+.cw-story:fullscreen .cw-segments,
+.cw-story:fullscreen .cw-player {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+}
+.cw-story:fullscreen .cw-segments {
+  inset: 0 0 auto;
+  padding: 0 10px;
+  background: linear-gradient(#0006, transparent);
+}
+.cw-story:fullscreen .cw-segments span {
+  background: #ffffff59;
+}
+.cw-story:fullscreen .cw-segments span::before {
+  background: white;
+}
+.cw-story:fullscreen .cw-player {
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 16px);
+  margin: 0;
+  padding: 6px;
+  border: 1px solid #ffffff30;
+  border-radius: 15px;
+  background: #121720ee;
+  box-shadow: 0 4px 24px #0004;
+  font: 500 14px/1.4 "Segoe UI", system-ui, sans-serif;
+  gap: 4px;
+}
+.cw-story:fullscreen .cw-player button {
+  background: transparent;
+  border: 1px solid transparent;
+  color: inherit;
+  border-radius: 9px;
+  padding: 8px 10px;
+  min-height: 38px;
+}
+.cw-story:fullscreen .cw-player button:is(:hover, :focus-visible):enabled {
+  background: #ffffff24;
+  border-color: #ffffff50;
+}
+.cw-story:fullscreen .cw-player output {
+  color: #d2dbe8;
+  padding-inline: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.cw-story:fullscreen[data-idle] {
+  cursor: none;
+}
+.cw-story:fullscreen[data-idle] :is(.cw-segments, .cw-player) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cw-story:fullscreen :is(.cw-segments, .cw-player) {
+    transition: opacity .2s;
+  }
+}

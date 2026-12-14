@@ -6,9 +6,10 @@
   <title>Agentic Coding Wrapped</title>
   <style>
     @@MOTION@@
+    @@STYLES@@
     * {box-sizing:border-box}
     body {margin:0;background:#091218;color:#f2f5ef;font:16px "Segoe UI",system-ui,sans-serif;height:100vh;height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto}
-    main,section,svg {width:100%;height:100%;display:block}
+    main,section,section svg {width:100%;height:100%;display:block}
     section[hidden] {display:none}
     main {min-height:0;position:relative}
     #chapters {position:absolute;top:0;left:0;width:100%;display:flex;gap:4px;padding:0 8px}
@@ -22,15 +23,23 @@
     button:disabled {opacity:.4}
   </style>
 </head>
-<body>
-  <main>@@SLIDES@@<div id="chapters"></div></main>
-  <nav>
-    <button id="prev">@@PREV@@</button>
-    <button id="play" data-play="@@PLAY@@" data-replay="@@REPLAY@@" data-pause="@@PAUSE@@">@@PLAY@@</button>
+<body class="cw-story" tabindex="-1" aria-label="Agentic Coding Wrapped">
+  <main class="cw-stage">@@SLIDES@@<div id="chapters" class="cw-segments"></div></main>
+  <nav class="cw-player">
+    <button id="prev" class="cw-prev">@@PREV@@</button>
+    <button id="play" class="cw-play" data-play="@@PLAY@@" data-replay="@@REPLAY@@" data-pause="@@PAUSE@@">@@PLAY@@</button>
     <output aria-live="polite"></output>
-    <button id="next">@@NEXT@@</button>
+    <button id="next" class="cw-next">@@NEXT@@</button>
+    <button class="cw-fullscreen" data-enter="@@ENTER@@" data-exit="@@EXIT@@">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path class="cw-expand" d="M8 3H3V8M16 3H21V8M3 16V21H8M16 21H21V16"/>
+        <path class="cw-shrink" d="M3 8H8V3M16 3V8H21M8 21V16H3M16 21V16H21"/>
+      </svg>
+    </button>
   </nav>
-  <script>
+  <p class="cw-fullscreen-error" role="alert" hidden>@@UNAVAILABLE@@</p>
+  <script type="module">
+    @@PRESENTATION@@
     const pages = Array.from(document.querySelectorAll('main section'));
     const play = document.querySelector('#play');
     const prev = document.querySelector('#prev');
@@ -71,10 +80,7 @@
       timer = setInterval(() => show(index + 1), 6000);
       progress();
     };
-    document.addEventListener('keydown', e => {
-      if (e.key === 'ArrowRight') next.click();
-      if (e.key === 'ArrowLeft') prev.click();
-    });
+    installPresentation(document.body);
     show(0);
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) play.click();
   </script>

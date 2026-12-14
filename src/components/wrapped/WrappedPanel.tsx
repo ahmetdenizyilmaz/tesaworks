@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { wrappedSession } from './session';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile, writeTextFile } from '@tauri-apps/plugin-fs';
-import { ArrowLeft, ArrowRight, Download, Film, Play, Pause, SlidersHorizontal, ImageDown, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Download, Film, Play, Pause, SlidersHorizontal, ImageDown, RotateCcw, Maximize, Minimize } from 'lucide-react';
 import {
   benchmarkPreview,
   dateRange,
@@ -18,6 +18,7 @@ import {
   type Section,
 } from './story';
 import { slideSvg } from './artwork';
+import { installPresentation } from './presentation.js';
 import { storyHtml, storyVideo, storyImage, videoMime } from './export';
 import './wrapped.css';
 
@@ -28,6 +29,10 @@ export default function WrappedPanel({ instanceId }: { instanceId: string }) {
   // Only the clock belongs to this view. Returning to the folder pauses at the
   // same slide, even if a background job finished while the view was away.
   const [playing, setPlaying] = useState(false);
+  const player = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (story && player.current) return installPresentation(player.current);
+  }, [story]);
   const tr = (en: string, turkish: string) => (lang === 'en' ? en : turkish);
   const artwork = useMemo(() => story ? { __html: slideSvg(story, index) } : undefined, [story, index]);
   useEffect(() => {
@@ -298,12 +303,7 @@ export default function WrappedPanel({ instanceId }: { instanceId: string }) {
         ) : (
           <>
             <div className={'cw-story ' + (aspect === '9:16' ? 'portrait' : '')}
-              onKeyDown={e => {
-                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                  e.preventDefault();
-                  seek(index + (e.key === 'ArrowRight' ? 1 : -1));
-                }
-              }}>
+              ref={player} tabIndex={-1} aria-label="Agentic Coding Wrapped">
               <div className="cw-segments" aria-label={tr('Chapters', 'Bölümler')}>
                 {story.slides.map((slide, i) => (
                   <button key={slide.id} type="button" title={slide.title} aria-label={slide.title}
@@ -315,18 +315,26 @@ export default function WrappedPanel({ instanceId }: { instanceId: string }) {
                 aria-label={story.slides[index].title + ' · ' + story.slides[index].value}
                 dangerouslySetInnerHTML={artwork} />
               <div className="cw-player">
-                <button aria-label={tr('Previous slide', 'Önceki slayt')} disabled={!index} onClick={() => seek(index - 1)}>
+                <button className="cw-prev" aria-label={tr('Previous slide', 'Önceki slayt')} disabled={!index} onClick={() => seek(index - 1)}>
                   <ArrowLeft size={16} />
                 </button>
-                <button disabled={story.slides.length < 2} onClick={play}>
+                <button className="cw-play" disabled={story.slides.length < 2} onClick={play}>
                   {playing ? <Pause size={15} /> : last ? <RotateCcw size={15} /> : <Play size={15} />}
                   {playing ? tr('Pause', 'Duraklat') : last ? tr('Replay', 'Tekrar oynat') : tr('Play', 'Oynat')}
                 </button>
                 <output>{index + 1} / {story.slides.length}</output>
-                <button aria-label={tr('Next slide', 'Sonraki slayt')} disabled={!!last} onClick={() => seek(index + 1)}>
+                <button className="cw-next" aria-label={tr('Next slide', 'Sonraki slayt')} disabled={!!last} onClick={() => seek(index + 1)}>
                   <ArrowRight size={16} />
                 </button>
+                <button type="button" className="cw-fullscreen"
+                  data-enter={tr('Full screen', 'Tam ekran')} data-exit={tr('Exit full screen', 'Tam ekrandan çık')}>
+                  <Maximize size={16} className="cw-expand" />
+                  <Minimize size={16} className="cw-shrink" />
+                </button>
               </div>
+              <p className="cw-fullscreen-error" role="alert" hidden>
+                {tr('Full screen is unavailable in this window.', 'Bu pencerede tam ekran kullanılamıyor.')}
+              </p>
             </div>
             <div className="cw-exports">
               <button disabled={!!busy} onClick={() => void exportStory('image')}>

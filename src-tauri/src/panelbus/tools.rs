@@ -73,7 +73,9 @@ pub fn definitions(app: &AppHandle) -> Vec<Value> {
             }
         }),
     ];
-    definitions.extend(crate::board::tools(&crate::board::live_tags(app).unwrap_or_default()));
+    if let Ok(tags) = crate::board::live_tags(app) {
+        definitions.extend(crate::board::tools(&tags));
+    }
     definitions
 }
 

@@ -21,7 +21,7 @@ try {
   const main = await rects(page);
   expect((await rects(child)).filter(r => r.visible)).toHaveLength(2);
   await child.locator('.detached-tab:has-text("Lichess")').click();
-  await expect.poll(() => child.locator('.browser-panel').boundingBox().then(r => r.width)).toBeGreaterThan(700);
+  await expect.poll(() => child.locator('.browser-panel').filter({ hasText: 'Lichess' }).boundingBox().then(r => r.width)).toBeGreaterThan(700);
   const lichess = await page.evaluate(() => window.lichess);
   // Focus, resizing and maximize are local to the child window.
   const gutter = await child.locator('.mosaic-gutter-x').boundingBox();
@@ -30,9 +30,9 @@ try {
   await child.mouse.move(area.x + area.width * .6, gutter.y + 50, { steps: 10 }); await child.mouse.up();
   await child.locator('.detached-tab:has-text("Timer")').click();
   await child.locator('.detached-tab:has-text("Lichess")').click();
-  await expect.poll(() => child.locator('.browser-panel').boundingBox().then(r => r.width)).toBeGreaterThan(640);
-  await expect.poll(() => child.locator('.browser-panel').boundingBox().then(r => r.width)).toBeLessThan(680);
-  await child.getByTitle('Maximize panel', { exact: true }).click();
+  await expect.poll(() => child.locator('.browser-panel').filter({ hasText: 'Lichess' }).boundingBox().then(r => r.width)).toBeGreaterThan(640);
+  await expect.poll(() => child.locator('.browser-panel').filter({ hasText: 'Lichess' }).boundingBox().then(r => r.width)).toBeLessThan(680);
+  await child.locator('.browser-panel').filter({ hasText: 'Lichess' }).getByTitle('Maximize panel', { exact: true }).click();
   await expect.poll(() => rects(child).then(rs => rs.filter(r => r.visible).length)).toBe(1);
   await child.getByTitle('Restore panel size', { exact: true }).click();
   await expect.poll(() => rects(child).then(rs => rs.filter(r => r.visible).length)).toBe(2);
@@ -52,7 +52,7 @@ try {
   expect((await rects(child)).filter(r => r.visible)).toHaveLength(5);
   const childLabel = await child.locator('html').getAttribute('data-workspace-window');
   await page.evaluate(label => { window.dropTarget = { label, x: 1500, y: 300 }; }, childLabel);
-  const header = await child.locator('.browser-title').boundingBox();
+  const header = await child.locator('.browser-title').filter({ hasText: 'Lichess' }).boundingBox();
   await child.mouse.move(header.x + 30, header.y + 10); await child.mouse.down();
   await child.mouse.move(1050, 400, { steps: 12 });
   await expect(child.locator('[data-preview-panel-id]')).toHaveCount(5);

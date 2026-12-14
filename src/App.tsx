@@ -3,6 +3,7 @@ import { homeDir } from '@tauri-apps/api/path';
 import { useSystemMonitor } from './hooks/useSystemMonitor';
 import { useUsagePolling } from './hooks/useUsagePolling';
 import { useAutoSave } from './hooks/useAutoSave';
+import { useStorageStatus } from './store/storageStatus';
 import { useWorkerActivity } from './hooks/useWorkerActivity';
 import { usePanelHibernation } from './hooks/usePanelHibernation';
 import { useFileDrop } from './hooks/useFileDrop';
@@ -14,6 +15,7 @@ const OfficeView = lazy(() =>
 import { TabBar } from './components/tabs/TabBar';
 import { MosaicLayout } from './components/layout/MosaicLayout';
 import { Sidebar } from './components/layout/Sidebar';
+import { useBoardStatus } from './components/board/useBoard';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SplashScreen } from './components/SplashScreen';
@@ -49,8 +51,10 @@ export default function App() {
   useSystemMonitor();
   useUsagePolling();
   useAutoSave();
+  const storageErrors = useStorageStatus();
   useWorkerActivity();
   usePanelHibernation();
+  const boardStatus = useBoardStatus();
 
   const [showSplash, setShowSplash] = useState(() => !sessionStorage.getItem('splash-shown'));
   // Stable identity — an inline closure would reset SplashScreen's timers on every App render
@@ -231,7 +235,14 @@ export default function App() {
     <ErrorBoundary>
       {showSplash && <SplashScreen onComplete={hideSplash} />}
       <div className="app" style={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh', overflow: 'hidden' }}>
+        {Object.values(storageErrors).some(Boolean) && (
+          <div role="alert" style={{ padding: '6px 12px', color: '#fff1d6', background: '#602b1b', flexShrink: 0 }}>
+            {Object.values(storageErrors).filter(Boolean).join(' ')}{' '}
+            {storageErrors.workspace && <button onClick={() => setShowSaveLoad('save')}>Save workspace as…</button>}
+          </div>
+        )}
         <MenuBar
+          boardEnabled={boardStatus?.enabled}
           onNewInstance={openNewSessionWizard}
           onQuickInstance={handleNewInstance}
           onNewLlmChat={() => setShowNewLlm('openai')}
@@ -266,7 +277,7 @@ export default function App() {
         <div style={{ gridArea: '1 / 1', display: 'flex', flexDirection: 'column', minHeight: 0, opacity: viewMode === 'panels' ? 1 : 0, pointerEvents: viewMode === 'panels' ? undefined : 'none' }} aria-hidden={viewMode !== 'panels'} inert={viewMode !== 'panels'}>
             <TabBar />
             <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-              <Sidebar onOpenWrapped={() => openWidget('wrapped')} />
+              <Sidebar boardStatus={boardStatus} onOpenWrapped={() => openWidget('wrapped')} />
               <div style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
                 <MosaicLayout />
               </div>

@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Fastsh validation</title></head>
+  <body>
+    <main id="root"></main>
+    <script type="module">
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { invoke } from '@tauri-apps/api/core';
+      import { SettingsDialog } from '/src/components/dialogs/SettingsDialog.tsx';
+      import '/src/styles/global.css';
+      window.invokeFixture = invoke;
+      createRoot(document.getElementById('root')).render(React.createElement(SettingsDialog, { isOpen: true, onClose: () => {} }));
+    </script>
+  </body>
+</html>

@@ -5,7 +5,7 @@ import {
   canAddPanel,
   notifyPanelLimit,
 } from "../store/layoutStore";
-import { useGroupStore } from "../store/groupStore";
+import { getPanelLocations } from "../store/groupStore";
 import { useSettingsStore } from "../store/settingsStore";
 import { useCodexStore } from "../store/codexStore";
 import { ensureCodex } from "./codexBridge";
@@ -14,13 +14,11 @@ import { clearTerminalState } from "../components/terminal/XTermView";
 import type { CodexConfig } from "../types/codex";
 import { applyForkToInstance } from "./forkActions";
 import { panelDestination, placePanel } from './panelPlacement';
-import { focusDetachedPanel } from './workspaceWindows';
+import { focusShortcutPanel } from './panelShortcuts';
 import { removePanelsFromWorkspace } from '../store/groupStore';
 
 export function findCodexPanel(threadId: string): string | undefined {
-  const live = new Set(useLayoutStore.getState().tabOrder);
-  for (const g of useGroupStore.getState().groups.values())
-    for (const id of g.childIds) live.add(id);
+  const live = getPanelLocations();
   return [...useInstanceStore.getState().instances.values()].find(
     (i) =>
       live.has(i.id) &&
@@ -29,24 +27,7 @@ export function findCodexPanel(threadId: string): string | undefined {
   )?.id;
 }
 export function focusCodexPanel(id: string): void {
-  if (focusDetachedPanel(id)) return;
-  if (!useLayoutStore.getState().tabOrder.includes(id)) {
-    const store = useGroupStore.getState();
-    store.jumpToLevel(null);
-    store.clearTransition();
-    const chain: string[] = [];
-    let group = [...store.groups.values()].find((g) => g.childIds.includes(id));
-    while (group && !chain.includes(group.id)) {
-      chain.unshift(group.id);
-      group = group.parentId ? store.groups.get(group.parentId) : undefined;
-    }
-    for (const groupId of chain) {
-      useGroupStore.getState().enterGroup(groupId);
-      useGroupStore.getState().commitEnterGroup();
-    }
-  }
-  useLayoutStore.getState().setActiveTab(id);
-  useLayoutStore.getState().setFocused(id);
+  focusShortcutPanel(id);
 }
 export async function openCodexSession(
   config: CodexConfig,

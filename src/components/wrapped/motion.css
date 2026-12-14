@@ -1,0 +1,21 @@
+@media (prefers-reduced-motion: no-preference) {
+  .cw-art {
+    animation: wrapped-arrival 6s both;
+  }
+  .cw-copy {
+    animation: wrapped-reveal .72s cubic-bezier(.16,1,.3,1) both;
+  }
+}
+@keyframes wrapped-arrival {
+  0% { transform: rotate(-14deg) scale(.72); animation-timing-function: cubic-bezier(.16,1,.3,1); }
+  12% { transform: rotate(0deg) scale(1); animation-timing-function: linear; }
+  100% { transform: scale(1.023); }
+}
+@keyframes wrapped-reveal {
+  from { opacity: 0; transform: translateY(48px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes wrapped-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}

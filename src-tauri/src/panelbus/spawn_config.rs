@@ -19,7 +19,7 @@ use crate::db::Database;
 /// Write the merged config (the user's enabled servers from McpManager, plus
 /// this panel's bus endpoint) and return its path. `None` when there is
 /// nothing to declare.
-pub fn write_for_panel(app: &AppHandle, panel_id: &str) -> Option<String> {
+pub fn write_for_panel(app: &AppHandle, panel_id: &str, cwd: &str, full_access: bool) -> Option<String> {
     let mut servers = app
         .try_state::<Database>()
         .and_then(|db| match crate::mcp::config::enabled_servers_json(&db) {
@@ -32,6 +32,12 @@ pub fn write_for_panel(app: &AppHandle, panel_id: &str) -> Option<String> {
         .unwrap_or_default();
 
     if let Some(bus) = app.try_state::<PanelBus>() {
+        if let Some(url) = crate::fastsh::register(app, panel_id, cwd, crate::fastsh::Provider::Claude,
+            full_access && !servers.contains_key("fastsh") && !servers.contains_key("tesaworks-fastsh")) {
+            servers.insert("tesaworks-fastsh".into(), json!({
+                "type":"http","url":url,"headers":{"Authorization":format!("Bearer {}",bus.token_for(panel_id))}
+            }));
+        }
         if let (true, Some(port)) = (bus.is_enabled(), bus.port) {
             servers.insert(
                 SERVER_NAME.to_string(),

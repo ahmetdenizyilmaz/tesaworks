@@ -24,7 +24,7 @@ try {
   await expect(child.locator('.detached-tab')).toHaveCount(2);
   await expect.poll(() => page.evaluate(() => window.views[window.lichess]?.label)).toMatch(/^workspace-/);
   // Host dialogs must open in the child document and hide its native website.
-  await child.locator('.browser-panel').getByRole('button', { name: 'Move to group', exact: true }).click();
+  await child.locator('.browser-panel').filter({ hasText: 'Lichess' }).getByRole('button', { name: 'Move to group', exact: true }).click();
   await expect(child.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await child.keyboard.press('Escape');
@@ -38,7 +38,7 @@ try {
     window.creation.replaceWizard(wizard, (destination, replacingId) => window.creation.createPluginPanel('notepad', destination, replacingId));
   });
   await expect(child.locator('.detached-tab')).toHaveCount(3);
-  await expect(child.locator('.detached-tab').filter({ hasText: 'Notepad' })).toBeVisible();
+  await expect(child.locator('.detached-tab').filter({ hasText: 'Notes' })).toBeVisible();
   await expect(page.locator('.tab-item')).toHaveCount(1);
   // A second detached window accepts transfers and returns a live browser.
   const secondPromise = page.waitForEvent('popup');

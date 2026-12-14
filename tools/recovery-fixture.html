@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<body>
+<div id="root"></div>
+<script type="module">
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+  import { emit } from '@tauri-apps/api/event';
+  mockWindows('main');
+  window.calls = [];
+  mockIPC(async (cmd, args) => {
+    window.calls.push({ cmd, args });
+    return window.command?.(cmd, args) ?? null;
+  }, { shouldMockEvents: true });
+  window.emit = emit;
+  // Use the same Vite module identities as the mounted components, including
+  // the dev server's cache-busting suffixes after a source edit.
+  window.load = {
+    mosaic: () => import('/src/components/layout/MosaicLayout.tsx'),
+    layout: () => import('/src/store/layoutStore.ts'),
+    groups: () => import('/src/store/groupStore.ts'),
+    instances: () => import('/src/store/instanceStore.ts'),
+    chats: () => import('/src/store/llmChatStore.ts'),
+    sessions: () => import('/src/lib/openSession.ts'),
+    codex: () => import('/src/lib/codexSessions.ts'),
+    workspace: () => import('/src/lib/workspaceSerializer.ts'),
+    office: () => import('/src/store/officeGameStore.ts'),
+    storage: () => import('/src/lib/officeStorage.ts'),
+    activity: () => import('/src/hooks/useWorkerActivity.ts'),
+    autoSave: () => import('/src/hooks/useAutoSave.ts'),
+    preferences: () => import('/src/store/settingsStore.ts'),
+    board: () => import('/src/components/board/BoardView.tsx'),
+    settings: () => import('/src/components/dialogs/SettingsDialog.tsx'),
+  };
+  window.el = React.createElement;
+  window.root = createRoot(document.getElementById('root'));
+</script>
+</body>
+</html>

@@ -78,20 +78,64 @@ export function TagEditor({
 export function BoardSettings() {
   const { board, error, refresh } = useBoard();
   const [editing, setEditing] = useState<number | 'new' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  async function setEnabled(enabled: boolean) {
+    setSaving(true);
+    setSaveError('');
+    try {
+      await invoke('board_set_enabled', { enabled });
+      setEditing(null);
+      await refresh();
+    } catch (e) {
+      setSaveError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <section className="board-settings">
-      <h3>Agent Board tabs</h3>
-      <p>Agents use the tab name as a tag. The description tells them which files belong here.</p>
-      {error && (
+      <label className="board-switch">
+        <span>Enable Agent Board</span>
+        <input type="checkbox" role="switch" checked={board?.enabled ?? false} disabled={!board || saving}
+          onChange={e => void setEnabled(e.target.checked)} />
+      </label>
+      <p>Let connected agents post files and show an unread count on the sidebar. Turning this off keeps your tabs and files. Some agents need to reconnect to discover the tools after you turn it back on.</p>
+      {(error || saveError) && (
         <p role="alert">
-          {error} <button onClick={refresh}>Retry</button>
+          {saveError || error} <button onClick={() => { setSaveError(''); void refresh(); }}>Refresh</button>
         </p>
       )}
-      {board?.tags.map((tag) => (
-        <div className="board-setting-row" key={tag.id}>
-          {editing === tag.id ? (
+      {board?.enabled && (
+        <>
+          <h3>Agent Board tabs</h3>
+          <p>Agents use the tab name as a tag. The description tells them which files belong here.</p>
+          {board.tags.map((tag) => (
+            <div className="board-setting-row" key={tag.id}>
+              {editing === tag.id ? (
+                <TagEditor
+                  tag={tag}
+                  onCancel={() => setEditing(null)}
+                  onSaved={() => {
+                    setEditing(null);
+                    void refresh();
+                  }}
+                />
+              ) : (
+                <>
+                  <div>
+                    <strong>{tag.name}</strong>
+                    <p>{tag.description}</p>
+                  </div>
+                  <button aria-label={'Edit ' + tag.name} onClick={() => setEditing(tag.id)}>
+                    <Pencil size={15} />
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+          {editing === 'new' ? (
             <TagEditor
-              tag={tag}
               onCancel={() => setEditing(null)}
               onSaved={() => {
                 setEditing(null);
@@ -99,30 +143,11 @@ export function BoardSettings() {
               }}
             />
           ) : (
-            <>
-              <div>
-                <strong>{tag.name}</strong>
-                <p>{tag.description}</p>
-              </div>
-              <button aria-label={'Edit ' + tag.name} onClick={() => setEditing(tag.id)}>
-                <Pencil size={15} />
-              </button>
-            </>
+            <button className="btn btn-secondary" onClick={() => setEditing('new')}>
+              <Plus size={15} /> Add tab
+            </button>
           )}
-        </div>
-      ))}
-      {editing === 'new' ? (
-        <TagEditor
-          onCancel={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            void refresh();
-          }}
-        />
-      ) : (
-        <button className="btn btn-secondary" onClick={() => setEditing('new')}>
-          <Plus size={15} /> Add tab
-        </button>
+        </>
       )}
     </section>
   );

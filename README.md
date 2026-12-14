@@ -108,15 +108,36 @@ agents, credentials, model discovery, permissions, and session storage.
   and message them (delegate, ask a peer, hand off a result), fire-and-forget or awaiting a reply.
 - **Agentic Coding Wrapped** opens as a panel from the sidebar or beside **Help**. Choose a
   rolling month, quarter, six months, year, or custom dates. Pick English or Turkish, a landscape
-  or portrait layout, and the statistics to include under **Advanced**. Export an offline HTML
-  story or a silent WebM video. The collector uses Python 3.11+ and local Claude Code, Codex,
+  or portrait layout, and the chapters to include under **Advanced**. Play the animated story,
+  jump between chapters, or save the highlights card as a PNG. Switching folders pauses playback
+  at the current slide while scans and exports continue. Closing the panel clears its report.
+  Export the full story as offline HTML or a silent WebM video. The collector uses Python 3.11+
+  and local Claude Code, Codex,
   and Antigravity CLI histories. The handoff graph reads TesaWorks activity. Chat labels in
   the story are anonymous numbers. Estimated API value uses the bundled rate snapshot.
+  Under **Advanced**, **Estimate my token usage percentile** adds an estimated percentage
+  to the token slide and its exports.
+  It uses the [Jellyfish Q1 2026 study](https://jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/)
+  of 12,000 developers at 200 companies. The study reported about 51 million tokens per
+  month at the median and 380 million at the 90th percentile. Wrapped divides the sum
+  of input, output, cache reads and cache writes by every calendar day in the selected
+  range, including both endpoints and idle days. Today counts as one day even if it is
+  still in progress. For example, 400 million tokens over 40 days and 100 million over
+  10 days both average 10 million per day. Wrapped divides the two study benchmarks by
+  30, fits a log-normal distribution and estimates the percentage at or above your
+  unrounded daily average. The estimate is especially uncertain for very high or low usage
+  and short periods. The daily rate remains visible with comparisons disabled. Wrapped
+  omits the percentile for incomplete scans or missing token usage. All calculations run locally.
+- **Resizable sidebar** — drag the right edge of an open sidebar view to resize it.
+  The width is shared across views and saved on this device. Double-click the edge to reset it.
 - **Agent Board** collects local Markdown, TXT and PDF files posted by MCP-connected panels.
   Open **View → Agent Board** for guides (`Doc`), requests that need your input (`Open`), and manual
   tests (`Test`). Filter by session, preview Markdown, or mark an item done. Add a tag with **+**
   or edit its posting guidelines in **Settings → Agent Board**. Agents discover current tags with
-  `list_board_tags` and publish an existing file with `post_to_board`.
+  `list_board_tags` and publish an existing file with `post_to_board`. The sidebar icon shows the
+  unread count. Click it to jump to a new post. Only entries you see on the active board clear
+  from the count. Agent Board is on by default. Switch it off in **Settings → Agent Board** to
+  hide it and block agent posts while keeping your files, tabs, and unread items.
 - **Encrypted LAN subgroups** — pair two TesaWorks computers on the same private subnet and use each
   computer's existing Claude and Codex panels as a persistent remote group. No internet relay is involved.
 - **`cgui` command-line launcher** — run `cgui` in any directory to open a new tab rooted there,
@@ -133,6 +154,10 @@ agents, credentials, model discovery, permissions, and session storage.
 - **Cloud and local models** — configure API keys and local server addresses in **Settings → LLM Providers**.
   Discover models from OpenRouter, Ollama, and LM Studio.
 - **MCP server manager** — add and toggle MCP servers for coding-agent panels.
+- **Fastsh on Windows** shares one command runner across full-access agent panels.
+  Open **Settings → Performance** to turn it off, change the tool preference, see
+  command counts, benchmark against Windows PowerShell or check for updates.
+  [Setup, permissions and troubleshooting](docs/fastsh.md).
 - **Permission controls** — see coding-agent questions and approvals in the app and configure
   per-panel permissions, with separate Claude and Codex defaults.
 - **Usage dashboard, workspaces & plugins** — `ccusage`-style daily/monthly/session/model token

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import ReactMarkdown from 'react-markdown';
@@ -14,7 +14,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { TagEditor } from './BoardTags';
-import { useBoard, type BoardEntry } from './useBoard';
+import { OPEN_UNREAD, useBoard, type BoardEntry } from './useBoard';
 import './board.css';
 
 function Preview({ entry, close, open }: { entry: BoardEntry; close: () => void; open: () => void }) {
@@ -86,7 +86,7 @@ function Preview({ entry, close, open }: { entry: BoardEntry; close: () => void;
   );
 }
 
-export default function BoardView() {
+export default function BoardView({ active = true }: { active?: boolean }) {
   const { board, error, refresh } = useBoard();
   const [tagId, setTagId] = useState<number | null>(null),
     [adding, setAdding] = useState(false);
@@ -95,7 +95,46 @@ export default function BoardView() {
   const [preview, setPreview] = useState<BoardEntry | null>(null),
     [actionError, setActionError] = useState('');
   const [pending, setPending] = useState<number[]>([]);
+  const rows = useRef<HTMLDivElement>(null);
+  const [revealId, setRevealId] = useState<number | null>(null);
+  const unreadByTag = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const entry of board?.entries ?? []) {
+      if (entry.unread) counts.set(entry.tagId, (counts.get(entry.tagId) ?? 0) + 1);
+    }
+    return counts;
+  }, [board]);
   const tag = board?.tags.find((t) => t.id === tagId) ?? board?.tags[0];
+  const opened = useRef(false);
+  useEffect(() => {
+    const reveal = () => {
+      const latest = board?.entries.find(entry => entry.unread);
+      if (!latest || adding) return;
+      setPreview(null);
+      setActionError('');
+      setSession(current => current === latest.sessionKey ? current : '');
+      if (latest.done) setOpenOnly(false);
+      setTagId(latest.tagId);
+      setRevealId(latest.id);
+    };
+    window.addEventListener(OPEN_UNREAD, reveal);
+    return () => window.removeEventListener(OPEN_UNREAD, reveal);
+  }, [board, adding]);
+  useEffect(() => {
+    if (!active || !board?.enabled) {
+      opened.current = false;
+      return;
+    }
+    if (opened.current) return;
+    opened.current = true;
+    // Open on the latest unread tag without changing tabs under the user
+    // when an agent posts or the currently visible entries become read.
+    if (!session && !preview && !adding) {
+      const latest = board.entries.find(e => e.unread && (!openOnly || !e.done));
+      setTagId(current => latest?.tagId ?? current ?? board.tags[0]?.id ?? null);
+      if (latest) setRevealId(latest.id);
+    }
+  }, [active, board, session, preview, adding, openOnly]);
   const sessions = useMemo(() => {
     const names = new Map<string, string>();
     for (const e of board?.entries ?? [])
@@ -113,6 +152,55 @@ export default function BoardView() {
     (e) => (!session || e.sessionKey === session) && (!openOnly || !e.done),
   );
   const visible = scoped.filter((e) => e.tagId === tag?.id);
+  useEffect(() => {
+    if (!active || revealId === null) return;
+    rows.current?.querySelector(`[data-unread-id="${revealId}"]`)?.scrollIntoView({ block: 'nearest' });
+    setRevealId(null);
+  }, [active, revealId]);
+  useEffect(() => {
+    const list = rows.current;
+    if (!active || !list || !board?.enabled || preview || adding || !tagId || !unreadByTag.has(tagId)) return;
+    const doc = list.ownerDocument;
+    let disposed = false;
+    const modal = '.dialog-overlay, [aria-modal="true"], dialog[open]';
+    const hidden = () => doc.hidden || !!list.closest('[inert], [aria-hidden="true"]')
+      || Array.from(doc.querySelectorAll(modal)).some(el => !el.contains(list) && el.getClientRects().length > 0);
+    const observer = new IntersectionObserver(changes => {
+      if (disposed || rows.current !== list || hidden()) return;
+      // Acknowledge exactly the rows seen, never an entire snapshot. A new
+      // post arriving between render and acknowledgement must stay unread.
+      const ids = changes.filter(c => c.isIntersecting && c.intersectionRatio >= 0.1)
+        .map(c => Number((c.target as HTMLElement).dataset.unreadId));
+      if (ids.length) void invoke('board_mark_seen', { ids }).catch(e => setActionError(String(e)));
+    }, { threshold: 0.1 });
+    // Office View conceals the workspace without changing its geometry.
+    // Recheck intersections when it or a minimized window becomes visible.
+    const observe = () => {
+      observer.disconnect();
+      if (!hidden()) list.querySelectorAll('[data-unread-id]').forEach(row => observer.observe(row));
+    };
+    // Portals and app dialogs can obscure rows without affecting intersections.
+    // Ignore ordinary child mutations (including terminal output).
+    const visibility = new MutationObserver(changes => {
+      for (const change of changes) {
+        if (change.type === 'attributes' || [...change.addedNodes, ...change.removedNodes].some(
+          node => node.nodeType === 1 && ((node as Element).matches(modal) || (node as Element).querySelector(modal))
+        )) { observe(); break; }
+      }
+    });
+    visibility.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'aria-modal'] });
+    for (let parent = list.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
+      visibility.observe(parent, { attributeFilter: ['inert', 'aria-hidden'] });
+    }
+    doc.addEventListener('visibilitychange', observe);
+    observe();
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      visibility.disconnect();
+      doc.removeEventListener('visibilitychange', observe);
+    };
+  }, [active, board, unreadByTag, tagId, openOnly, session, preview, adding]);
   async function open(entry: BoardEntry) {
     setActionError('');
     try {
@@ -132,6 +220,12 @@ export default function BoardView() {
     } finally {
       setPending((ids) => ids.filter((id) => id !== entry.id));
     }
+  }
+  if (board && !board.enabled) {
+    return <section className="agent-board board-empty" aria-label="Agent Board">
+      <strong>Agent Board is off</strong>
+      <p>Enable it in Settings → Agent Board to see your saved files and tabs.</p>
+    </section>;
   }
   return (
     <section className="agent-board" aria-label="Agent Board">
@@ -164,6 +258,8 @@ export default function BoardView() {
             {board?.tags.map((t) => (
               <button
                 key={t.id}
+                aria-label={t.name}
+                title={unreadByTag.has(t.id) ? t.name + ' · ' + unreadByTag.get(t.id) + ' unread' : t.name}
                 aria-pressed={t.id === tag?.id}
                 onClick={() => {
                   setTagId(t.id);
@@ -172,6 +268,7 @@ export default function BoardView() {
                 }}
               >
                 {t.name}
+                {unreadByTag.has(t.id) && <span className="board-tab-count" aria-hidden="true">{unreadByTag.get(t.id)}</span>}
               </button>
             ))}
             <button aria-label="Add board tab" title="Add board tab" onClick={() => setAdding((v) => !v)}>
@@ -189,7 +286,7 @@ export default function BoardView() {
             />
           )}
           {tag && (
-            <details key={tag.id} className="board-info" open>
+            <details key={'guidelines-' + tag.id} className="board-info" open>
               <summary>
                 <ChevronDown size={14} /> Posting guidelines
               </summary>
@@ -214,9 +311,10 @@ export default function BoardView() {
               Open only
             </label>
           </div>
-          <div className="board-rows">
+          <div className="board-rows" ref={rows} key={'rows-' + tag?.id}>
             {visible.map((entry) => (
-              <article key={entry.id} className={'board-row' + (entry.done ? ' is-done' : '')}>
+              <article key={entry.id} data-unread-id={entry.unread ? entry.id : undefined}
+                className={'board-row' + (entry.done ? ' is-done' : '')}>
                 <FileText className="board-file-icon" size={18} />
                 <div className="board-row-main">
                   <button

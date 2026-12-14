@@ -1,14 +1,23 @@
 .menu-bar-btn.wrapped-menu-action {
-  align-self: center;
-  margin-inline: 5px;
-  padding: 2px 11px;
-  border-inline-start: 1px solid var(--border);
-  border-radius: 0;
-  color: var(--accent);
-  font:
-    italic 600 15px Georgia,
-    serif;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: 6px;
+  padding: 0 9px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg-surface));
+  color: color-mix(in srgb, var(--text-primary) 68%, var(--accent));
+  font: 600 12px/1.25 "Segoe UI", system-ui, sans-serif;
   white-space: nowrap;
+}
+.wrapped-menu-action svg {
+  color: var(--accent);
+}
+.menu-bar-btn.wrapped-menu-action:is(:hover, :focus-visible) {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg-surface));
+  border-color: var(--accent);
 }
 .wrapped-side-action {
   display: grid;
@@ -26,7 +35,15 @@
   background: var(--bg-elevated);
 }
 @media (max-width: 700px) {
-  .wrapped-menu-action span {
+  .wrapped-menu-name > span {
     display: none;
+  }
+}
+@media (max-width: 425px) {
+  .wrapped-menu-name {
+    display: none;
+  }
+  .menu-bar-btn.wrapped-menu-action {
+    padding-inline: 4px;
   }
 }

@@ -58,9 +58,12 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({ isOpen, onClose,
       const raw = await invoke<string>('session_load_ady', { path: path as string });
       const adyFile = JSON.parse(raw) as AdyFile | AdyFileV2;
 
+      if (adyFile.settings != null && (typeof adyFile.settings !== 'object' || Array.isArray(adyFile.settings))) {
+        throw new Error('Invalid workspace settings.');
+      }
       if (adyFile.version === 2) {
         deserializeWorkspace(adyFile.workspace);
-      } else {
+      } else if (adyFile.version === 1) {
         // Legacy v1 .ady: convert to the v2 SavedWorkspace shape the
         // serializer knows how to migrate
         const legacy: SavedWorkspace = {
@@ -81,6 +84,8 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({ isOpen, onClose,
             : undefined,
         };
         deserializeWorkspace(legacy);
+      } else {
+        throw new Error('Unsupported workspace file version.');
       }
 
       // Restore settings if present

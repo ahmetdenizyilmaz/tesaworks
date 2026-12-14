@@ -83,6 +83,10 @@ try {
   await viewer.keyboard.up('Control');
   await expect(viewer.locator('.panel-shortcut-badge')).toHaveCount(0);
   expect(await viewer.evaluate(() => window.calls.filter(c => c.command === 'lan_terminal_input'))).toEqual([]);
+  // A shortcut focuses xterm while the new remote input session is still
+  // loading. Input is intentionally disabled until the host confirms it.
+  await expect.poll(() => viewer.evaluate(() => window.terminals.get('host-claude')?.options.disableStdin)).toBe(false);
+  await expect(viewer.locator('[data-fixture-id="host-claude"] .xterm-helper-textarea')).toBeFocused();
   await viewer.keyboard.type('typed directly');
   await expect.poll(() => viewer.evaluate(() => window.calls.filter(c => c.command === 'lan_terminal_input').map(c => c.args.data).join(''))).toBe('typed directly');
   expect(await viewer.evaluate(() => window.calls.filter(c => ['pty_write', 'lan_send_panel'].includes(c.command)))).toEqual([]);

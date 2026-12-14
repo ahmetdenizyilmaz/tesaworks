@@ -1,5 +1,6 @@
 import player from './player.html?raw';
-import { slideSvg } from './artwork';
+import motion from './motion.css?raw';
+import { slideLayers, slideSvg } from './artwork';
 import type { Story } from './story';
 
 export function storyHtml(story: Story) {
@@ -8,7 +9,7 @@ export function storyHtml(story: Story) {
     .map((_, i) => '<section ' + (i ? 'hidden' : '') + '>' + slideSvg(story, i) + '</section>')
     .join('');
   const slots: Record<string, string> = {
-    LANG: story.lang, SLIDES: pages, PREV: tr ? 'Önceki' : 'Previous',
+    LANG: story.lang, SLIDES: pages, MOTION: motion, REPLAY: tr ? 'Tekrar oynat' : 'Replay', PREV: tr ? 'Önceki' : 'Previous',
     NEXT: tr ? 'Sonraki' : 'Next', PLAY: tr ? 'Oynat' : 'Play', PAUSE: tr ? 'Duraklat' : 'Pause',
   };
   return player.replace(/@@([A-Z]+)@@/g, (_, key: string) => slots[key]);
@@ -40,15 +41,31 @@ function imageFrom(svg: string): Promise<HTMLImageElement> {
   });
 }
 
+export async function storyImage(story: Story, index: number): Promise<Blob> {
+  const frame = await imageFrom(slideSvg(story, index));
+  const canvas = document.createElement('canvas');
+  canvas.width = frame.naturalWidth * 2;
+  canvas.height = frame.naturalHeight * 2;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw Error('image_failed');
+  ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('image_failed')), 'image/png'));
+}
+
 export async function storyVideo(
   story: Story,
   signal: AbortSignal,
   onProgress: (fraction: number) => void,
-  seconds = 4,
+  seconds = 6,
 ): Promise<Blob> {
   const mime = videoMime();
   if (!mime) throw Error('video_unavailable');
-  const frames = await Promise.all(story.slides.map((_, i) => imageFrom(slideSvg(story, i))));
+  const frames = await Promise.all(story.slides.map(async (_, i) => {
+    const { svg, frame, art, copy, w, h, cx, cy } = slideLayers(story, i);
+    const images = await Promise.all([frame, art, copy].map(layer => imageFrom(svg(layer))));
+    return { images, w, h, cx, cy };
+  }));
   signal.throwIfAborted();
   const canvas = document.createElement('canvas'),
     wide = story.aspect === '16:9';
@@ -56,8 +73,25 @@ export async function storyVideo(
   canvas.height = wide ? 720 : 1280;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx || !frames.length) throw Error('video_unavailable');
-  const paint = (index: number) => ctx.drawImage(frames[index], 0, 0, canvas.width, canvas.height);
-  paint(0);
+  const paint = (index: number, time: number) => {
+    const { images, w, h, cx, cy } = frames[index];
+    const arrival = Math.min(1, time / .72);
+    const ease = 1 - (1 - arrival) ** 4;
+    const scale = .72 + .28 * ease + .023 * Math.min(1, time / seconds);
+    ctx.save();
+    ctx.scale(canvas.width / w, canvas.height / h);
+    ctx.drawImage(images[0], 0, 0);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((ease - 1) * .25);
+    ctx.scale(scale, scale);
+    ctx.drawImage(images[1], -cx, -cy);
+    ctx.restore();
+    ctx.globalAlpha *= ease;
+    ctx.drawImage(images[2], 0, (1 - ease) * 48);
+    ctx.restore();
+  };
+  paint(0, 0);
   const stream = canvas.captureStream(24);
   try {
     const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 3500000 });
@@ -104,11 +138,11 @@ export async function storyVideo(
           index++;
           started = performance.now();
         }
-        paint(index);
         const phase = (performance.now() - started) / 1000;
+        paint(index, phase);
         if (index > 0 && phase < 0.28) {
           ctx.globalAlpha = 1 - phase / 0.28;
-          paint(index - 1);
+          paint(index - 1, seconds);
           ctx.globalAlpha = 1;
         }
         onProgress((index + Math.min(1, phase / seconds)) / frames.length);

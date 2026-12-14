@@ -34,9 +34,12 @@ export interface Report {
 }
 export type Chart = 'bars' | 'hours' | 'bubbles' | 'flow' | 'mark';
 export interface Slide {
+  id: Section | 'intro' | 'finale';
+  headline: string;
   title: string;
   value: string;
   detail: string;
+  comparison?: { percentile: string; rate: string; source: string };
   chart: Chart;
   rows: { label: string; n: number; display?: string }[];
   edges?: number[][];
@@ -64,8 +67,68 @@ export function dateRange(months: number, today = new Date()) {
     end: isoDay(today),
   };
 }
+// Jellyfish published two approximate monthly token thresholds in Q1 2026.
+// https://jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/
+// Fit a log-normal distribution to the reported median and 90th percentile.
+// All other percentiles are model estimates, especially uncertain in the tails.
+const dailyMedian = 51_000_000 / 30;
+const dailyTopTen = 380_000_000 / 30;
+const normalP90 = 1.2815515655446004;
+const logStdDev = Math.log(dailyTopTen / dailyMedian) / normalP90;
+
+// Use inclusive calendar days, including idle days. The collector's ISO dates
+// parse at UTC midnight, so daylight saving changes cannot affect the divisor.
+export function dailyTokenUsage({ start, end }: Pick<Report, 'start' | 'end'>, total: number) {
+  const days = 1 + (Date.parse(end) - Date.parse(start)) / 86400000;
+  if (!Number.isInteger(days) || days < 1 || !Number.isFinite(total) || total <= 0) return;
+  return { days, average: total / days };
+}
+
+function dailyRate(average: number, lang: Language) {
+  const tr = lang === 'tr';
+  const format = new Intl.NumberFormat(tr ? 'tr-TR' : 'en-US', { notation: 'compact', maximumFractionDigits: 2 });
+  const value = average < 0.01 ? '<' + format.format(0.01) : format.format(average);
+  return value + (tr ? '/gün' : '/day');
+}
+
+export function benchmarkPreview(lang: Language) {
+  return (lang === 'tr' ? 'Medyan ≈ ' : 'Median ≈ ') + dailyRate(dailyMedian, lang)
+    + (lang === 'tr' ? ' · İlk %10 ≈ ' : ' · Top 10% ≈ ') + dailyRate(dailyTopTen, lang);
+}
+
+// Fraction of the modeled distribution at or above this daily average.
+// Integrate the smaller normal tail directly to avoid rounding a rare result
+// to zero by subtracting two nearly equal numbers. Beyond 9σ the remaining
+// probability is less than 2e-19. This runs once per generated story.
+function estimatedTopShare(average: number) {
+  const z = Math.log(average / dailyMedian) / logStdDev;
+  const start = Math.min(Math.abs(z), 9);
+  const steps = 256;
+  const step = (9 - start) / steps;
+  const density = (x: number) => Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI);
+  // Composite Simpson's rule with an even number of intervals.
+  let sum = density(start) + density(9);
+  for (let i = 1; i < steps; i++) sum += (i % 2 ? 4 : 2) * density(start + i * step);
+  const tail = sum * step / 3;
+  return z < 0 ? 1 - tail : tail;
+}
+
+function tokenComparison(average: number, rate: string, lang: Language): Slide['comparison'] {
+  const tr = lang === 'tr';
+  const share = estimatedTopShare(average);
+  const format = new Intl.NumberFormat(tr ? 'tr-TR' : 'en-US', { style: 'percent', maximumSignificantDigits: 3 });
+  const percentile = share > 0.99 ? (tr ? '1. yüzdeliğin altında' : 'Below 1st percentile')
+    : (tr ? 'İlk ' : 'Top ') + (share < 1e-7 ? '<' + format.format(1e-7) : format.format(share));
+  return {
+    percentile,
+    rate,
+    source: tr ? 'Model tahmini · Jellyfish 2026 1. çeyrek verileri'
+      : 'Model estimate · Jellyfish Q1 2026 benchmarks',
+  };
+}
+
 const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
-export function makeStory(report: Report, selection: Section[], lang: Language, aspect: Aspect): Story {
+export function makeStory(report: Report, selection: Section[], lang: Language, aspect: Aspect, compareTokens = true): Story {
   const local = (en: string, tr: string) => (lang === 'en' ? en : tr);
   const locale = local('en-US', 'tr-TR');
   const num = (n: number) => new Intl.NumberFormat(locale).format(n);
@@ -77,8 +140,16 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
     );
   const period = date(report.start) + ' – ' + date(report.end);
   const slides: Slide[] = [];
+  const share = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
+  const percent = (n: number, total: number) => {
+    const ratio = total ? n / total : 0;
+    if (ratio > 0 && ratio < .001) return '<' + share.format(.001);
+    if (ratio < 1 && ratio > .999) return '>' + share.format(.999);
+    return share.format(ratio);
+  };
   const cards = (
     id: Section,
+    headline: string,
     value: string,
     detail: string,
     chart: Chart = 'mark',
@@ -87,7 +158,9 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
   ) => {
     if (!selection.includes(id)) return;
     const meta = sections.find((s) => s[0] === id)!;
-    slides.push({ title: meta[lang === 'en' ? 1 : 2], value, detail, chart, rows, edges });
+    const slide: Slide = { id, headline, title: meta[lang === 'en' ? 1 : 2], value, detail, chart, rows, edges };
+    slides.push(slide);
+    return slide;
   };
   const sorted = (items: Record<string, number>) =>
     Object.entries(items)
@@ -109,50 +182,71 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
   const available = totalMessages || total || report.handoffs?.total;
   if (!available) return { lang, aspect, period, slides };
   const none = local('No records', 'Kayıt yok');
+  const byAgent = sorted(Object.fromEntries(Object.entries(report.hours).map(([k, v]) => [k, sum(v)])));
+  const busiest = days.reduce((best, d) => report.days[d] > (report.days[best] ?? 0) ? d : best, '');
+  const top = byAgent[0];
+  const perDay = num(Math.round(totalMessages / Math.max(1, days.length)));
   cards(
-    'messages',
+    'messages', local('You sent', 'Gönderdiğin mesaj sayısı'),
     num(totalMessages),
-    local('Messages you sent across your coding agents.', 'Kodlama ajanlarına gönderdiğin mesajlar.'),
-    'bars',
-    sorted(Object.fromEntries(Object.entries(report.hours).map(([k, v]) => [k, sum(v)]))),
+    top?.n ? top.n === totalMessages ? local(
+      'Every message went to ' + top.label + '.' + (days.length > 1 ? ' You averaged ' + perDay + ' per active day.' : ''),
+      'Tüm mesajlarını ' + top.label + ' aldı.' + (days.length > 1 ? ' Aktif olduğun günlerde ortalama ' + perDay + ' mesaj gönderdin.' : ''),
+    ) : local(
+      top.label + ' was your first pick. It got ' + percent(top.n, totalMessages) + ' of your messages.',
+      'İlk tercihin ' + top.label + ' oldu. Mesajlarının ' + percent(top.n, totalMessages) + ' kadarı ona gitti.',
+    ) : local('No messages were recorded in this period.', 'Bu dönemde kayıtlı mesaj yok.'),
+    'bars', byAgent,
   );
-  cards(
-    'tokens',
-    short(total),
-    local(
-      num(total) + ' tokens across input, output and cache.',
-      num(total) + ' token: girdi, çıktı ve önbellek.',
-    ),
+  const cache = categories[2] + categories[3];
+  const usage = dailyTokenUsage(report, total);
+  const rate = usage ? dailyRate(usage.average, lang) : '';
+  const comparison = usage && compareTokens && !report.partial
+    ? tokenComparison(usage.average, rate, lang) : undefined;
+  const duration = usage && num(usage.days) + local(usage.days === 1 ? ' day' : ' days', ' gün');
+  const tokens = cards(
+    'tokens', local('Your conversations used', 'Sohbetlerinde kullandığın token'),
+    usage ? short(total) : none,
+    usage ? [
+      num(total) + local(' tokens', ' token'), duration, !comparison && rate,
+      cache && percent(cache, total) + local(' cache', ' önbellek'),
+    ].filter(Boolean).join(' · ') : local('No token usage was recorded.', 'Token kullanımı kaydedilmedi.'),
     'bars',
     categories.map((n, i) => ({
-      label: [
-        local('Input', 'Girdi'),
-        local('Output', 'Çıktı'),
-        local('Cache read', 'Önbellekten okuma'),
-        local('Cache write', 'Önbelleğe yazma'),
-      ][i],
-      n,
-      display: short(n),
+      label: [local('Input', 'Girdi'), local('Output', 'Çıktı'), local('Cache read', 'Önbellekten okuma'),
+        local('Cache write', 'Önbelleğe yazma')][i],
+      n, display: short(n),
     })),
   );
+  if (tokens && comparison) tokens.comparison = comparison;
   const leaders = sorted(models);
   cards(
-    'models',
+    'models', local('Your most-used model', 'En çok kullandığın model'),
     leaders[0]?.label || none,
-    local('Models ranked by recorded token volume.', 'Modeller kaydedilen token sayısına göre sıralandı.'),
-    'bars',
-    leaders.slice(0, 5),
+    total ? leaders.length === 1 ? local(
+      'You stuck with one model for all ' + num(total) + ' recorded tokens.',
+      'Kaydedilen ' + num(total) + ' tokenın tamamında aynı modeli kullandın.',
+    ) : local(
+      'You tried ' + num(leaders.length) + ' models. This one handled ' + percent(leaders[0].n, total) + ' of your tokens.',
+      num(leaders.length) + ' model arasında tokenlarının ' + percent(leaders[0].n, total) + ' kadarı bu modele aitti.',
+    ) : local('No model usage was recorded.', 'Model kullanımı kaydedilmedi.'),
+    'bars', leaders.slice(0, 5),
   );
   const peak = hours.indexOf(Math.max(...hours));
+  const hourLabel = String(peak).padStart(2, '0');
+  const rhythm = peak < 5 || peak >= 22 ? local('Night owl', 'Gece kuşu')
+    : peak < 9 ? local('Early bird', 'Erkenci kuş')
+    : peak < 12 ? local('Morning coder', 'Sabah insanı')
+    : peak < 17 ? local('Afternoon coder', 'Öğleden sonra')
+    : local('Evening coder', 'Akşam insanı');
   cards(
-    'rhythm',
-    totalMessages ? String(peak).padStart(2, '0') + ':00' : none,
-    local(
-      'Your busiest local hour by messages sent.',
-      'Gönderdiğin mesajlara göre yerel saatte en yoğun saatin.',
-    ),
-    'hours',
-    hours.map((n, i) => ({ label: String(i), n })),
+    'rhythm', local('Your busiest hour', 'En yoğun saatin'),
+    totalMessages ? hourLabel + ':00' : none,
+    totalMessages ? local(
+      'You sent ' + num(hours[peak]) + ' messages between ' + hourLabel + ':00 and ' + hourLabel + ':59, local time.',
+      'Yerel saatle ' + hourLabel + ':00 ile ' + hourLabel + ':59 arasında ' + num(hours[peak]) + ' mesaj gönderdin.',
+    ) : none,
+    'hours', hours.map((n, i) => ({ label: String(i), n })),
   );
   const rankedChats = report.chats.map((c, i) => ({
     label: '#' + String(i + 1).padStart(2, '0'),
@@ -160,30 +254,31 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
     display: num(c.messages),
   }));
   cards(
-    'bubbles',
-    num(report.chatCount) + ' ' + local('chats', 'sohbet'),
-    local(
-      'Up to 12 chats. Bubble area reflects messages you sent.',
-      'En fazla 12 sohbet. Balon alanı gönderdiğin mesaj sayısını gösterir.',
-    ),
+    'bubbles', local('You started or revisited', 'Yeni ve devam eden sohbetlerin'),
+    num(report.chatCount) + ' ' + local(report.chatCount === 1 ? 'chat' : 'chats', 'sohbet'),
+    rankedChats.length ? local(
+      'Chat #01 took the lead with ' + rankedChats[0].display + ' messages from you. The bigger the bubble, the busier the chat.',
+      '#01 numaralı sohbet ' + rankedChats[0].display + ' mesajınla ilk sırada. Daha büyük balon, daha çok mesaj demek.',
+    ) : none,
     'bubbles',
     rankedChats,
   );
   const network = report.handoffs;
   cards(
-    'handoffs',
-    network ? num(network.total) : none,
-    local(
-      'TesaWorks handoffs. Arrows show direction among the busiest panels.',
-      'TesaWorks aktarımları. Oklar en yoğun paneller arasındaki yönü gösterir.',
-    ),
+    'handoffs', network?.total ? local('Messages between panels', 'Paneller arası mesaj sayısı') : local('How you worked', 'Nasıl çalıştın?'),
+    network ? network.total ? num(network.total) : local('Solo run', 'Tek başına') : none,
+    network?.total ? local(
+      num(network.panels) + ' panels exchanged messages. Follow the arrows to see who sent work where.',
+      num(network.panels) + ' panel mesajlaştı. Oklar işin hangi yöne aktarıldığını gösteriyor.',
+    ) : network ? local('You kept each conversation separate. No messages passed between panels.', 'Her sohbeti ayrı tuttun. Paneller arasında mesaj gönderilmedi.')
+      : local('Panel history was unavailable.', 'Panel geçmişine erişilemedi.'),
     'flow',
     network?.nodes.map((n, i) => ({ label: '#' + String(i + 1).padStart(2, '0'), n })) || [],
     network?.edges,
   );
   const priced = report.models.filter((m) => m.cost !== null);
   cards(
-    'price',
+    'price', local('At standard API rates', 'Standart API fiyatlarıyla'),
     priced.length
       ? new Intl.NumberFormat(locale, {
           style: 'currency',
@@ -199,14 +294,14 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
   );
   const providerRows = sorted(agents);
   cards(
-    'providers',
+    'providers', local('Your go-to agent', 'En çok kullandığın ajan'),
     providerRows[0]?.label || none,
     local('Token usage by coding agent.', 'Kodlama ajanına göre token kullanımı.'),
     'bars',
     providerRows,
   );
   cards(
-    'chats',
+    'chats', local('Conversations you kept going', 'Sürdürdüğün sohbetler'),
     num(report.chatCount),
     local(
       'Top chats by human messages. Labels match the bubble view.',
@@ -217,23 +312,30 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
   );
   let longest = 0,
     run = 0,
+    streakEnd = 0,
     previous = -2;
-  for (const day of days) {
+  for (const [index, day] of days.entries()) {
     const current = Date.parse(day + 'T00:00:00Z') / 86400000;
     run = current === previous + 1 ? run + 1 : 1;
-    longest = Math.max(longest, run);
+    if (run > longest) {
+      longest = run;
+      streakEnd = index;
+    }
     previous = current;
   }
   cards(
-    'streak',
+    'streak', local('You kept it going for', 'Aralıksız çalıştığın süre'),
     num(longest) + ' ' + local(longest === 1 ? 'day' : 'days', 'gün'),
-    local(
+    longest > 1 ? local(
+      'From ' + date(days[streakEnd + 1 - longest]) + ' to ' + date(days[streakEnd]) + ', you never missed a day.',
+      date(days[streakEnd + 1 - longest]) + ' ile ' + date(days[streakEnd]) + ' arasında tek bir günü bile atlamadın.',
+    ) : local(
       'Longest run of consecutive days with a message.',
       'Mesaj gönderdiğin en uzun kesintisiz gün serisi.',
     ),
   );
   cards(
-    'prompt',
+    'prompt', local('One prompt, all these words', 'Tek bir istemde'),
     report.longest ? num(report.longest.words) + ' ' + local('words', 'kelime') : none,
     local(
       'The longest submitted prompt by character count, including pasted text.',
@@ -241,7 +343,7 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
     ),
   );
   cards(
-    'file',
+    'file', local('Your biggest conversation', 'En büyük sohbetin'),
     report.largest
       ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(report.largest.bytes / 1048576) +
           ' MiB'
@@ -252,12 +354,40 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
     ),
   );
   cards(
-    'replay',
+    'replay', local('Counted only once', 'Yalnızca bir kez sayıldı'),
     short(report.replayed),
     local(
       'Codex tokens excluded from copied conversation turns.',
       'Kopyalanan Codex turlarından hariç tutulan tokenlar.',
     ),
   );
+  // A single selected statistic doubles as a standalone share card. A longer
+  // story gets bookends derived strictly from the sections the user selected.
+  if (slides.length > 1) {
+    const showDays = selection.includes('messages') && !!busiest;
+    const first = slides[0];
+    const intro: Slide = {
+      id: 'intro', chart: 'mark', rows: [], title: local('Your coding story', 'Kodlama hikâyen'),
+      headline: showDays ? local('You showed up on', 'Aktif olduğun süre') : local('Your story in', 'Hikâyenin uzunluğu'),
+      value: showDays ? num(days.length) + ' ' + local(days.length === 1 ? 'day' : 'days', 'gün') :
+        num(slides.length) + ' ' + local('chapters', 'bölüm'),
+      detail: showDays ? local(
+        date(busiest) + ' was your busiest day. You sent ' + num(report.days[busiest]) + (report.days[busiest] === 1 ? ' message.' : ' messages.'),
+        'En yoğun günün ' + date(busiest) + ' oldu. O gün ' + num(report.days[busiest]) + ' mesaj gönderdin.',
+      ) : local('First up, ', 'İlk bölüm, ') + first.title.toLocaleLowerCase(locale) + '.',
+    };
+    const hasHour = selection.includes('rhythm') && totalMessages > 0;
+    const highlights = slides.filter(s => s.value !== none).slice(0, 4);
+    const finale: Slide = {
+      id: 'finale', chart: 'mark', title: local('Your highlights', 'Öne çıkanlar'),
+      headline: hasHour ? local('Your coding style', 'Kodlama tarzın') : local('The highlights', 'Öne çıkanlar'),
+      value: hasHour ? rhythm : local('That’s a wrap.', 'İşte hikâyen.'),
+      detail: hasHour ? local('You were most active around ' + hourLabel + ':00.', 'En çok ' + hourLabel + ':00 civarında aktiftin.') :
+        local('Your coding history, in a single frame.', 'Kodlama geçmişin tek karede.'),
+      rows: highlights.map(s => ({ label: s.title, display: s.value, n: 0 })),
+    };
+    slides.unshift(intro);
+    slides.push(finale);
+  }
   return { lang, aspect, period, slides };
 }

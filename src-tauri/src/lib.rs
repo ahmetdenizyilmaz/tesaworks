@@ -29,6 +29,7 @@ pub mod workspace_windows;
 pub mod website_icon;
 pub mod html_plugins;
 pub mod hibernation;
+pub mod fastsh;
 
 use analytics::posthog::PostHogTracker;
 use db::Database;
@@ -125,6 +126,9 @@ pub fn run() {
                 }
             };
             app.manage(panelbus::PanelBus::new(port, token));
+            let shell = fastsh::Fastsh::new(app_paths::data_dir().join("fastsh"));
+            app.manage(shell.clone());
+            if port.is_some() { shell.start(); }
             app.manage(activity::Recorder::start(app.handle().clone()));
 
             // Skill + slash commands handed to every session via --plugin-dir.
@@ -346,8 +350,15 @@ pub fn run() {
             // Panel bus (cross-panel messaging)
             panelbus::panel_registry_sync,
             board::board_snapshot,
+            board::board_status,
+            board::board_set_enabled,
+            board::board_mark_seen,
             wrapped::wrapped_generate,
             cli_updates::update_agent_cli,
+            fastsh::fastsh_status,
+            fastsh::benchmark::fastsh_benchmark,
+            fastsh::fastsh_configure,
+            fastsh::release::fastsh_latest,
             wrapped::wrapped_cancel,
             board::board_save_tag,
             board::board_set_done,
@@ -395,6 +406,7 @@ fn stop_panel_processes(app: &tauri::AppHandle) {
     // Independent process owners can shut down together. Join before flushing
     // so final interrupted turns and disconnect events are recorded.
     std::thread::scope(|scope| {
+        scope.spawn(|| app.state::<fastsh::Fastsh>().shutdown());
         scope.spawn(|| app.state::<StreamJsonManager>().kill_all());
         scope.spawn(|| app.state::<codex::CodexManager>().kill_all());
         scope.spawn(|| app.state::<opencode::OpenCodeManager>().kill_all());

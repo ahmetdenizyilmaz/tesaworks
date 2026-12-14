@@ -31,6 +31,17 @@ pub fn create_tables(db: &Connection) -> rusqlite::Result<()> {
             UNIQUE(tag_id, session_key, path)
         );
         CREATE INDEX IF NOT EXISTS board_entries_session ON board_entries(session_key);
+        CREATE TABLE IF NOT EXISTS board_settings (
+            id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT OR IGNORE INTO board_settings(id) VALUES(1);
+        CREATE TABLE IF NOT EXISTS board_unread (
+            entry_id INTEGER PRIMARY KEY REFERENCES board_entries(id) ON DELETE CASCADE
+        );
+        -- Only fresh inserts count. Existing installations start with an empty
+        -- badge and an agent retry (ON CONFLICT DO UPDATE) never increments it.
+        CREATE TRIGGER IF NOT EXISTS board_new_entry AFTER INSERT ON board_entries
+        BEGIN INSERT INTO board_unread(entry_id) VALUES(NEW.id); END;
         COMMIT;",
     )
 }
@@ -45,6 +56,7 @@ pub struct Tag {
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     id: i64,
+    unread: bool,
     tag_id: i64,
     session_key: String,
     session_name: String,
@@ -56,8 +68,32 @@ pub struct Entry {
 }
 #[derive(Serialize)]
 pub struct Board {
+    enabled: bool,
     tags: Vec<Tag>,
     entries: Vec<Entry>,
+}
+
+fn enabled(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row("SELECT enabled FROM board_settings WHERE id=1", [], |row| {
+        row.get(0)
+    })
+}
+
+fn require_enabled(db: &Connection) -> Result<(), String> {
+    if enabled(db).map_err(err)? {
+        Ok(())
+    } else {
+        Err("Agent Board is disabled in TesaWorks settings.".into())
+    }
+}
+
+pub fn is_enabled(app: &AppHandle) -> bool {
+    app.try_state::<Database>().is_some_and(|db| {
+        db.conn
+            .lock()
+            .ok()
+            .is_some_and(|conn| enabled(&conn).unwrap_or(false))
+    })
 }
 
 fn tags(db: &Connection) -> rusqlite::Result<Vec<Tag>> {
@@ -72,8 +108,16 @@ fn tags(db: &Connection) -> rusqlite::Result<Vec<Tag>> {
     rows.collect()
 }
 fn snapshot(db: &Connection) -> rusqlite::Result<Board> {
+    if !enabled(db)? {
+        return Ok(Board {
+            enabled: false,
+            tags: vec![],
+            entries: vec![],
+        });
+    }
     let mut q = db.prepare(
-        "SELECT id,tag_id,session_key,session_name,provider,path,title,done,created_at
+        "SELECT id,tag_id,session_key,session_name,provider,path,title,done,created_at,
+            EXISTS(SELECT 1 FROM board_unread WHERE entry_id=board_entries.id)
         FROM board_entries ORDER BY done,created_at DESC,id DESC",
     )?;
     let entries = q
@@ -88,10 +132,12 @@ fn snapshot(db: &Connection) -> rusqlite::Result<Board> {
                 title: r.get(6)?,
                 done: r.get(7)?,
                 created_at: r.get(8)?,
+                unread: r.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(Board {
+        enabled: true,
         tags: tags(db)?,
         entries,
     })
@@ -218,6 +264,7 @@ fn post(
         240,
     )?;
     let tx = db.transaction().map_err(err)?;
+    require_enabled(&tx)?;
     let tag_id: i64 = tx
         .query_row(
             "SELECT id FROM board_tags WHERE lookup=?",
@@ -269,6 +316,7 @@ pub fn live_tags(app: &AppHandle) -> Result<Vec<Tag>, String> {
         .try_state::<Database>()
         .ok_or("Board database unavailable.")?;
     let conn = db.conn.lock().map_err(err)?;
+    require_enabled(&conn)?;
     tags(&conn).map_err(err)
 }
 pub fn tools(tags: &[Tag]) -> Vec<Value> {
@@ -293,8 +341,11 @@ pub async fn publish(app: AppHandle, panel: PanelInfo, args: Value) -> Result<Va
     }
     let input: Input = serde_json::from_value(args).map_err(err)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let path = document(&input.path, Path::new(&panel.cwd))?;
         let db = app.state::<Database>();
+        // Reject cached MCP calls before resolving a path. Also check inside
+        // the transaction in case the user disables the board during I/O.
+        require_enabled(&*db.conn.lock().map_err(err)?)?;
+        let path = document(&input.path, Path::new(&panel.cwd))?;
         let result = post(
             &mut *db.conn.lock().map_err(err)?,
             &panel,
@@ -314,8 +365,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_posts_persist_until_seen_and_retries_stay_read() {
+        let mut db = Connection::open_in_memory().unwrap();
+        create_tables(&db).unwrap();
+        let panel = PanelInfo::ui_sender();
+        let guide = Path::new("guide.md");
+        let first = post(&mut db, &panel, "Doc", guide, None).unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        post(&mut db, &panel, "Test", guide, None).unwrap();
+        assert!(mark_seen(&mut db, &[first]).unwrap());
+        assert!(!mark_seen(&mut db, &[first]).unwrap());
+        post(&mut db, &panel, "Doc", guide, Some("Updated title")).unwrap();
+        create_tables(&db).unwrap();
+        let rows = snapshot(&db).unwrap().entries;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.unread == (row.id != first)));
+        db.execute("UPDATE board_settings SET enabled=0", [])
+            .unwrap();
+        create_tables(&db).unwrap();
+        assert!(!snapshot(&db).unwrap().enabled);
+        assert!(post(&mut db, &panel, "Open", guide, None).is_err());
+        db.execute("UPDATE board_settings SET enabled=1", [])
+            .unwrap();
+        assert_eq!(snapshot(&db).unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    fn installing_notifications_never_flags_old_entries() {
+        let mut db = Connection::open_in_memory().unwrap();
+        create_tables(&db).unwrap();
+        db.execute_batch("DROP TRIGGER board_new_entry; DROP TABLE board_unread;")
+            .unwrap();
+        post(
+            &mut db,
+            &PanelInfo::ui_sender(),
+            "Doc",
+            Path::new("before.md"),
+            None,
+        )
+        .unwrap();
+        create_tables(&db).unwrap();
+        assert!(!snapshot(&db).unwrap().entries[0].unread);
+    }
+
+    #[test]
     fn restored_panel_merges_early_posts_and_keeps_completed_items() {
         let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         create_tables(&db).unwrap();
         let path = Path::new("guide.md");
         let mut panel = PanelInfo::ui_sender();
@@ -336,12 +433,74 @@ mod tests {
 
         let items = snapshot(&db).unwrap().entries;
         assert_eq!(items.len(), 2);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM board_unread", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
         assert!(items
             .iter()
             .all(|e| e.session_key == "claude:existing-thread"));
         assert!(items.iter().any(|e| e.title == "guide.md" && e.done));
     }
 }
+#[tauri::command]
+pub async fn board_status(db: tauri::State<'_, Database>) -> Result<Value, String> {
+    let conn = db.conn.lock().map_err(err)?;
+    let enabled = enabled(&conn).map_err(err)?;
+    let unread: i64 = if enabled {
+        conn.query_row("SELECT count(*) FROM board_unread", [], |r| r.get(0))
+            .map_err(err)?
+    } else {
+        0
+    };
+    Ok(json!({ "enabled": enabled, "unread": unread }))
+}
+
+#[tauri::command]
+pub async fn board_set_enabled(
+    app: AppHandle,
+    db: tauri::State<'_, Database>,
+    enabled: bool,
+) -> Result<(), String> {
+    db.conn
+        .lock()
+        .map_err(err)?
+        .execute("UPDATE board_settings SET enabled=? WHERE id=1", [enabled])
+        .map_err(err)?;
+    let _ = app.emit(CHANGED, ());
+    Ok(())
+}
+
+fn mark_seen(db: &mut Connection, ids: &[i64]) -> Result<bool, String> {
+    let tx = db.transaction().map_err(err)?;
+    require_enabled(&tx)?;
+    let mut changed = false;
+    {
+        let mut statement = tx
+            .prepare("DELETE FROM board_unread WHERE entry_id=?")
+            .map_err(err)?;
+        for id in ids {
+            changed |= statement.execute([id]).map_err(err)? > 0;
+        }
+    }
+    tx.commit().map_err(err)?;
+    Ok(changed)
+}
+
+#[tauri::command]
+pub async fn board_mark_seen(
+    app: AppHandle,
+    db: tauri::State<'_, Database>,
+    ids: Vec<i64>,
+) -> Result<(), String> {
+    if mark_seen(&mut *db.conn.lock().map_err(err)?, &ids)? {
+        let _ = app.emit(CHANGED, ());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn board_snapshot(db: tauri::State<'_, Database>) -> Result<Board, String> {
     snapshot(&*db.conn.lock().map_err(err)?).map_err(err)
@@ -354,7 +513,11 @@ pub async fn board_save_tag(
     name: String,
     description: String,
 ) -> Result<i64, String> {
-    let id = save_tag(&*db.conn.lock().map_err(err)?, id, &name, &description)?;
+    let id = {
+        let conn = db.conn.lock().map_err(err)?;
+        require_enabled(&conn)?;
+        save_tag(&conn, id, &name, &description)?
+    };
     let _ = app.emit(CHANGED, ());
     Ok(id)
 }
@@ -365,10 +528,9 @@ pub async fn board_set_done(
     id: i64,
     done: bool,
 ) -> Result<(), String> {
-    if db
-        .conn
-        .lock()
-        .map_err(err)?
+    let conn = db.conn.lock().map_err(err)?;
+    require_enabled(&conn)?;
+    if conn
         .execute(
             "UPDATE board_entries SET done=? WHERE id=?",
             params![done, id],
@@ -378,6 +540,7 @@ pub async fn board_set_done(
     {
         return Err("Board entry no longer exists.".into());
     }
+    drop(conn);
     let _ = app.emit(CHANGED, ());
     Ok(())
 }
@@ -387,7 +550,11 @@ pub async fn board_file(
     id: i64,
     preview: bool,
 ) -> Result<Option<String>, String> {
-    let raw = entry_path(&*db.conn.lock().map_err(err)?, id)?;
+    let raw = {
+        let conn = db.conn.lock().map_err(err)?;
+        require_enabled(&conn)?;
+        entry_path(&conn, id)?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let path = document(&raw, Path::new(""))?;
         if !preview {

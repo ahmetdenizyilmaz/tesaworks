@@ -1,6 +1,7 @@
 import { useInstanceStore } from '../store/instanceStore';
 import { useLayoutStore, canAddPanel, notifyPanelLimit } from '../store/layoutStore';
-import { useGroupStore } from '../store/groupStore';
+import { focusShortcutPanel } from './panelShortcuts';
+import { getPanelLocations, useGroupStore } from '../store/groupStore';
 import { useSettingsStore } from '../store/settingsStore';
 import type { InstanceConfig } from '../types/instance';
 
@@ -38,8 +39,7 @@ export function openSession({ cwd, sessionId, panelView, name }: OpenSessionArgs
   if (sessionId) {
     const existing = findOpenPanelBySession(sessionId);
     if (existing) {
-      useLayoutStore.getState().setActiveTab(existing);
-      useLayoutStore.getState().setFocused(existing);
+      focusShortcutPanel(existing);
       return existing;
     }
   }
@@ -110,22 +110,11 @@ export function parseResumeCommand(text: string): ParsedResume | null {
   return { sessionId: idMatch[1], cwd: cdMatch?.[1] };
 }
 
-/** Every panel that is actually live somewhere — the current tab strip OR
- *  inside any group. instanceStore also holds orphans (no tab, no group); those
- *  don't count as "open". */
-function liveePanelIds(): Set<string> {
-  const ids = new Set<string>(useLayoutStore.getState().tabOrder);
-  for (const g of useGroupStore.getState().groups.values()) {
-    for (const c of g.childIds) ids.add(c);
-  }
-  return ids;
-}
-
 /** The panel currently holding this session id, if any — including one that
  *  lives inside a collapsed group. Missing group panels here is how "Open"
  *  could spawn a SECOND process on the same session file. */
 export function findOpenPanelBySession(sessionId: string): string | null {
-  const live = liveePanelIds();
+  const live = getPanelLocations();
   for (const inst of useInstanceStore.getState().instances.values()) {
     if (inst.claudeSessionId === sessionId && live.has(inst.id)) return inst.id;
   }
@@ -135,7 +124,7 @@ export function findOpenPanelBySession(sessionId: string): string | null {
 /** Session ids already open in a panel (tab strip or inside a group) — used to
  *  hide them from "external" lists and badge them "open". */
 export function openSessionIds(): Set<string> {
-  const live = liveePanelIds();
+  const live = getPanelLocations();
   const ids = new Set<string>();
   for (const inst of useInstanceStore.getState().instances.values()) {
     if (inst.claudeSessionId && live.has(inst.id)) ids.add(inst.claudeSessionId);

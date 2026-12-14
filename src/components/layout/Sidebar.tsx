@@ -11,9 +11,22 @@ const ActivityView = lazy(() => import('../activity/ActivityView'));
 const BoardView = lazy(() => import('../board/BoardView'));
 import CheckpointTimeline from '../checkpoints/CheckpointTimeline';
 import { useLayoutStore, sidebarDragState, detectSnapZone, MAX_PANELS } from '../../store/layoutStore';
+import { useGroupStore } from '../../store/groupStore';
+import type { SnapZone } from '../../types/session';
 import type { ProjectInfo } from '../../store/projectStore';
+import { focusShortcutPanel } from '../../lib/panelShortcuts';
+import { OPEN_UNREAD, type BoardStatus } from '../board/useBoard';
+import { SidebarDrawer, SIDEBAR_RAIL_WIDTH } from './SidebarDrawer';
+import '../board/board.css';
 
 type SidebarTab = 'projects' | 'agents' | 'mcp' | 'analytics' | 'timeline' | 'activity' | 'board';
+
+function openInWorkspace(tab: SidebarTab, zone?: SnapZone) {
+  const id = useLayoutStore.getState().addWidgetPanel(tab, zone);
+  const group = useGroupStore.getState().getCurrentGroupId();
+  if (id && group) useGroupStore.getState().addToGroup(group, id);
+  return !!id;
+}
 
 const SIDEBAR_TABS: { id: SidebarTab; icon: React.ReactNode; label: string }[] = [
   { id: 'projects', icon: <FolderOpen size={18} />, label: 'Projects' },
@@ -25,13 +38,22 @@ const SIDEBAR_TABS: { id: SidebarTab; icon: React.ReactNode; label: string }[] =
   { id: 'timeline', icon: <GitBranch size={18} />, label: 'Timeline' },
 ];
 
-export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
+export function Sidebar({ onOpenWrapped, boardStatus }: { onOpenWrapped: () => void; boardStatus?: BoardStatus | null }) {
   const focusedId = useLayoutStore(s => s.focusedId);
   const widgetKinds = useLayoutStore(s => s.widgetKinds);
   const dragReturnToSidebar = useLayoutStore(s => s.dragReturnToSidebar);
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<SidebarTab>('projects');
   const [editingProject, setEditingProject] = useState<ProjectInfo | null>(null);
+  const boardEnabled = boardStatus?.enabled ?? true;
+  const unread = boardEnabled ? boardStatus?.unread ?? 0 : 0;
+  const showingEditor = activeTab === 'projects' && editingProject !== null;
+  useEffect(() => {
+    if (!boardEnabled && activeTab === 'board') {
+      setIsOpen(false);
+      setActiveTab('projects');
+    }
+  }, [activeTab, boardEnabled]);
 
   // Track which widget kinds are already open as panels
   const openKinds = new Set(Object.values(widgetKinds));
@@ -42,21 +64,23 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
       sidebarDragState.dragCompleted = false;
       return;
     }
-    // If this kind is already open as a panel, focus it instead
+    // If the board is already mounted, take the user to the pending post.
+    // A newly mounted view selects its own first unread entry.
+    const showUnread = tab === 'board' && unread > 0;
+    if (showUnread) window.dispatchEvent(new Event(OPEN_UNREAD));
     const kinds = useLayoutStore.getState().widgetKinds;
     const existingId = Object.entries(kinds).find(([, k]) => k === tab)?.[0];
-    if (existingId) {
-      useLayoutStore.getState().setActiveTab(existingId);
-      useLayoutStore.getState().setFocused(existingId);
+    if (existingId && focusShortcutPanel(existingId)) {
+      setIsOpen(false);
       return;
     }
-    if (activeTab === tab && isOpen) {
+    if (activeTab === tab && isOpen && !showUnread) {
       setIsOpen(false);
     } else {
       setActiveTab(tab);
       setIsOpen(true);
     }
-  }, [activeTab, isOpen]);
+  }, [activeTab, isOpen, unread]);
 
   const dragCleanup = useRef<(() => void) | null>(null);
 
@@ -71,6 +95,8 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
   const handleIconPointerDown = useCallback((e: React.PointerEvent, tabId: SidebarTab) => {
     // Only left button
     if (e.button !== 0) return;
+    // A drag can finish outside the icon without a trailing click.
+    sidebarDragState.dragCompleted = false;
     // Don't start drag if this kind is already open as a panel
     const kinds = useLayoutStore.getState().widgetKinds;
     if (Object.values(kinds).includes(tabId)) return;
@@ -123,12 +149,7 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
         const currentCount = useLayoutStore.getState().tabOrder.length;
         if (currentCount < MAX_PANELS) {
           const zone = sidebarDragState.currentSnap;
-          if (zone) {
-            useLayoutStore.getState().addWidgetPanel(
-              tabId,
-              zone,
-            );
-          }
+          if (zone && openInWorkspace(tabId, zone) && tabId === activeTab) setIsOpen(false);
         }
         sidebarDragState.dragCompleted = true;
       }
@@ -153,10 +174,10 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
     window.addEventListener('pointercancel', cancel);
     window.addEventListener('keydown', key);
     dragCleanup.current = cancel;
-  }, []);
+  }, [activeTab]);
 
   const renderContent = () => {
-    if (editingProject) {
+    if (showingEditor) {
       return <ClaudeMdEditor project={editingProject} onClose={() => setEditingProject(null)} />;
     }
 
@@ -172,7 +193,7 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
       case 'activity':
         return <Suspense fallback={null}><ActivityView /></Suspense>;
       case 'board':
-        return <Suspense fallback={null}><BoardView /></Suspense>;
+        return boardEnabled && <Suspense fallback={<p role="status">Loading board…</p>}><BoardView /></Suspense>;
       case 'timeline':
         return focusedId
           ? <CheckpointTimeline instanceId={focusedId} />
@@ -188,7 +209,7 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
     }}>
       {/* Icon strip */}
       <div style={{
-        width: 40,
+        width: SIDEBAR_RAIL_WIDTH,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -200,7 +221,10 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
         opacity: dragReturnToSidebar ? 0.3 : 1,
       }}>
         {SIDEBAR_TABS.map((tab) => {
+          if (tab.id === 'board' && !boardEnabled) return null;
           const isInPanel = openKinds.has(tab.id);
+          const count = tab.id === 'board' ? unread : 0;
+          const title = tab.label + (count ? ' · ' + count + ' unread' : '');
           return (
             <button
               key={tab.id}
@@ -208,8 +232,10 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
               onPointerDown={(e) => handleIconPointerDown(e, tab.id)}
               onDragStart={(e) => e.preventDefault()}
               draggable={false}
-              title={isInPanel ? `${tab.label} (open in workspace)` : `${tab.label} (drag to workspace)`}
+              aria-label={tab.id === 'board' ? title : undefined}
+              title={isInPanel ? `${title} (open in workspace)` : `${title} (drag to workspace)`}
               style={{
+                position: 'relative',
                 width: 32,
                 height: 32,
                 display: 'flex',
@@ -221,10 +247,11 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
                 color: isInPanel ? 'var(--accent)' : (activeTab === tab.id && isOpen ? 'var(--accent)' : 'var(--text-muted)'),
                 cursor: 'pointer',
                 transition: 'all 0.15s',
-                opacity: isInPanel ? 0.5 : 1,
+                opacity: isInPanel && !count ? 0.5 : 1,
               }}
             >
               <span style={{ pointerEvents: 'none' }}>{tab.icon}</span>
+              {count > 0 && <span className="board-unread-badge" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
             </button>
           );
         })}
@@ -247,17 +274,9 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
 
       {/* Content panel */}
       {isOpen && (
-        <div style={{
-          width: 280,
-          background: 'var(--bg-primary)',
-          borderRight: '1px solid var(--border)',
-          overflowX: 'hidden',
-          overflowY: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-        }}>
+        <SidebarDrawer>
           {/* Content header with pop-out button */}
-          {!editingProject && (
+          {!showingEditor && (
             <div style={{
               display: 'flex',
               alignItems: 'center',
@@ -289,8 +308,7 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
                       console.warn(`Panel limit reached (${MAX_PANELS}); cannot open widget as panel`);
                       return;
                     }
-                    useLayoutStore.getState().addWidgetPanel(activeTab);
-                    setIsOpen(false);
+                    if (openInWorkspace(activeTab)) setIsOpen(false);
                   }}
                   style={{
                     background: 'none',
@@ -331,7 +349,7 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
               </button>
             </div>
           )}
-          {openKinds.has(activeTab) ? (
+          {openKinds.has(activeTab) && activeTab !== 'board' ? (
             <div style={{
               flex: 1,
               display: 'flex',
@@ -351,10 +369,7 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
                 onClick={() => {
                   const kinds = useLayoutStore.getState().widgetKinds;
                   const existingId = Object.entries(kinds).find(([, k]) => k === activeTab)?.[0];
-                  if (existingId) {
-                    useLayoutStore.getState().setActiveTab(existingId);
-                    useLayoutStore.getState().setFocused(existingId);
-                  }
+                  if (existingId) focusShortcutPanel(existingId);
                   setIsOpen(false);
                 }}
                 style={{
@@ -374,7 +389,7 @@ export function Sidebar({ onOpenWrapped }: { onOpenWrapped: () => void }) {
           ) : (
             renderContent()
           )}
-        </div>
+        </SidebarDrawer>
       )}
     </div>
   );

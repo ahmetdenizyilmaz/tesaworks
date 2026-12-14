@@ -1,5 +1,6 @@
 import { BaseDirectory, exists, readTextFile, remove, writeTextFile } from '@tauri-apps/plugin-fs';
 import { useOfficeGameStore } from '../store/officeGameStore';
+import { readOfficeSnapshot } from './officeStorage';
 
 const REQUEST = 'office-reset-request.json';
 const options = { baseDir: BaseDirectory.AppLocalData };
@@ -14,10 +15,10 @@ export function applyPendingOfficeReset(): Promise<void> {
       || !/^[a-zA-Z0-9-]{1,80}$/.test(request.id) || !('kind' in request) || request.kind !== 'fresh-office')
       throw new Error('Invalid Office reset request; your office has not been changed.');
     if (useOfficeGameStore.getState().lastResetId !== request.id) {
-      const saved = localStorage.getItem('tessera-office');
+      const saved = await readOfficeSnapshot();
       if (saved) await writeTextFile(`office-before-reset-${request.id}.json`, saved, options);
       useOfficeGameStore.getState().resetFresh(request.id);
-      const persisted = JSON.parse(localStorage.getItem('tessera-office') ?? '{}');
+      const persisted = JSON.parse(await readOfficeSnapshot() ?? '{}');
       if (persisted.state?.lastResetId !== request.id) throw new Error('Office reset could not be saved.');
     }
     // The persisted request ID prevents a second reset if this cleanup fails.

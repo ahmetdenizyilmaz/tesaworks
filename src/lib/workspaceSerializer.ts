@@ -1,3 +1,6 @@
+import { validateWorkspace } from './validateWorkspace';
+import { useSettingsStore } from '../store/settingsStore';
+import { reportStorageError } from '../store/storageStatus';
 import { invoke } from '@tauri-apps/api/core';
 import { useInstanceStore } from '../store/instanceStore';
 import { useLayoutStore, getDefaultConfig, computeRects, type PanelType } from '../store/layoutStore';
@@ -10,7 +13,7 @@ import { useOfficeGameStore } from '../store/officeGameStore';
 import { stopOpenCodeWatch } from './opencodeBridge';
 import { stopAntigravityWatch } from './antigravityBridge';
 import { normalizePanelShortcuts, usePanelShortcutStore, type PanelShortcutBindings } from '../store/panelShortcutStore';
-import type { InstanceConfig } from '../types/instance';
+import { INSTANCE_COLORS, type ClaudeInstance, type InstanceConfig } from '../types/instance';
 import type { LayoutConfig, PanelRect, SavedWorkspace, StealFraction } from '../types/session';
 import { useWorkspaceHistoryStore } from '../store/workspaceHistoryStore';
 import { useRecentPanelStore } from '../store/recentPanelStore';
@@ -37,6 +40,7 @@ export interface SavedInstance {
   color: string;
   config: InstanceConfig;
   hibernation?: PanelHibernation;
+  llmConversationId?: string;
   claudeSessionId?: string;
   codexThreadId?: string;
   codexHasTurns?: boolean;
@@ -153,6 +157,7 @@ export function serializeWorkspace(): WorkspaceSnapshotV3 {
       color: inst.color,
       config: inst.config,
       hibernation: inst.hibernation,
+      llmConversationId: inst.config.llmConfig ? (useLlmChatStore.getState().identities[inst.id] ?? inst.id) : undefined,
       claudeSessionId: inst.claudeSessionId,
       // Older empty chats have no rollout. Named empty terminals do: retain
       // their exact identity without inventing a first message.
@@ -287,34 +292,61 @@ function normalizeSnapshot(raw: unknown): NormalizedSnapshot | null {
 
 // ─── Deserialize ─────────────────────────────────────────────────────────────
 
-export function deserializeWorkspace(raw: unknown): void {
-  const snapshot = normalizeSnapshot(raw);
-  if (!snapshot) return;
-  useWorkspaceHistoryStore.getState().clear();
+function checkpoint<T>(store: { getState: () => T; setState: (state: T) => unknown }) {
+  const previous = store.getState();
+  return () => store.setState(previous);
+}
 
-  // Mid-session load (SaveLoadDialog): kill the processes of whatever is open
-  // and clear the stores first. Without this, old instances linger as
-  // invisible orphans, old groups merge in, and the old panels' CLI processes
-  // are never killed (zombie claude.exe). On initial boot the workspace is
-  // empty, so this is a no-op.
-  const openIds = new Set([...useLayoutStore.getState().tabOrder, ...useInstanceStore.getState().instances.keys()]);
-  if (openIds.size > 0) {
-    for (const id of openIds) {
-      stopOpenCodeWatch(id);
-      invoke('opencode_close', { id }).catch(() => {});
-      stopAntigravityWatch(id);
-      invoke('antigravity_close', { id }).catch(() => {});
-      invoke('codex_close', { id }).catch(() => {});
-      invoke('stream_kill', { id }).catch(() => {});
-      invoke('pty_kill', { id }).catch(() => {});
-      invoke('llm_destroy_session', { id }).catch(() => {});
+export function deserializeWorkspace(raw: unknown): void {
+  validateWorkspace(raw);
+  const snapshot = normalizeSnapshot(raw);
+  if (!snapshot) throw new Error('This workspace cannot be restored.');
+  const openIds = new Set(useInstanceStore.getState().instances.keys());
+  const rollback = [
+    checkpoint(useInstanceStore), checkpoint(useCodexStore), checkpoint(useGroupStore),
+    checkpoint(useLayoutStore), checkpoint(usePluginStore), checkpoint(useWorkspaceWindowStore),
+    checkpoint(useRecentPanelStore), checkpoint(useLlmChatStore), checkpoint(useOfficeGameStore),
+    checkpoint(useAppearanceStore), checkpoint(usePanelLockStore), checkpoint(usePanelShortcutStore),
+  ];
+  let idMap: Map<string, string>;
+  try {
+    idMap = installWorkspace(snapshot);
+    if (restoreBlocked) {
+      restoreBlocked = false;
+      reportStorageError('workspace');
     }
-    useLlmChatStore.setState({ conversations: {} });
-    useCodexStore.setState({ sessions: {}, events: {}, hydrated: {} });
-    useInstanceStore.setState({ instances: new Map() });
-    useGroupStore.setState({ groups: new Map(), groupStack: [] });
+  } catch (error) {
+    for (const restore of rollback.reverse()) {
+      try { restore(); } catch (reason) { console.error('Could not restore store', reason); }
+    }
+    throw error;
   }
 
+  // Only retire old sessions after the new layout and all panel stores agree.
+  useWorkspaceHistoryStore.getState().clear();
+  for (const id of openIds) {
+    stopOpenCodeWatch(id);
+    invoke('opencode_close', { id }).catch(() => {});
+    stopAntigravityWatch(id);
+    invoke('antigravity_close', { id }).catch(() => {});
+    invoke('codex_close', { id }).catch(() => {});
+    invoke('stream_kill', { id }).catch(() => {});
+    invoke('pty_kill', { id }).catch(() => {});
+    invoke('llm_destroy_session', { id }).catch(() => {});
+  }
+  const sleepingIds = [...idMap.values()].filter(id => useInstanceStore.getState().instances.get(id)?.hibernation?.sleeping);
+  if (sleepingIds.length) void invoke('panel_hibernation_restore', { ids: sleepingIds }).catch(error => console.error('[hibernation] restore guard:', error));
+  // Only transfer an existing grant along the exact restored panel mapping.
+  // New/unrelated panels never inherit another conversation's app permissions.
+  if (idMap.size && [...usePluginStore.getState().registry.values()].some(app => app.htmlPlugin && app.permissions?.panels.length)) {
+    void invoke('html_plugin_remap_targets', { mapping: Object.fromEntries(idMap) })
+      .catch(error => console.error('Could not restore HTML app panel permissions:', error));
+  }
+}
+
+function installWorkspace(snapshot: NormalizedSnapshot) {
+  const instances = new Map<string, ClaudeInstance>();
+  const conversations = new Map<string, string>();
   // ONE id map: old instance id → freshly minted id. Widget, group and
   // plugin panel ids are stable across restarts and map to themselves.
   const idMap = new Map<string, string>();
@@ -343,15 +375,21 @@ export function deserializeWorkspace(raw: unknown): void {
   const seenSessionIds = new Set<string>();
 
   for (const inst of liveInstances) {
-    const newId = useInstanceStore.getState().addInstance(inst.config, inst.name);
-    useInstanceStore.getState().updateInstance(newId, { hibernation: normalizeHibernation(inst.hibernation),
-      ...(inst.hibernation?.sleeping ? { status: 'stopped' as const } : {}) });
+    const newId = crypto.randomUUID();
+    const restored: ClaudeInstance = {
+      id: newId, config: inst.config, name: inst.name,
+      color: inst.color || INSTANCE_COLORS[instances.size % INSTANCE_COLORS.length],
+      hibernation: normalizeHibernation(inst.hibernation),
+      status: inst.hibernation?.sleeping ? 'stopped' : 'starting',
+    };
+    instances.set(newId, restored);
+    if (inst.config.llmConfig) conversations.set(newId, inst.llmConversationId ?? inst.id);
     idMap.set(inst.id, newId);
 
     if (inst.config.agentProvider === 'opencode' && inst.opencodeDataId) {
       const identity = 'opencode:' + inst.opencodeDataId;
       if (!seenSessionIds.has(identity)) {
-        useInstanceStore.getState().updateInstance(newId, { opencodeSessionId: inst.opencodeSessionId, opencodeDataId: inst.opencodeDataId });
+        Object.assign(restored, { opencodeSessionId: inst.opencodeSessionId, opencodeDataId: inst.opencodeDataId });
         seenSessionIds.add(identity);
       }
     }
@@ -363,7 +401,7 @@ export function deserializeWorkspace(raw: unknown): void {
       const identity = 'antigravity:' + dataId;
       const conversation = inst.antigravityConversationId ? 'antigravity-conversation:' + inst.antigravityConversationId : null;
       if (!seenSessionIds.has(identity) && !(conversation && seenSessionIds.has(conversation))) {
-        useInstanceStore.getState().updateInstance(newId, { antigravityConversationId: inst.antigravityConversationId, antigravityDataId: dataId });
+        Object.assign(restored, { antigravityConversationId: inst.antigravityConversationId, antigravityDataId: dataId });
         seenSessionIds.add(identity);
         if (conversation) seenSessionIds.add(conversation);
       }
@@ -372,34 +410,22 @@ export function deserializeWorkspace(raw: unknown): void {
     if (inst.config.agentProvider === 'codex' && inst.codexThreadId) {
       const identity = 'codex:' + inst.codexThreadId;
       if (!seenSessionIds.has(identity)) {
-        useInstanceStore.getState().updateInstance(newId, { codexThreadId: inst.codexThreadId,
+        Object.assign(restored, { codexThreadId: inst.codexThreadId,
           codexHasTurns: inst.codexHasTurns ?? true, codexResumable: true });
         seenSessionIds.add(identity);
       }
-    }
-    // Restore color and session ID
-    if (inst.color) {
-      useInstanceStore.getState().setColor(newId, inst.color);
     }
     if (inst.claudeSessionId && seenSessionIds.has(inst.claudeSessionId)) {
       console.warn(
         `[restore] panel "${inst.name}" shared session ${inst.claudeSessionId.slice(0, 8)}… with another panel — starting it fresh`,
       );
-      inst.claudeSessionId = undefined;
     } else if (inst.claudeSessionId) {
       seenSessionIds.add(inst.claudeSessionId);
-    }
-    if (inst.claudeSessionId) {
-      useInstanceStore.getState().setClaudeSessionId(newId, inst.claudeSessionId);
-      // Empty sessions may not have a transcript yet. Keep their pinned ID;
-      // the backend chooses --resume or --session-id when spawning Claude.
+      restored.claudeSessionId = inst.claudeSessionId;
     }
   }
 
   const remapId = (id: string) => idMap.get(id) ?? id;
-  const sleepingIds = [...idMap.values()].filter(id => useInstanceStore.getState().instances.get(id)?.hibernation?.sleeping);
-  if (sleepingIds.length) void invoke('panel_hibernation_restore', { ids: sleepingIds }).catch(error => console.error('[hibernation] restore guard:', error));
-  useRecentPanelStore.getState().remap(idMap);
 
   // Recreate plugin instances under their saved (stable) panel ids
   const retainedPlugins = new Set(snapshot.plugins.map(p => p.id));
@@ -465,6 +491,7 @@ export function deserializeWorkspace(raw: unknown): void {
       remotePeerId: sg.remotePeerId,
     });
   }
+  useGroupStore.setState({ groups: new Map(), groupStack: [] });
   useGroupStore.getState().restoreGroups(newGroups);
   useWorkspaceWindowStore.setState({ windows: (snapshot.windows ?? []).filter(w =>
     typeof w.id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(w.id) && newGroups.has(w.groupId)) });
@@ -479,10 +506,10 @@ export function deserializeWorkspace(raw: unknown): void {
     const remappedFocused = layout.focusedId ? remapId(layout.focusedId) : null;
     const newActiveTabId = remappedActive === null
       ? null
-      : (keepId(remappedActive) ? remappedActive : (newTabOrder[0] ?? null));
+      : (newTabOrder.includes(remappedActive) ? remappedActive : (newTabOrder[0] ?? null));
     const newFocusedId = remappedFocused === null
       ? null
-      : (keepId(remappedFocused) ? remappedFocused : (newTabOrder[0] ?? null));
+      : (newTabOrder.includes(remappedFocused) ? remappedFocused : (newTabOrder[0] ?? null));
 
     const stealFraction = normalizeStealFraction(layout.stealFraction);
 
@@ -507,10 +534,10 @@ export function deserializeWorkspace(raw: unknown): void {
     // Guard: if the saved config/rects no longer cover the tab set (e.g. a
     // panel was moved to root while inside a group), fall back to a default
     if (newTabOrder.length > 0) {
-      if (!newLayoutConfig || newLayoutConfig.panelOrder.length !== newTabOrder.length) {
+      if (!newLayoutConfig || newLayoutConfig.panelOrder.length !== newTabOrder.length || newLayoutConfig.panelOrder.some(id => !newTabOrder.includes(id))) {
         newLayoutConfig = getDefaultConfig(newTabOrder, newFocusedId, layout.layoutConfig);
       }
-      if (newPanelRects.size !== newTabOrder.length) {
+      if (newPanelRects.size !== newTabOrder.length || newTabOrder.some(id => !newPanelRects.has(id))) {
         newPanelRects = computeRects(newLayoutConfig, newFocusedId, stealFraction, slotFractions);
       }
     }
@@ -539,11 +566,12 @@ export function deserializeWorkspace(raw: unknown): void {
       slotFractions,
     );
   } else {
+    useLayoutStore.getState().restoreLayout([], null, null, null, new Map(), {x: 0.5, y: 0.5}, {}, {}, []);
     // No saved layout: add panels for each instance
     for (const inst of snapshot.instances) {
       const newId = idMap.get(inst.id);
       if (newId) {
-        useLayoutStore.getState().addPanel(newId);
+        useLayoutStore.getState().addPanel(newId, inst.config.llmConfig ? 'llm' : 'terminal');
       }
     }
   }
@@ -554,26 +582,19 @@ export function deserializeWorkspace(raw: unknown): void {
     if (newGroups.has(saved.groupId) && !windowRoots.has(saved.groupId)) ensurePanelAtLevel(saved.groupId, null, 'group');
   }
 
-  // LLM panel transcripts are persisted by instance id, but restore mints new
-  // ids — without re-keying, every LLM panel comes back blank and the old
-  // conversations pile up in localStorage. Re-key to the new ids and drop any
-  // that no longer map to a live instance.
-  const liveIds = new Set(useInstanceStore.getState().instances.keys());
-  useLlmChatStore.getState().remapConversations(idMap, liveIds);
+  useRecentPanelStore.getState().remap(idMap);
   useOfficeGameStore.getState().remapPanels(idMap);
   useAppearanceStore.getState().restorePanels(snapshot.panelBackgrounds ?? {}, idMap);
-  // Only transfer an existing grant along the exact restored panel mapping.
-  // New/unrelated panels never inherit another conversation's app permissions.
-  if (idMap.size && [...usePluginStore.getState().registry.values()].some(app => app.htmlPlugin && app.permissions?.panels.length)) {
-    void invoke('html_plugin_remap_targets', { mapping: Object.fromEntries(idMap) })
-      .catch(error => console.error('Could not restore HTML app panel permissions:', error));
-  }
   const openPanels = new Set([...useLayoutStore.getState().tabOrder, ...[...newGroups.values()].flatMap(group => group.childIds)]);
   usePanelLockStore.setState({ lockedIds: new Set((snapshot.lockedPanelIds ?? []).map(remapId).filter(id => openPanels.has(id))) });
   usePanelShortcutStore.getState().restore(Object.fromEntries(
     Object.entries(snapshot.panelShortcuts ?? {}).map(([number, id]) => [number, remapId(id)])
       .filter(([, id]) => openPanels.has(id)),
   ));
+  useLlmChatStore.getState().remapConversations(conversations);
+  useCodexStore.setState({ sessions: {}, events: {}, hydrated: {} });
+  useInstanceStore.setState({ instances });
+  return idMap;
 }
 
 // ─── Restore (once per app lifetime) ─────────────────────────────────────────
@@ -581,6 +602,7 @@ export function deserializeWorkspace(raw: unknown): void {
 // Module-level guard: double-mount / StrictMode / App remount can never
 // restore twice.
 let restored = false;
+let restoreBlocked = false;
 
 export function restoreOnce(): void {
   if (restored) return;
@@ -589,10 +611,12 @@ export function restoreOnce(): void {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
     if (!raw) return;
-    deserializeWorkspace(JSON.parse(raw));
-    // Re-save promptly so legacy v2 snapshots are migrated to v3 on disk
-    scheduleSave();
+    const parsed = JSON.parse(raw);
+    deserializeWorkspace(parsed);
+    if (parsed.version === 2) scheduleSave();
   } catch (err) {
+    restoreBlocked = true;
+    reportStorageError('workspace', 'Could not restore the saved workspace. Autosave is paused to protect it. Load a valid workspace to resume.');
     console.error('Failed to restore auto-save:', err);
   }
 }
@@ -601,26 +625,30 @@ export function restoreOnce(): void {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Synchronously write the current workspace to localStorage. */
-export function saveNow(): void {
-  // Never clobber the snapshot before the initial restore has run
-  if (!restored) return;
-
+export function cancelScheduledSave(): void {
   if (saveTimer !== null) {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
+}
 
+/** Synchronously write the current workspace to localStorage. */
+export function saveNow(): void {
+  cancelScheduledSave();
+  if (!restored || restoreBlocked || !useSettingsStore.getState().settings.autoSave) return;
   try {
     localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(serializeWorkspace()));
+    reportStorageError('workspace');
   } catch (err) {
+    reportStorageError('workspace', 'Workspace autosave failed. Save a copy before closing TesaWorks.');
     console.error('Auto-save failed:', err);
   }
 }
 
 /** Debounced save (300ms trailing) — call on every store mutation. */
 export function scheduleSave(): void {
-  if (saveTimer !== null) clearTimeout(saveTimer);
+  cancelScheduledSave();
+  if (restoreBlocked || !useSettingsStore.getState().settings.autoSave) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
     saveNow();

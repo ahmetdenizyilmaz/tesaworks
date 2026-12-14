@@ -47,6 +47,7 @@ export function captureClosedPanel(id: string): ClosedPanel | null {
       group: group ? { ...group, panelRects: Object.fromEntries(group.panelRects) } : undefined,
       children: group?.childIds.map(capture).filter((p): p is RememberedPanel => p !== null),
       llmMessages: type === 'llm' ? useLlmChatStore.getState().getConversation(panelId).messages : undefined,
+      llmConversationId: type === 'llm' ? (useLlmChatStore.getState().identities[panelId] ?? panelId) : undefined,
       remoteDeviceId: group?.remotePeerId ?? remote?.peer.deviceId,
     };
   };
@@ -136,9 +137,12 @@ export function restoreClosedPanel(saved: ClosedPanel, wizardId?: string): boole
       usePluginStore.setState(state => ({ instances: new Map(state.instances).set(plugin.id, { ...plugin, pluginName: canonicalAppName(plugin.pluginName), iframeReady: false }) }));
     }
     const messages = panel.llmMessages;
-    if (messages) useLlmChatStore.setState(state => ({ conversations: { ...state.conversations,
-      [panel.id]: { messages: messages.map(m => ({ ...m, isStreaming: false })), isStreaming: false, error: null },
-    } }));
+    if (messages) useLlmChatStore.setState(state => ({
+      identities: { ...state.identities, [panel.id]: panel.llmConversationId ?? panel.id },
+      conversations: { ...state.conversations,
+        [panel.id]: { messages: messages.map(m => ({ ...m, isStreaming: false })), isStreaming: false, error: null },
+      },
+    }));
     if (panel.widgetKind) useLayoutStore.setState(state => ({ widgetKinds: { ...state.widgetKinds, [panel.id]: panel.widgetKind! } }));
     if (panel.group) {
       const group = panel.group;

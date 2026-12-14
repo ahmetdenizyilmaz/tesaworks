@@ -10,19 +10,36 @@
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { invoke } from '@tauri-apps/api/core';
-      import BoardView from '/src/components/board/BoardView.tsx';
+      import { useBoardStatus } from '/src/components/board/useBoard.ts';
+      import { Sidebar } from '/src/components/layout/Sidebar.tsx';
+      import { WidgetPanel } from '/src/components/widget/WidgetPanel.tsx';
+      import { MenuBar } from '/src/components/menubar/MenuBar.tsx';
+      import { ensurePanelAtLevel, useGroupStore } from '/src/store/groupStore.ts';
+      import { useLayoutStore } from '/src/store/layoutStore.ts';
       import { BoardSettings } from '/src/components/board/BoardTags.tsx';
       import '/src/styles/global.css';
       import '/src/styles/chat.css';
-      window.boardFixture = { invoke };
+      const groups = useGroupStore.getState;
+      const layout = useLayoutStore.getState;
+      const folder = groups().createGroup(null, 'Test folder');
+      ensurePanelAtLevel(folder, null, 'group');
+      window.boardFixture = { invoke, enterFolder() {
+        groups().enterGroup(folder);
+        groups().commitEnterGroup();
+      }, focusOther() { layout().setFocused(folder); } };
       const el = React.createElement;
       function Fixture() {
         const [settings, setSettings] = React.useState(false);
+        const status = useBoardStatus();
+        const id = useLayoutStore(s => s.tabOrder.find(k => s.widgetKinds[k] === 'board'));
         return el(
           React.Fragment,
           null,
+          el(MenuBar, { boardEnabled: status?.enabled }),
           el('button', { onClick: () => setSettings((v) => !v) }, settings ? 'Show board' : 'Show settings'),
-          settings ? el(BoardSettings) : el(BoardView),
+          el('div', { style: {display:'flex',flex:1,minHeight:0} },
+            el(Sidebar, {boardStatus: status, onOpenWrapped: () => {}}),
+            settings ? el(BoardSettings) : id && el('div', {style:{flex:1,minWidth:0}},el(WidgetPanel,{instanceId:id}))),
         );
       }
       createRoot(document.querySelector('#root')).render(el(Fixture));

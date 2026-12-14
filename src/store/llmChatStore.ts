@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { reportStorageError } from './storageStatus';
 
 export interface LlmChatMessage {
   id: string;
@@ -18,6 +19,7 @@ interface ConversationState {
 
 interface LlmChatState {
   conversations: Record<string, ConversationState>;
+  identities: Record<string, string>;
 
   getConversation: (id: string) => ConversationState;
   addUserMessage: (id: string, content: string) => void;
@@ -28,9 +30,8 @@ interface LlmChatState {
   setError: (id: string, error: string) => void;
   clearConversation: (id: string) => void;
   removeConversation: (id: string) => void;
-  /** Re-key conversations old id → new id after a workspace restore, and drop
-   *  any conversation whose id no longer belongs to a live panel. */
-  remapConversations: (idMap: Map<string, string>, liveIds: Set<string>) => void;
+  /** Restored panels get new runtime IDs. Keep inactive workspace transcripts under stable local keys. */
+  remapConversations: (identities: Map<string, string>) => void;
 }
 
 const EMPTY_CONVERSATION: ConversationState = {
@@ -43,6 +44,7 @@ export const useLlmChatStore = create<LlmChatState>()(
   persist(
     (set, get) => ({
       conversations: {},
+      identities: {},
 
       getConversation: (id: string) => {
         return get().conversations[id] ?? EMPTY_CONVERSATION;
@@ -171,27 +173,57 @@ export const useLlmChatStore = create<LlmChatState>()(
         }));
       },
 
-      remapConversations: (idMap, liveIds) => {
+      remapConversations: (identities) => {
         set((state) => {
-          const next: Record<string, ConversationState> = {};
-          for (const [oldId, conv] of Object.entries(state.conversations)) {
-            const newId = idMap.get(oldId) ?? oldId;
-            if (liveIds.has(newId)) next[newId] = conv;
+          const byIdentity = new Map<string, ConversationState>();
+          for (const [id, conv] of Object.entries(state.conversations)) {
+            const stable = state.identities[id] ?? id;
+            byIdentity.set(stable, conv.isStreaming ? {
+              ...conv, isStreaming: false,
+              messages: conv.messages.map(msg => msg.isStreaming ? { ...msg, isStreaming: false } : msg),
+            } : conv);
           }
-          return { conversations: next };
+          const next = new Map<string, ConversationState>();
+          for (const [id, stable] of identities) {
+            const conv = byIdentity.get(stable);
+            if (conv) next.set(id, conv);
+            byIdentity.delete(stable);
+          }
+          return {
+            identities: Object.fromEntries(identities),
+            conversations: Object.fromEntries([...byIdentity, ...next]),
+          };
         });
       },
 
       removeConversation: (id: string) => {
         set((state) => {
           const { [id]: _, ...rest } = state.conversations;
-          return { conversations: rest };
+          const { [id]: _identity, ...identities } = state.identities;
+          return { conversations: rest, identities };
         });
       },
     }),
     {
       name: 'tessera-llm-chats',
+      storage: createJSONStorage<Pick<LlmChatState, 'identities' | 'conversations'>>(() => {
+        const storage = localStorage;
+        return {
+          getItem: key => storage.getItem(key),
+          removeItem: key => storage.removeItem(key),
+          setItem(key, value) {
+            try {
+              storage.setItem(key, value);
+              reportStorageError('chats');
+            } catch {
+              // A full disk should never interrupt receiving a live reply.
+              reportStorageError('chats', 'Local API chat history could not be saved. Copy important replies before closing.');
+            }
+          },
+        };
+      }),
       partialize: (state) => ({
+        identities: state.identities,
         // Only persist conversations (not streaming state)
         conversations: Object.fromEntries(
           Object.entries(state.conversations).map(([id, conv]) => [

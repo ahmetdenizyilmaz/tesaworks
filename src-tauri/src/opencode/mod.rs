@@ -184,12 +184,10 @@ fn watch_native_sessions(server: &Arc<Server>) {
             drop(s);
             if let Ok(response) = request.send().await {
                 let mut stream = response.bytes_stream();
-                let mut buffer = String::new();
+                let mut buffer = crate::util::stream_lines::StreamLines::default();
                 while let Some(Ok(bytes)) = stream.next().await {
-                    buffer.push_str(&String::from_utf8_lossy(&bytes));
-                    while let Some(end) = buffer.find('\n') {
-                        let line = buffer[..end].trim_end_matches('\r').to_string();
-                        buffer.drain(..=end);
+                    for line in buffer.push(&bytes) {
+                        let line = line.trim_end_matches('\r');
                         let Some(data) = line.strip_prefix("data: ") else {
                             continue;
                         };
@@ -225,8 +223,8 @@ fn watch_native_sessions(server: &Arc<Server>) {
                             }
                         }
                     }
-                    if buffer.len() > 4 * 1024 * 1024 {
-                        buffer.clear();
+                    if buffer.pending_bytes() > 4 * 1024 * 1024 {
+                        buffer = Default::default();
                     }
                 }
             }
@@ -373,9 +371,13 @@ pub async fn opencode_configure(
         .join("opencode")
         .join(&config.data_id);
     let mut runtime = config.runtime_config()?;
+    if let Some(url) = crate::fastsh::register(&app,&id,&config.cwd,crate::fastsh::Provider::OpenCode,
+        config.permission=="allow" && config.agent=="build") {
+        runtime["mcp"]["tesaworks-fastsh"] = json!({"type":"remote","url":url,"headers":{"Authorization":"Bearer {env:TESSERA_PANEL_TOKEN}"},"oauth":false});
+    }
     if let Some(bus) = app.try_state::<crate::panelbus::PanelBus>() {
         if let (true, Some(bus_port)) = (bus.is_enabled(), bus.port) {
-            runtime["mcp"] = json!({"tessera-panels":{"type":"remote","url":format!("http://127.0.0.1:{bus_port}/mcp/{id}"),"headers":{"Authorization":"Bearer {env:TESSERA_PANEL_TOKEN}"},"oauth":false}});
+            runtime["mcp"]["tessera-panels"] = json!({"type":"remote","url":format!("http://127.0.0.1:{bus_port}/mcp/{id}"),"headers":{"Authorization":"Bearer {env:TESSERA_PANEL_TOKEN}"},"oauth":false});
         }
     }
     let token = app
@@ -643,9 +645,11 @@ pub async fn opencode_respond(
 #[tauri::command]
 pub async fn opencode_close(
     id: String,
+    app: AppHandle,
     state: tauri::State<'_, OpenCodeManager>,
 ) -> Result<(), String> {
     let _guard = state.gate.lock().await;
+    crate::fastsh::forget(&app,&id);
     let server = state.sessions.lock().unwrap().remove(&id);
     if let Some(s) = server {
         s.stop();

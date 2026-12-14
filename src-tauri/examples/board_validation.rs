@@ -25,6 +25,7 @@ fn fixture_exit(app: AppHandle) {
 fn main() {
     let folder = PathBuf::from(std::env::args_os().nth(1).expect("fixture folder"));
     let conn = rusqlite::Connection::open(folder.join("board.db")).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     board::create_tables(&conn).unwrap();
     let mut ctx = tauri::generate_context!();
     ctx.config_mut().identifier = "com.tesaworks.board-validation".into();
@@ -41,6 +42,9 @@ fn main() {
         })
         .invoke_handler(tesaworks_lib::main_view_commands(tauri::generate_handler![
             board::board_snapshot,
+            board::board_status,
+            board::board_set_enabled,
+            board::board_mark_seen,
             board::board_save_tag,
             board::board_set_done,
             board::board_file,

@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/nickel-org/nickel.rs/master/schema/tauri.conf.json",
   "productName": "TesaWorks",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "identifier": "com.tessera.app",
   "build": {
     "beforeDevCommand": "npm run dev",

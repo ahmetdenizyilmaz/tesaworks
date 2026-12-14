@@ -475,12 +475,14 @@ fn date_and_cursor_pagination_do_not_skip_records_with_identical_timestamps() {
     for (id, at) in [("a", 100), ("b", 100), ("c", 100), ("old", 10)] {
         save(&conn, &Record::turn(id.into(), actor(), "s".into(), at)).unwrap();
     }
-    let (first, more) = read_page(&conn, None, Some(50), Some(2)).unwrap();
+    let (mut first, more) = read_page(&conn, None, Some(50), Some(2)).unwrap();
     assert!(more);
     assert_eq!(
         first.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
         ["c", "b"]
     );
+    append_pending(&conn, &mut first, ["b", "old", "missing", "old", "a"].map(String::from).to_vec()).unwrap();
+    assert_eq!(first.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["c", "b", "old", "a"]);
     let (second, more) = read_page(
         &conn,
         Some(Cursor {

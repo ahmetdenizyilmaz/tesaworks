@@ -1,9 +1,10 @@
+@import './motion.css';
 .coding-wrapped {
   container-type: inline-size;
   background: var(--bg-primary);
   color: var(--text-primary);
   min-height: 100%;
-  font: 13px/1.5 var(--font-ui, system-ui, sans-serif);
+  font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
   padding: clamp(12px, 3%, 34px);
 }
 .cw-content {
@@ -22,15 +23,15 @@
 }
 .cw-heading h2 {
   margin: 0;
-  font-weight: 550;
-  letter-spacing: -0.035em;
+  font-weight: 600;
+  letter-spacing: -0.025em;
   font-size: clamp(22px, 3.5cqw, 35px);
   line-height: 1.12;
 }
 .cw-heading em {
-  font-family: Georgia, serif;
-  font-weight: 500;
-  color: var(--accent);
+  font-style: normal;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--accent) 80%, var(--text-primary));
 }
 .coding-wrapped button {
   display: inline-flex;
@@ -139,6 +140,20 @@
 .cw-sections input {
   accent-color: var(--accent);
 }
+.cw-comparison {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.cw-comparison output, .cw-comparison small {
+  display: block;
+  margin: 6px 0 0 21px;
+  line-height: 1.5;
+}
+.cw-comparison output {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .cw-note {
   margin: 14px 0;
 }
@@ -155,8 +170,40 @@
   border-radius: 12px;
   background: #101d24;
 }
-.cw-stage.portrait {
-  max-width: min(100%, 39vh);
+.cw-story.portrait {
+  width: min(100%, max(282px, 39vh));
+  margin-inline: auto;
+}
+.cw-segments {
+  display: flex;
+  gap: 4px;
+}
+.coding-wrapped .cw-segments button {
+  padding: 8px 0;
+  background: transparent;
+  border: 0;
+  min-width: 0;
+  flex: 1;
+}
+.cw-segments span {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--border);
+}
+.cw-segments span::before {
+  content: '';
+  display: block;
+  height: 4px;
+  transform-origin: left;
+  transform: scaleX(0);
+  background: var(--accent);
+}
+.cw-segments :is(.seen, [aria-current], :hover) span::before {
+  transform: scaleX(1);
+}
+.cw-segments button.running span::before {
+  animation: wrapped-progress 6s linear both;
 }
 .cw-stage svg {
   display: block;

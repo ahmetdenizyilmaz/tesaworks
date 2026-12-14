@@ -20,7 +20,54 @@ let browser,
   stderr = '';
 const invoke = (command, args = {}) =>
   page.evaluate(({ command, args }) => window.boardFixture.invoke(command, args), { command, args });
-async function launch() {
+const sidebar = () => page.getByRole('button', {name: /^Agent Board( ·|$)/});
+const badge = () => page.locator('.board-unread-badge');
+const divider = () => page.getByRole('separator', { name: 'Resize sidebar' });
+async function checkWidth(width) {
+  await expect(divider()).toHaveAttribute('aria-valuenow', String(width));
+  await expect(page.locator('.sidebar-drawer')).toHaveCSS('width', width + 'px');
+}
+async function dragDivider(delta, cancel = false) {
+  const box = await divider().boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + delta, y, { steps: 5 });
+  if (cancel) await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(divider()).not.toHaveAttribute('data-dragging', '');
+}
+async function checkDrawerResize() {
+  await divider().dblclick();
+  await checkWidth(280);
+  const content = await page.locator('.sidebar-drawer-content').boundingBox();
+  expect((await divider().boundingBox()).x).toBeGreaterThanOrEqual(content.x + content.width);
+  await dragDivider(-150);
+  await checkWidth(220);
+  await divider().press('ArrowRight');
+  await checkWidth(230);
+  await dragDivider(200);
+  await checkWidth(430);
+  await dragDivider(-120, true);
+  await checkWidth(430);
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  await page.setViewportSize({ ...viewport, width: 520 });
+  await checkWidth(360);
+  await page.setViewportSize(viewport);
+  await checkWidth(430);
+  await page.getByTitle('Timeline (drag to workspace)').click();
+  await checkWidth(430);
+  await sidebar().click();
+  await checkWidth(430);
+}
+async function checkViewMenu(enabled) {
+  await page.getByRole('button', { name: 'View', exact: true }).click();
+  const menu = page.locator('.menu-bar');
+  await expect(menu.getByText('Activity & Token Flow')).toBeVisible();
+  await expect(menu.getByText('Agent Board', { exact: true })).toHaveCount(enabled ? 1 : 0);
+  await page.getByRole('button', { name: 'View', exact: true }).click();
+}
+async function launch(enabled = true) {
   child = spawn(exe, [folder], {
     windowsHide: true,
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -55,8 +102,9 @@ async function launch() {
     )
     .toBe(true);
   page.on('pageerror', (e) => errors.push(e.message));
-  await expect(page.getByRole('region', { name: 'Agent Board', exact: true })).toBeVisible({ timeout: 30000 });
-  await expect(page.getByRole('button', { name: 'Doc', exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('button', {name:'Show settings'})).toBeVisible({ timeout: 30000 });
+  if (enabled) await expect(sidebar()).toBeVisible();
+  else await expect(sidebar()).toHaveCount(0);
 }
 async function close() {
   if (page) await invoke('fixture_exit').catch(() => {});
@@ -95,6 +143,7 @@ try {
   await writeFile(join(folder, 'check.txt'), 'Check the title bar.');
   await writeFile(join(folder, 'manual.pdf'), '%PDF-1.4\n');
   await launch();
+  await checkViewMenu(true);
   const alpha = await invoke('fixture_peer', { id: 'alpha' }),
     beta = await invoke('fixture_peer', { id: 'beta' });
   const { tools } = await rpc(alpha, 'tools/list', {});
@@ -108,7 +157,16 @@ try {
   ]);
   const guide = await call(alpha, 'post_to_board', { tag: 'Doc', path: 'guide.md', title: 'Read the guide' });
   expect(guide.error).toBe(false);
+  await expect(badge()).toHaveText('1');
+  await sidebar().click();
+  await expect(page.getByRole('region', { name: 'Agent Board', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Read the guide', exact: true })).toBeVisible();
+  await expect(badge()).toHaveCount(0);
+  await checkDrawerResize();
+  await sidebar().click();
+  await expect(page.locator('.agent-board')).toHaveCount(0);
+  await sidebar().click();
+  await checkWidth(430);
   const guideline = page.getByText('Guides, documentation and reference material prepared for the user.');
   await expect(guideline).toBeVisible();
   await page.getByText('Posting guidelines', { exact: true }).click();
@@ -133,9 +191,11 @@ try {
   ).toContain('Designs for sign-off');
   const publish = async (peer, tag, path, title) => call(peer, 'post_to_board', { tag, path, title });
   expect((await publish(alpha, 'review', 'check.txt', 'Alpha review')).error).toBe(false);
-  expect((await publish(beta, 'Review', 'manual.pdf', 'Beta review')).error).toBe(false);
-  await expect(page.locator('.board-row')).toHaveCount(2);
+  await expect(page.locator('.board-row')).toHaveCount(1);
+  await expect(badge()).toHaveCount(0);
   await page.getByLabel('Filter by session').selectOption('codex:thread-alpha');
+  expect((await publish(beta, 'Review', 'manual.pdf', 'Beta review')).error).toBe(false);
+  await expect(badge()).toHaveText('1');
   await expect(page.locator('.board-row')).toHaveCount(1);
   await page.getByRole('button', { name: 'Mark done Alpha review' }).click();
   await expect(page.locator('.board-row')).toHaveClass(/is-done/);
@@ -143,8 +203,11 @@ try {
   expect(retry.data.done).toBe(true);
   await page.getByLabel('Open only').check();
   await expect(page.locator('.board-row')).toHaveCount(0);
+  await expect(badge()).toHaveText('1');
   await page.getByLabel('Filter by session').selectOption('');
   await expect(page.getByRole('button', { name: 'Beta review', exact: true })).toBeVisible();
+  await expect(badge()).toHaveCount(0);
+  await sidebar().click();
   await page.getByRole('button', { name: 'Show settings' }).click();
   await page.getByRole('button', { name: 'Edit Review' }).click();
   await page.getByLabel('Tab name').fill('Approval');
@@ -158,10 +221,68 @@ try {
   );
   expect((await publish(alpha, 'Test', 'missing.md', 'missing')).error).toBe(true);
   expect((await publish(alpha, 'Open', 'program.exe', 'bad')).error).toBe(true);
+  await expect(badge()).toHaveCount(0);
   expect((await publish(alpha, 'Test', 'check.txt', 'Manual test')).error).toBe(false);
   expect((await publish(beta, 'Open', 'manual.pdf', 'Supply icon')).error).toBe(false);
+  await expect(badge()).toHaveText('2');
+  const toggle = () => page.getByRole('switch', {name:'Enable Agent Board'});
+  await expect(toggle()).toBeChecked();
+  await toggle().click();
+  await expect(toggle()).not.toBeChecked();
+  await expect(sidebar()).toHaveCount(0);
+  await expect(page.getByRole('button', {name:'Add tab'})).toHaveCount(0);
+  await checkViewMenu(false);
+  const disabledList = (await rpc(alpha, 'tools/list', {})).tools.map(t => t.name);
+  expect(disabledList).not.toContain('post_to_board');
+  expect(disabledList).not.toContain('list_board_tags');
+  expect(disabledList).toContain('send_to_panel');
+  expect((await rpc(alpha,'initialize',{})).instructions).not.toContain('post_to_board');
+  expect((await call(alpha,'list_board_tags')).error).toBe(true);
+  expect((await publish(alpha,'Doc','manual.pdf','Rejected')).data.error).toContain('disabled');
+  await close();
+  await launch(false);
+  await page.getByRole('button', { name: 'Show settings' }).click();
+  await expect(toggle()).not.toBeChecked();
+  await toggle().click();
+  await expect(toggle()).toBeChecked();
+  await expect(badge()).toHaveText('2');
   await close();
   await launch();
+  await expect(badge()).toHaveText('2');
+  await sidebar().click();
+  await expect(page.getByRole('button', {name:'Supply icon',exact:true})).toBeVisible();
+  await checkWidth(430);
+  await divider().dblclick();
+  await checkWidth(280);
+  await expect(badge()).toHaveText('1');
+  await expect(page.getByRole('button', {name:'Test',exact:true}).locator('.board-tab-count')).toHaveText('1');
+  await sidebar().click();
+  await expect(page.getByRole('button', {name:'Manual test',exact:true})).toBeVisible();
+  await expect(badge()).toHaveCount(0);
+  await page.getByTitle('Open as panel in workspace').click();
+  await expect(page.locator('.widget-panel .agent-board')).toBeVisible();
+  const peer = await invoke('fixture_peer', { id: 'alpha' });
+  await page.evaluate(() => window.boardFixture.focusOther());
+  expect((await publish(peer, 'Doc', 'manual.pdf', 'Unfocused panel')).error).toBe(false);
+  await expect(page.getByRole('button', {name:'Unfocused panel', exact:true})).toBeVisible();
+  await expect(badge()).toHaveText('1');
+  await sidebar().click();
+  await expect(badge()).toHaveCount(0);
+  expect((await publish(peer, 'Open', 'guide.md', 'Action needed')).error).toBe(false);
+  await expect(badge()).toHaveText('1');
+  await expect(page.getByRole('button', {name:'Doc',exact:true})).toHaveAttribute('aria-pressed','true');
+  await sidebar().click();
+  await expect(page.getByRole('button', {name:'Action needed',exact:true})).toBeVisible();
+  await expect(badge()).toHaveCount(0);
+  await invoke('board_set_enabled', { enabled: false });
+  await expect(page.getByText('Agent Board is off')).toBeVisible();
+  await expect(sidebar()).toHaveCount(0);
+  await invoke('board_set_enabled', { enabled: true });
+  await expect(sidebar()).toBeVisible();
+  await page.evaluate(()=>window.boardFixture.enterFolder());
+  await expect(page.locator('.agent-board')).toHaveCount(0);
+  await sidebar().click();
+  await expect(page.locator('.widget-panel .agent-board')).toBeVisible();
   await page.getByRole('button', { name: 'Approval', exact: true }).click();
   await expect(page.locator('.board-row')).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'Reopen Alpha review' })).toHaveAttribute(
@@ -175,10 +296,12 @@ try {
   await expect(page.getByRole('alert')).toContainText('missing or inaccessible');
   expect(errors).toEqual([]);
   console.log(
-    'PASS native MCP discovery, live tag edits, attributed Markdown/TXT/PDF posts, preview, session and status filters, retries, missing files and persistence across restart',
+    'PASS sidebar resize, keyboard, cancel and reset, grouped focus, unread badges, enable switch, MCP discovery and rejection, live tag edits, document posts, preview, filters, retries, missing files and persistence across restarts',
   );
 } catch (e) {
+  await page?.screenshot({ path: join(tmpdir(), 'tesaworks-board-test.png'), scale: 'css', timeout: 3000 }).catch(() => {});
   console.error(stderr.slice(-1300));
+  console.error(await page?.locator('body').innerText().catch(() => ''));
   throw e;
 } finally {
   await close();

@@ -905,6 +905,11 @@ pub async fn antigravity_configure(
         state.sessions.lock().unwrap().insert(id.clone(), session.clone());
         session
     };
+    {
+        let inner = session.lock();
+        crate::fastsh::register(&app,&id,&inner.config.cwd,crate::fastsh::Provider::Antigravity,
+            inner.config.permission=="skip" && !inner.config.sandbox);
+    }
     if start {
         let _turns = session.gate.lock().await;
         if let Err(error) = session.ensure_ready().await {
@@ -980,8 +985,9 @@ pub async fn antigravity_new_conversation(id: String, state: tauri::State<'_, An
 }
 
 #[tauri::command]
-pub async fn antigravity_close(id: String, state: tauri::State<'_, AntigravityManager>) -> Result<(), String> {
+pub async fn antigravity_close(id: String, app: AppHandle, state: tauri::State<'_, AntigravityManager>) -> Result<(), String> {
     let _guard = state.gate.lock().await;
+    crate::fastsh::forget(&app,&id);
     let session = state.sessions.lock().unwrap().remove(&id);
     if let Some(session) = session {
         // Keep the session alive until its reader settles an active turn.

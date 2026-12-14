@@ -205,11 +205,19 @@ pub fn translate_servers(servers: Map<String, Value>) -> Result<Map<String, Valu
 fn panel_overrides(
     app: &AppHandle,
     id: &str,
+    config: &Config,
 ) -> Result<(Map<String, Value>, HashMap<String, String>), String> {
     let mut servers =
         crate::mcp::config::enabled_servers_json(&app.state::<crate::db::Database>())?;
     let mut env = HashMap::new();
     let bus = app.state::<crate::panelbus::PanelBus>();
+    if let Some(url) = crate::fastsh::register(app,id,&config.cwd,crate::fastsh::Provider::Codex,
+        config.sandbox=="danger-full-access" && config.approval_policy=="never"
+            && !servers.contains_key("fastsh") && !servers.contains_key("tesaworks-fastsh")) {
+        let key = "TESSERA_PANEL_BUS_TOKEN";
+        env.insert(key.into(),bus.token_for(id));
+        servers.insert("tesaworks-fastsh".into(),json!({"url":url,"bearer_token_env_var":key}));
+    }
     if let Some(port) = bus.port.filter(|_| bus.is_enabled()) {
         let env_name = "TESSERA_PANEL_BUS_TOKEN";
         env.insert(env_name.into(), bus.token_for(id));
@@ -222,6 +230,17 @@ fn panel_overrides(
         );
     }
     Ok((translate_servers(servers)?, env))
+}
+
+// The native terminal can change /permissions without a reconnect. Always
+// consult the effective thread policy, including the one returned on resume.
+pub fn fastsh_access(app:&AppHandle,id:&str)->bool {
+    app.state::<CodexManager>().client(id).is_ok_and(|client| {
+        client.settings_event.lock().unwrap().as_ref().is_some_and(|event| {
+            let policy=&event["message"]["params"]["threadSettings"];
+            policy["sandboxPolicy"]["type"]=="dangerFullAccess" && policy["approvalPolicy"]=="never"
+        })
+    })
 }
 
 pub fn supported_request(method: &str) -> bool {
@@ -411,7 +430,10 @@ pub async fn configure(
         }
     }
     manager.close(&id);
-    let (overrides, env) = panel_overrides(app, &id)?;
+    let (overrides, env) = panel_overrides(app, &id, &config)?;
+    let fastsh_tip = if overrides.contains_key("mcp_servers.tesaworks-fastsh") {
+        app.state::<crate::fastsh::Fastsh>().instructions()
+    } else { "" };
     let client = Client::spawn_tracked(
         &id,
         executable::resolve(Some(&config.executable_path))?,
@@ -422,9 +444,9 @@ pub async fn configure(
     )
     .await?;
     let mut params = config.thread_params(overrides);
-    let bus_instructions = crate::panelbus::MESSAGING_INSTRUCTIONS;
+    let bus_instructions = crate::panelbus::messaging_instructions(app);
     params["developerInstructions"] =
-        json!(format!("{}\n{}", config.instructions, bus_instructions));
+        json!(format!("{}\n{}\n{}", config.instructions, bus_instructions, fastsh_tip));
     let method = if let Some(sid) = thread_id.filter(|s| !s.is_empty()) {
         *client.thread.lock().unwrap() = Some(sid.clone());
         params["threadId"] = json!(sid);
@@ -633,11 +655,12 @@ pub async fn codex_respond(
 }
 
 #[tauri::command]
-pub async fn codex_close(id: String, state: tauri::State<'_, CodexManager>) -> Result<(), String> {
+pub async fn codex_close(id: String, app: AppHandle, state: tauri::State<'_, CodexManager>) -> Result<(), String> {
     // A close racing initial configuration must run after insertion, otherwise
     // a server could appear after its panel was already removed.
     let _gate = state.gate.lock().await;
     state.close(&id);
+    crate::fastsh::forget(&app,&id);
     Ok(())
 }
 

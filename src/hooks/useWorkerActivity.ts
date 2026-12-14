@@ -110,7 +110,13 @@ export function useWorkerActivity(): void {
         let refreshOffset = 0;
         do {
           const refreshIds = pending.slice(refreshOffset, refreshOffset + 1000);
-          const page: ActivityPage = await invoke('activity_list', { since: scanSince, before, limit: 500, refreshIds, liveSessions: before === null ? liveSessions : [] });
+          // If the last timeline page was shorter than the pending list,
+          // request only the remaining IDs without restarting pagination.
+          const refreshOnly = before === null && refreshOffset > 0;
+          const page: ActivityPage = await invoke('activity_list', {
+            since: refreshOnly ? Number.MAX_SAFE_INTEGER : scanSince, before, limit: 500, refreshIds,
+            liveSessions: refreshOffset === 0 ? liveSessions : [],
+          });
           if (disposed) return;
           if (page.health.error) throw new Error(page.health.error);
           for (const r of page.records) records.set(r.id, r);
@@ -123,10 +129,14 @@ export function useWorkerActivity(): void {
         const collected = [...records.values()];
         activityCheckedAt = performance.now();
         ingestOfficeRecords(collected);
-        const waiting = new Set(store.pendingRecords);
+        // Every pending ID was refreshed. Drop deleted turns and allow a short
+        // grace period for late usage. Full scans still reconcile corrections.
+        const waiting = new Set<string>();
+        const cutoff = Date.now() - 60_000;
         for (const r of collected) {
           if (r.kind !== 'turn') continue;
-          if (r.usage && ['completed', 'failed', 'interrupted'].includes(r.status)) waiting.delete(r.id); else waiting.add(r.id);
+          const terminal = ['completed', 'failed', 'interrupted'].includes(r.status);
+          if (!terminal || (!r.usage && !r.usageNote && r.updatedAt >= cutoff)) waiting.add(r.id);
           const previous = latest.get(r.actor.id);
           if (!previous || r.startedAt >= previous.startedAt) latest.set(r.actor.id, r);
           const key = `${r.actor.provider}:${r.sessionId}`, previousSession = latestBySession.get(key);

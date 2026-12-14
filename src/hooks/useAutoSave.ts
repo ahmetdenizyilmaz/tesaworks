@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useInstanceStore } from '../store/instanceStore';
 import { useLayoutStore } from '../store/layoutStore';
-import { useGroupStore } from '../store/groupStore';
+import { getPanelLocations, useGroupStore } from '../store/groupStore';
 import { usePluginStore } from '../store/pluginStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { useSessionStore } from '../store/sessionStore';
@@ -11,7 +11,8 @@ import { useAppearanceStore } from '../store/appearanceStore';
 import { usePanelLockStore } from '../store/panelLockStore';
 import { useWorkspaceWindowStore } from '../store/workspaceWindowStore';
 import { closeWindowViewsForExit } from '../lib/workspaceWindows';
-import { restoreOnce, saveNow, scheduleSave } from '../lib/workspaceSerializer';
+import { flushOffice } from '../lib/officeStorage';
+import { cancelScheduledSave, restoreOnce, saveNow, scheduleSave } from '../lib/workspaceSerializer';
 
 const AUTOSAVE_INTERVAL = 30000; // 30 seconds
 
@@ -44,10 +45,7 @@ export function useAutoSave() {
         // resumable session), and anything without a claudeSessionId (an
         // id-less row can't be reopened and was just accumulating junk on
         // every close).
-        const real = new Set<string>(useLayoutStore.getState().tabOrder);
-        for (const g of useGroupStore.getState().groups.values()) {
-          for (const c of g.childIds) real.add(c);
-        }
+        const real = getPanelLocations();
         instances.forEach((inst) => {
           if (!real.has(inst.id) || inst.config.llmConfig) return;
           if (!inst.claudeSessionId) return;
@@ -72,7 +70,10 @@ export function useAutoSave() {
       // core:window:allow-destroy permission) the close stays prevented and
       // the window becomes impossible to close.
       try {
-        await closeWindowViewsForExit();
+        await Promise.all([
+          closeWindowViewsForExit(),
+          Promise.race([flushOffice().catch(console.error), new Promise(resolve => setTimeout(resolve, 1500))]),
+        ]);
         await getCurrentWindow().destroy();
       } catch (err) {
         console.error('Window destroy failed — forcing exit:', err);
@@ -95,7 +96,10 @@ export function useAutoSave() {
 
   // Debounced save on every workspace mutation
   useEffect(() => {
-    if (!autoSave) return;
+    if (!autoSave) {
+      cancelScheduledSave();
+      return;
+    }
 
     const unsubs = [
       useInstanceStore.subscribe(scheduleSave),

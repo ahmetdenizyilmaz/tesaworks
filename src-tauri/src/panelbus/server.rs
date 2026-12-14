@@ -107,7 +107,8 @@ async fn handle(
         }
         return Ok(text_response(StatusCode::BAD_REQUEST, "invalid session event"));
     }
-    let panel_id = match path.strip_prefix("/mcp/") {
+    let fast_route = path.starts_with("/fastsh/");
+    let panel_id = match path.strip_prefix(if fast_route { "/fastsh/" } else { "/mcp/" }) {
         Some(rest) if !rest.is_empty() => rest.trim_end_matches('/').to_string(),
         _ => return Ok(text_response(StatusCode::NOT_FOUND, "not found")),
     };
@@ -137,7 +138,10 @@ async fn handle(
         return Ok(text_response(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
 
-    let body = match req.into_body().collect().await {
+    let fastsh = app.try_state::<crate::fastsh::Fastsh>();
+    let agy = !fast_route && fastsh.as_ref().is_some_and(|f| f.available(&panel_id, true));
+    let limit = if fast_route { 1024 * 1024 } else { usize::MAX };
+    let body = match http_body_util::Limited::new(req.into_body(), limit).collect().await {
         Ok(b) => b.to_bytes(),
         Err(e) => {
             return Ok(text_response(
@@ -169,6 +173,27 @@ async fn handle(
     // Notifications carry no id and expect no body.
     let is_notification = parsed.get("id").is_none();
 
+    if fast_route || agy {
+        let Some(service) = fastsh.as_ref() else {
+            return Ok(text_response(StatusCode::NOT_FOUND, "Fastsh unavailable"));
+        };
+        if method == "notifications/cancelled" {
+            service.cancel(&panel_id, &params["requestId"]);
+        }
+        if method == "tools/list" {
+            let mut list = if agy { tools::definitions(&app) } else { vec![] };
+            list.extend(service.definitions(&panel_id, agy));
+            return Ok(json_response(rpc_ok(id, json!({"tools":list}))));
+        }
+        if method == "tools/call" && (fast_route || params["name"].as_str().is_some_and(|n| n.starts_with("fastsh_"))) {
+            if is_notification || !(id.is_number() || id.is_string()) {
+                return Ok(json_response(rpc_error(Value::Null, -32600, "Fastsh requires a request ID")));
+            }
+            let result = service.call(&app, &panel_id, &id, agy, &params).await;
+            return Ok(json_response(rpc_ok(id, result)));
+        }
+    }
+
     match method {
         "initialize" => {
             // Echo the client's protocol version rather than pinning a date we
@@ -183,10 +208,12 @@ async fn handle(
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": {
-                        "name": "tessera-panels",
+                        "name": if fast_route { "tesaworks-fastsh" } else { "tessera-panels" },
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": super::MESSAGING_INSTRUCTIONS,
+                    "instructions": if fast_route {fastsh.as_ref().unwrap().instructions().to_string()}
+                        else if agy {format!("{} {}",super::messaging_instructions(&app),fastsh.as_ref().unwrap().instructions())}
+                        else {super::messaging_instructions(&app)},
                 }),
             )))
         }

@@ -43,7 +43,8 @@ fn ensure_idle(app: &AppHandle, id: &str) -> Result<(), String> {
         bus.with_registry(|r| r.get(id).is_some_and(|p| p.busy || p.awaiting_user)));
     let codex_busy = app.state::<crate::codex::CodexManager>().client(id).is_ok_and(|client|
         client.busy.load(Ordering::Acquire) || !client.requests.lock().unwrap().is_empty());
-    if reported_busy || codex_busy || app.state::<crate::stream::manager::StreamJsonManager>().has_pending_turn(id) {
+    let fastsh_busy = app.try_state::<crate::fastsh::Fastsh>().is_some_and(|s| s.busy(id));
+    if reported_busy || codex_busy || fastsh_busy || app.state::<crate::stream::manager::StreamJsonManager>().has_pending_turn(id) {
         return Err("This panel is working or waiting for an answer. Finish or stop its turn before hibernating.".into());
     }
     Ok(())
@@ -65,9 +66,9 @@ pub async fn panel_hibernate(id: String, preview_id: String, preview: PanelPrevi
         // Closing an app-server alone would leave its terminal client alive.
         crate::pty::manager::pty_kill(id.clone(), app.clone(), app.state()).await?;
         crate::stream::manager::stream_kill(id.clone(), app.clone(), app.state()).await?;
-        crate::codex::codex_close(id.clone(), app.state()).await?;
-        crate::opencode::opencode_close(id.clone(), app.state()).await?;
-        crate::antigravity::antigravity_close(id.clone(), app.state()).await?;
+        crate::codex::codex_close(id.clone(), app.clone(), app.state()).await?;
+        crate::opencode::opencode_close(id.clone(), app.clone(), app.state()).await?;
+        crate::antigravity::antigravity_close(id.clone(), app.clone(), app.state()).await?;
         Ok::<(), String>(())
     }.await;
     if result.is_err() { state.sleeping.lock().unwrap().remove(&id); }

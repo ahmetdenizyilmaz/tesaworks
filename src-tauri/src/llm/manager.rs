@@ -1,6 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
 use crate::activity::{model::{Actor, Record, now}, record_api};
@@ -16,7 +15,35 @@ pub struct LlmSession {
     /// Forwarded to providers that accept it; the anthropic path ignores it
     /// (current Claude models reject the parameter).
     pub temperature: Option<f32>,
-    pub cancel: Arc<tokio::sync::Notify>,
+    // Removing or replacing a session drops the sender and cancels its task.
+    cancel: Option<oneshot::Sender<()>>,
+    request_id: Option<String>,
+}
+
+impl LlmSession {
+    fn begin_request(&mut self, request_id: &str) -> Result<oneshot::Receiver<()>, String> {
+        if self.cancel.as_ref().is_some_and(|tx| !tx.is_closed()) {
+            return Err("A reply is already in progress".into());
+        }
+        let (tx, rx) = oneshot::channel();
+        self.request_id = Some(request_id.to_owned());
+        self.cancel = Some(tx);
+        Ok(rx)
+    }
+
+    fn cancel_request(&mut self, request_id: &str) {
+        if self.request_id.as_deref() == Some(request_id) {
+            self.cancel.take();
+        }
+    }
+}
+
+async fn while_active<T>(cancel: oneshot::Receiver<()>, work: impl std::future::Future<Output=T>) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = cancel => None,
+        result = work => Some(result),
+    }
 }
 
 pub struct LlmManager {
@@ -34,12 +61,16 @@ impl LlmManager {
 }
 
 #[derive(Clone, serde::Serialize)]
-struct ChunkPayload {
+#[serde(rename_all = "camelCase")]
+struct ChunkPayload<'a> {
+    request_id: &'a str,
     content: String,
 }
 
 #[derive(Clone, serde::Serialize)]
-struct ErrorPayload {
+#[serde(rename_all = "camelCase")]
+struct ErrorPayload<'a> {
+    request_id: &'a str,
     error: String,
 }
 
@@ -61,7 +92,8 @@ pub async fn llm_create_session(
         api_key,
         system_prompt,
         temperature,
-        cancel: Arc::new(tokio::sync::Notify::new()),
+        cancel: None,
+        request_id: None,
     };
     state.sessions.lock().await.insert(id, session);
     Ok(())
@@ -73,9 +105,10 @@ pub async fn llm_send_message(
     state: tauri::State<'_, LlmManager>,
     id: String,
     messages_json: String,
+    request_id: String,
 ) -> Result<(), String> {
-    let sessions = state.sessions.lock().await;
-    let session = sessions.get(&id).ok_or("Session not found")?;
+    let mut sessions = state.sessions.lock().await;
+    let session = sessions.get_mut(&id).ok_or("Session not found")?;
 
     let provider = session.provider.clone();
     let model = session.model.clone();
@@ -83,7 +116,6 @@ pub async fn llm_send_message(
     let api_key = session.api_key.clone();
     let system_prompt = session.system_prompt.clone();
     let temperature = session.temperature;
-    let cancel = session.cancel.clone();
 
     let request = providers::build_request(
         &state.client,
@@ -96,6 +128,7 @@ pub async fn llm_send_message(
         temperature,
     )?;
 
+    let cancel = session.begin_request(&request_id)?;
     drop(sessions);
 
     let chunk_event = format!("llm-chunk-{}", id);
@@ -112,8 +145,8 @@ pub async fn llm_send_message(
     record.status = "running".into();
     record_api(&app_handle, record.clone());
     tokio::spawn(async move {
-        let mut cancelled = false;
-        let result = async {
+        // Stop even while waiting for headers or an HTTP error body.
+        let result = while_active(cancel, async {
             use futures_util::StreamExt;
 
             let response = request
@@ -131,61 +164,32 @@ pub async fn llm_send_message(
             }
 
             let mut stream = response.bytes_stream();
-            let mut buffer = String::new();
-
-            loop {
-                tokio::select! {
-                    _ = cancel.notified() => {
-                        cancelled = true;
-                        break;
-                    }
-                    chunk = stream.next() => {
-                        match chunk {
-                            Some(Ok(bytes)) => {
-                                let text = String::from_utf8_lossy(&bytes);
-                                buffer.push_str(&text);
-
-                                while let Some(newline_pos) = buffer.find('\n') {
-                                    let line = buffer[..newline_pos].trim().to_string();
-                                    buffer = buffer[newline_pos + 1..].to_string();
-
-                                    if line.is_empty() {
-                                        continue;
-                                    }
-
-                                    if let Some(usage) = providers::parse_usage(&provider, &line, record.usage.as_ref()) {
-                                        record.usage = Some(usage);
-                                        record.updated_at = now();
-                                        record_api(&app_handle, record.clone());
-                                    }
-                                    if let Some(content) = providers::parse_sse_chunk(&provider, &line) {
-                                        record.response.push_str(&content);
-                                        let _ = app_handle.emit(
-                                            &chunk_event,
-                                            ChunkPayload { content },
-                                        );
-                                    }
-                                }
-                            }
-                            Some(Err(e)) => {
-                                return Err(format!("Stream error: {}", e));
-                            }
-                            None => break,
-                        }
-                    }
+            let mut buffer = crate::util::stream_lines::StreamLines::default();
+            let mut consume = |line: &str| {
+                let line = line.trim();
+                if line.is_empty() { return; }
+                if let Some(usage) = providers::parse_usage(&provider, line, record.usage.as_ref()) {
+                    record.usage = Some(usage);
+                    record.updated_at = now();
+                    record_api(&app_handle, record.clone());
                 }
-            }
-
-            if !buffer.trim().is_empty() {
-                if let Some(usage) = providers::parse_usage(&provider, buffer.trim(), record.usage.as_ref()) { record.usage = Some(usage); }
-                if let Some(content) = providers::parse_sse_chunk(&provider, buffer.trim()) {
+                if let Some(content) = providers::parse_sse_chunk(&provider, line) {
                     record.response.push_str(&content);
-                    let _ = app_handle.emit(&chunk_event, ChunkPayload { content });
+                    let _ = app_handle.emit(&chunk_event, ChunkPayload { request_id: &request_id, content });
+                }
+            };
+            while let Some(chunk) = stream.next().await {
+                let bytes = chunk.map_err(|e| format!("Stream error: {e}"))?;
+                for line in buffer.push(&bytes) { consume(&line); }
+                if buffer.pending_bytes() > 16 * 1024 * 1024 {
+                    return Err("Streaming response line exceeds 16 MiB".into());
                 }
             }
+            consume(&buffer.finish());
             Ok::<(), String>(())
-        }
-        .await;
+        }).await;
+        let cancelled = result.is_none();
+        let result = result.unwrap_or(Ok(()));
 
         record.updated_at = now();
         record.status = if cancelled { "interrupted" } else if result.is_err() { "failed" } else { "completed" }.into();
@@ -193,10 +197,10 @@ pub async fn llm_send_message(
         record_api(&app_handle, record);
         match result {
             Ok(()) => {
-                let _ = app_handle.emit(&done_event, ());
+                let _ = app_handle.emit(&done_event, &request_id);
             }
             Err(e) => {
-                let _ = app_handle.emit(&error_event, ErrorPayload { error: e });
+                let _ = app_handle.emit(&error_event, ErrorPayload { request_id: &request_id, error: e });
             }
         }
     });
@@ -207,11 +211,12 @@ pub async fn llm_send_message(
 #[tauri::command]
 pub async fn llm_cancel(
     id: String,
+    request_id: String,
     state: tauri::State<'_, LlmManager>,
 ) -> Result<(), String> {
-    let sessions = state.sessions.lock().await;
-    if let Some(session) = sessions.get(&id) {
-        session.cancel.notify_one();
+    let mut sessions = state.sessions.lock().await;
+    if let Some(session) = sessions.get_mut(&id) {
+        session.cancel_request(&request_id);
     }
     Ok(())
 }
@@ -280,5 +285,30 @@ pub async fn llm_check_connection(
     match result {
         Ok(resp) => Ok(resp.status().is_success()),
         Err(_) => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::time::{timeout, Duration};
+
+    #[tokio::test]
+    async fn cancelling_or_dropping_a_session_interrupts_pending_io() {
+        let mut session = LlmSession {
+            provider: "test".into(), model: String::new(), base_url: String::new(),
+            api_key: None, system_prompt: String::new(), temperature: None, cancel: None, request_id: None,
+        };
+        let first = session.begin_request("one").unwrap();
+        session.cancel_request("old");
+        assert!(session.begin_request("two").is_err());
+        session.cancel_request("one");
+        assert_eq!(while_active(first, async { 1 }).await, None);
+        assert_eq!(while_active(session.begin_request("two").unwrap(), async { 2 }).await, Some(2));
+        let request = session.begin_request("three").unwrap();
+        let task = tokio::spawn(while_active(request, std::future::pending::<()>()));
+        tokio::task::yield_now().await;
+        drop(session);
+        assert_eq!(timeout(Duration::from_secs(2), task).await.unwrap().unwrap(), None);
     }
 }

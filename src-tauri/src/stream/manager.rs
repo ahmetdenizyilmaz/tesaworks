@@ -394,7 +394,8 @@ fn ensure_process(
     // and the frontend routinely passes null, which would silently disarm the
     // panel tools. Deliberately NOT --strict-mcp-config: that would switch off
     // the user's own ~/.claude.json servers.
-    let panel_cfg = crate::panelbus::spawn_config::write_for_panel(app, id);
+    let panel_cfg = crate::panelbus::spawn_config::write_for_panel(app, id, &cfg.cwd,
+        crate::fastsh::claude_access(cfg.dangerously_skip_permissions,cfg.permission_mode.as_deref()));
     if let Some(ref path) = panel_cfg {
         cmd.arg("--mcp-config").arg(path);
     }
@@ -895,8 +896,12 @@ pub async fn stream_control_request(
     id: String,
     subtype: String,
     payload: Option<serde_json::Value>,
+    app: AppHandle,
     state: tauri::State<'_, StreamJsonManager>,
 ) -> Result<String, String> {
+    if subtype == "set_permission_mode" && payload.as_ref().and_then(|p| p["mode"].as_str()) != Some("bypassPermissions") {
+        crate::fastsh::forget(&app,&id);
+    }
     let request_id = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances
@@ -958,6 +963,7 @@ pub async fn stream_kill(
         bus.forget_panel(&id);
     }
     crate::panelbus::spawn_config::remove_for_panel(&id);
+    crate::fastsh::forget(&app,&id);
     Ok(())
 }
 

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { officeStorage, officeHydrated } from '../lib/officeStorage';
 import type { OfficeLayout, OfficeWorker, GridPosition, WorkerActivity, WorkerProfile, OfficeReward, WearableSlot, OfficeSettlement, OfficeRates, OfficeLocation } from '../types/office';
 import { getDefaultLayout } from '../engine/defaultOffice';
 import { officeItem, itemForFurniture } from '../lib/officeCatalog';
@@ -162,8 +163,10 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
     if (!requestId || s.lastResetId === requestId) return;
     // Only this game's storage is backed up and reset. Agent instances, panel
     // layouts, conversation stores and analytics are never modified here.
-    const saved = localStorage.getItem('tessera-office');
-    if (saved) localStorage.setItem('tessera-office-before-reset', saved);
+    if (typeof indexedDB === 'undefined') {
+      const saved = localStorage.getItem('tessera-office');
+      if (saved) localStorage.setItem('tessera-office-before-reset', saved);
+    }
     set({ companyBase:0,modelBase:{},permanent:1,bankedBase:0,ownedLocations:['studio'],suppliedInventory:{},location:'studio',expansions:0,spinoffs:0,lifetimeCoins:0,legacyEarned:0,
       currency:0,totalEarned:0,completedTasks:0,inventory:{},purchasedItems:[],profiles:{},workers:{},panelAliases:{},
       rewards:[],claimed:{},ledger:{},pendingRecords:[],startedAt:Date.now(),lastResetId:requestId,
@@ -305,8 +308,12 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
   setShopOpen: shopOpen => set({ shopOpen, companyOpen:false, editMode: false, movingId: null,selectedItem:null,repeatPurchase:false, notice: null }),
 }), {
   name: 'tessera-office', version: 3,
+  storage: officeStorage,
   migrate: migrateOffice,
-  onRehydrateStorage: () => state => { state?.tickActivity(Date.now(),true); },
+  onRehydrateStorage: () => (state, error) => {
+    officeHydrated(error);
+    state?.tickActivity(Date.now(), true);
+  },
   partialize: s => ({ companyBase:s.companyBase, modelBase:s.modelBase, permanent:s.permanent, location:s.location, expansions:s.expansions, spinoffs:s.spinoffs, lifetimeCoins:s.lifetimeCoins, legacyEarned:s.legacyEarned, ledger:s.ledger, layout: s.layout, currency: s.currency, totalEarned: s.totalEarned, completedTasks: s.completedTasks,
     bankedBase:s.bankedBase, ownedLocations:s.ownedLocations, suppliedInventory:s.suppliedInventory, inventory: s.inventory, purchasedItems: s.purchasedItems, profiles: s.profiles, panelAliases: s.panelAliases, rewards: s.rewards, claimed: s.claimed,
     startedAt: s.startedAt, pendingRecords: s.pendingRecords, lastResetId:s.lastResetId }),
@@ -316,7 +323,7 @@ export const useOfficeGameStore = create<OfficeGameState>()(persist((set, get) =
 export function migrateOffice(saved: unknown, version: number): OfficeGameState {
   const old=saved as Partial<OfficeGameState>;
   if (version>=3) return old as OfficeGameState;
-  localStorage.setItem('tessera-office-before-tycoon-v3',JSON.stringify({version,state:saved}));
+  if (typeof indexedDB === 'undefined') localStorage.setItem('tessera-office-before-tycoon-v3',JSON.stringify({version,state:saved}));
   const inventory={...(old.inventory??{})}, profiles:Record<string,WorkerProfile>={};
   for (const [id,p] of Object.entries(old.profiles??{})) {
     const legacy=(p as WorkerProfile & {accessory?:string}).accessory;

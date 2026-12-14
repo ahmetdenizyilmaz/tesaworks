@@ -15,6 +15,7 @@ import { PanelShortcutBadge } from '../layout/PanelShortcutBadge';
 import { MovePanelButton } from '../groups/GroupPanelPicker';
 import { PanelAppearanceButton } from '../appearance/BackgroundSettings';
 import { PanelLockButton } from '../layout/PanelLockButton';
+import { usePanelLayout } from '../windows/PanelWindowContext';
 
 const WIDGET_INFO: Record<string, { icon: React.ReactNode; label: string }> = {
   projects: { icon: <FolderOpen size={14} />, label: 'Projects' },
@@ -34,7 +35,8 @@ interface WidgetPanelProps {
 
 export function WidgetPanel({ instanceId }: WidgetPanelProps) {
   const kind = useLayoutStore(s => s.widgetKinds[instanceId]);
-  const focusedId = useLayoutStore(s => s.focusedId);
+  const useWindowLayout = usePanelLayout();
+  const focusedId = useWindowLayout(s => s.focusedId);
 
   const info = WIDGET_INFO[kind] ?? { icon: null, label: 'Widget' };
 
@@ -51,9 +53,9 @@ export function WidgetPanel({ instanceId }: WidgetPanelProps) {
       case 'activity':
         return <Suspense fallback={null}><ActivityView /></Suspense>;
       case 'wrapped':
-        return <Suspense fallback={null}><WrappedPanel /></Suspense>;
+        return <Suspense fallback={null}><WrappedPanel instanceId={instanceId} /></Suspense>;
       case 'board':
-        return <Suspense fallback={null}><BoardView /></Suspense>;
+        return <Suspense fallback={<p role="status">Loading board…</p>}><BoardView active={focusedId === instanceId} /></Suspense>;
       case 'new-session':
         return <NewSessionWizard instanceId={instanceId} />;
       case 'timeline': {

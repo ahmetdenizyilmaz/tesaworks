@@ -13,25 +13,37 @@
       import WrappedPanel from '/src/components/wrapped/WrappedPanel.tsx';
       import { MenuBar } from '/src/components/menubar/MenuBar.tsx';
       import { Sidebar } from '/src/components/layout/Sidebar.tsx';
+      import { ensurePanelAtLevel, useGroupStore } from '/src/store/groupStore.ts';
+      import { useLayoutStore } from '/src/store/layoutStore.ts';
       import '/src/styles/global.css';
       window.exitFixture = () => invoke('fixture_exit');
+      const groups = useGroupStore.getState;
+      const layout = useLayoutStore.getState;
+      const folder = groups().createGroup(null, 'Test folder');
+      ensurePanelAtLevel(folder, null, 'group');
+      window.enterFixture = () => {
+        groups().enterGroup(folder);
+        groups().commitEnterGroup();
+      };
+      window.exitFolder = () => groups().exitGroup();
+      const open = () => layout().addWidgetPanel('wrapped');
       function App() {
-        const [open, setOpen] = React.useState(false),
-          el = React.createElement;
+        const id = useLayoutStore(s => s.tabOrder.find(k => s.widgetKinds[k] === 'wrapped'));
+        const el = React.createElement;
         return el(
           React.Fragment,
           null,
-          el(MenuBar, { onViewWidget: () => setOpen(true) }),
+          el(MenuBar, { onViewWidget: open }),
           el(
             'div',
             { style: { display: 'flex' } },
-            el(Sidebar, { onOpenWrapped: () => setOpen(true) }),
-            open &&
+            el(Sidebar, { onOpenWrapped: open }),
+            id &&
               el(
                 'div',
                 { style: { width: '80vw' } },
-                el(WrappedPanel),
-                el('button', { onClick: () => setOpen(false) }, 'Close fixture panel'),
+                el(WrappedPanel, { instanceId: id }),
+                el('button', { onClick: () => layout().removePanel(id) }, 'Close fixture panel'),
               ),
           ),
         );

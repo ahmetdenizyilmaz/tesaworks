@@ -2,7 +2,7 @@
   "name": "tesaworks",
   "description": "One workspace for AI agents, terminals, and apps",
   "private": true,
-  "version": "0.4.6",
+  "version": "0.4.7",
   "type": "module",
   "scripts": {
     "dev": "vite",

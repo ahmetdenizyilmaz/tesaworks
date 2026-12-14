@@ -726,13 +726,7 @@ pub async fn activity_list(
     let (mut records, has_more) = read_page(&conn, before, since, limit)?;
     // A long-running turn can begin before the latest page. Refresh pending
     // records the view already loaded without changing its pagination boundary.
-    for id in refresh_ids.unwrap_or_default().into_iter().take(1000) {
-        if !records.iter().any(|r| r.id == id) {
-            if let Some(record) = get(&conn, &id)? {
-                records.push(record);
-            }
-        }
-    }
+    append_pending(&conn, &mut records, refresh_ids.unwrap_or_default())?;
     // Keep these outside the paginated rows. Office activity follows the real
     // session identity and must not be limited by its coin-earning start date.
     for session in live_sessions.unwrap_or_default().into_iter().take(1000) {
@@ -751,6 +745,24 @@ pub async fn activity_list(
         has_more,
         health,
     })
+}
+
+fn append_pending(conn: &Connection, records: &mut Vec<Record>, ids: Vec<String>) -> Result<(), String> {
+    if ids.is_empty() { return Ok(()); }
+    let mut seen: std::collections::HashSet<_> = records.iter().map(|r| r.id.clone()).collect();
+    let missing: Vec<_> = ids.into_iter().take(1000).filter(|id| seen.insert(id.clone())).collect();
+    if missing.is_empty() { return Ok(()); }
+    // One indexed lookup batch. Keep the main page first for cursor pagination.
+    let mut query = conn.prepare_cached(
+        "SELECT a.data FROM json_each(?1) AS ids JOIN activity_records a ON a.id = ids.value ORDER BY ids.key"
+    ).map_err(|e| e.to_string())?;
+    let args = serde_json::to_string(&missing).map_err(|e| e.to_string())?;
+    let rows = query.query_map([args], |row| row.get::<_, String>(0)).map_err(|e| e.to_string())?;
+    for row in rows {
+        let data = row.map_err(|e| e.to_string())?;
+        records.push(serde_json::from_str(&data).map_err(|e| e.to_string())?);
+    }
+    Ok(())
 }
 
 fn read_page(

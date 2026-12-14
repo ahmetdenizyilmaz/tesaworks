@@ -1,0 +1,50 @@
+.sidebar-drawer {
+  position: relative;
+  flex: none;
+  min-height: 0;
+  /* Keep the grip clear of scrollbars inside the active view. */
+  padding-right: 6px;
+  background: var(--bg-surface);
+}
+.sidebar-drawer-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden auto;
+  background: var(--bg-primary);
+  border-right: 1px solid var(--border);
+}
+.sidebar-divider {
+  position: absolute;
+  inset: 0 -2px 0 auto;
+  z-index: 35;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.sidebar-divider::before,
+.sidebar-divider::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  width: 3px;
+  border-radius: 3px;
+  transition: background-color 120ms;
+}
+.sidebar-divider::before {
+  inset-block: 0;
+}
+.sidebar-divider::after {
+  top: calc(50% - 16px);
+  height: 32px;
+  background: var(--text-muted);
+}
+.sidebar-divider:is(:hover, :focus-visible, [data-dragging])::before {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.sidebar-divider:is(:hover, :focus-visible, [data-dragging])::after,
+.sidebar-divider[data-dragging]::before {
+  background: var(--accent);
+}

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useStore } from 'zustand';
+import { wrappedSession } from './session';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile, writeTextFile } from '@tauri-apps/plugin-fs';
-import { ArrowLeft, ArrowRight, Download, Film, Play, Pause, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Download, Film, Play, Pause, SlidersHorizontal, ImageDown, RotateCcw } from 'lucide-react';
 import {
-  defaults,
+  benchmarkPreview,
   dateRange,
   isoDay,
   makeStory,
@@ -14,159 +16,124 @@ import {
   type Period,
   type Report,
   type Section,
-  type Story,
 } from './story';
 import { slideSvg } from './artwork';
-import { storyHtml, storyVideo, videoMime } from './export';
+import { storyHtml, storyVideo, storyImage, videoMime } from './export';
 import './wrapped.css';
 
-export default function WrappedPanel() {
-  const [lang, setLang] = useState<Language>('en'),
-    [aspect, setAspect] = useState<Aspect>('16:9'),
-    [period, setPeriod] = useState<Period>('1');
-  const [range, setRange] = useState(() => dateRange(1)),
-    [advanced, setAdvanced] = useState(false),
-    [selected, setSelected] = useState<Section[]>(defaults);
-  const [story, setStory] = useState<Story | null>(null),
-    [index, setIndex] = useState(0),
-    [playing, setPlaying] = useState(false);
-  const [busy, setBusy] = useState<'scan' | 'html' | 'video' | null>(null),
-    [progress, setProgress] = useState(0),
-    [error, setError] = useState(''),
-    [saved, setSaved] = useState(''),
-    [partial, setPartial] = useState(false);
-  const job = useRef<string | null>(null),
-    encoding = useRef<AbortController | null>(null),
-    mounted = useRef(true);
-  const lastScan = useRef<{ report: Report; readAt: number } | null>(null);
+export default function WrappedPanel({ instanceId }: { instanceId: string }) {
+  const session = wrappedSession(instanceId);
+  const { lang, aspect, period, range, advanced, selected, compareTokens, story, index, busy, progress, error, saved, partial } = useStore(session.store);
+  const patch = session.store.setState;
+  // Only the clock belongs to this view. Returning to the folder pauses at the
+  // same slide, even if a background job finished while the view was away.
+  const [playing, setPlaying] = useState(false);
   const tr = (en: string, turkish: string) => (lang === 'en' ? en : turkish);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (job.current) void invoke('wrapped_cancel', { id: job.current }).catch(() => {});
-      encoding.current?.abort();
-    };
-  }, []);
+  const artwork = useMemo(() => story ? { __html: slideSvg(story, index) } : undefined, [story, index]);
   useEffect(() => {
     if (!playing || !story) return;
     if (index >= story.slides.length - 1) {
       setPlaying(false);
       return;
     }
-    const timer = window.setTimeout(() => setIndex((i) => i + 1), 4000);
+    const timer = window.setTimeout(() => patch({ index: index + 1 }), 6000);
     return () => clearTimeout(timer);
-  }, [index, playing, story]);
+  }, [index, playing, story, patch]);
+
+  function seek(position: number) {
+    if (!story) return;
+    setPlaying(false);
+    patch({ index: Math.max(0, Math.min(position, story.slides.length - 1)) });
+  }
+  function play() {
+    if (!story) return;
+    if (!playing && index === story.slides.length - 1) patch({ index: 0 });
+    setPlaying(!playing);
+  }
   function setWindow(value: Period) {
-    setPeriod(value);
-    if (value !== 'custom') setRange(dateRange(Number(value)));
-    setError('');
+    patch({ period: value, range: value === 'custom' ? range : dateRange(Number(value)), error: '' });
   }
   function toggle(id: Section) {
-    setSelected((old) => (old.includes(id) ? old.filter((s) => s !== id) : [...old, id]));
+    patch({ selected: selected.includes(id) ? selected.filter(s => s !== id) : [...selected, id] });
   }
-  function cancel() {
-    if (job.current) {
-      void invoke('wrapped_cancel', { id: job.current }).catch(() => {});
-    }
-    encoding.current?.abort();
-  }
-  const valid = !!(
-    range.start &&
-    range.end &&
-    range.start <= range.end &&
-    range.end <= isoDay(new Date()) &&
-    range.start >= '1970-01-01'
-  );
+  function cancel() { session.operation?.abort(); }
+  const valid = !!(range.start && range.end && range.start <= range.end &&
+    range.end <= isoDay(new Date()) && range.start >= '1970-01-01');
+
   async function generate() {
-    if (!valid || !selected.length || job.current) return;
+    if (!valid || !selected.length || session.operation) return;
     const id = crypto.randomUUID();
-    job.current = id;
-    setBusy('scan');
-    setError('');
-    setSaved('');
+    const control = new AbortController();
+    session.operation = control;
+    control.signal.addEventListener('abort', () => {
+      void invoke('wrapped_cancel', { id }).catch(() => {});
+    }, { once: true });
+    patch({ busy: 'scan', error: '', saved: '' });
     try {
-      // Changing language, aspect ratio or slides can reuse the same local scan.
-      const previous = lastScan.current;
+      const previous = session.lastScan;
       const recent = previous && previous.report.start === range.start && previous.report.end === range.end
         && Date.now() - previous.readAt < 5 * 60_000;
-      const r = recent ? previous.report : await invoke<Report>('wrapped_generate', { id, ...range });
-      if (!mounted.current) return;
-      if (!recent) lastScan.current = { report: r, readAt: Date.now() };
-      const result = makeStory(r, selected, lang, aspect);
-      setPartial(r.partial);
-      if (!result.slides.length)
-        setError(tr('No recorded activity in this date range.', 'Bu tarih aralığında kayıtlı etkinlik yok.'));
-      else {
-        setStory(result);
-        setIndex(0);
-        setPlaying(false);
+      const report = recent ? previous.report : await invoke<Report>('wrapped_generate', { id, ...range });
+      if (control.signal.aborted) return;
+      if (!recent) session.lastScan = { report, readAt: Date.now() };
+      const result = makeStory(report, selected, lang, aspect, compareTokens);
+      if (!result.slides.length) {
+        patch({ error: tr('No recorded activity in this date range.', 'Bu tarih aralığında kayıtlı etkinlik yok.') });
+      } else {
+        patch({ story: result, partial: report.partial, index: 0 });
+        setPlaying(result.slides.length > 1 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       }
     } catch (e) {
-      if (mounted.current && String(e) !== 'cancelled') {
+      if (!control.signal.aborted && String(e) !== 'cancelled') {
         const message = String(e);
-        setError(
-          message.includes('python_required')
-            ? tr(
-                'Install Python 3.11 or newer to read local agent history.',
-                'Yerel ajan geçmişini okumak için Python 3.11 veya üzerini kurun.',
-              )
-            : message.includes('already_running')
-              ? tr('Another Wrapped report is generating.', 'Başka bir Wrapped raporu hazırlanıyor.')
-              : tr(
-                  'Could not read local history. Check access to your agent logs and try again.',
-                  'Yerel geçmiş okunamadı. Ajan kayıtlarına erişimi kontrol edip tekrar deneyin.',
-                ),
-        );
+        patch({ error: message.includes('python_required')
+          ? tr('Install Python 3.11 or newer to read local agent history.', 'Yerel ajan geçmişini okumak için Python 3.11 veya üzerini kurun.')
+          : message.includes('already_running')
+            ? tr('Another Wrapped report is generating.', 'Başka bir Wrapped raporu hazırlanıyor.')
+            : tr('Could not read local history. Check access to your agent logs and try again.',
+                'Yerel geçmiş okunamadı. Ajan kayıtlarına erişimi kontrol edip tekrar deneyin.') });
       }
     } finally {
-      job.current = null;
-      if (mounted.current) setBusy(null);
+      session.operation = null;
+      patch({ busy: null });
     }
   }
-  async function exportStory(kind: 'html' | 'video') {
-    if (!story || busy || encoding.current) return;
+
+  async function exportStory(kind: 'html' | 'video' | 'image') {
+    if (!story || session.operation) return;
     const control = new AbortController();
-    encoding.current = control;
-    setBusy(kind);
+    session.operation = control;
     setPlaying(false);
-    setError('');
-    setSaved('');
-    setProgress(0);
+    patch({ busy: kind, error: '', saved: '', progress: 0 });
     try {
-      const ext = kind === 'html' ? 'html' : 'webm';
+      const ext = kind === 'html' ? 'html' : kind === 'image' ? 'png' : 'webm';
+      const suffix = kind === 'image' ? '_' + (index + 1) : '';
       const path = await save({
-        defaultPath:
-          'agentic-coding-wrapped_' +
-          range.start +
-          '_' +
-          range.end +
-          '_' +
-          lang +
-          '_' +
-          aspect.replace(':', 'x') +
-          '.' +
-          ext,
-        filters: [{ name: kind === 'html' ? 'HTML' : 'WebM', extensions: [ext] }],
+        defaultPath: 'agentic-coding-wrapped_' + range.start + '_' + range.end + '_' +
+          lang + '_' + aspect.replace(':', 'x') + suffix + '.' + ext,
+        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
       });
       if (!path || control.signal.aborted) return;
       if (kind === 'html') await writeTextFile(path, storyHtml(story));
       else {
-        const blob = await storyVideo(story, control.signal, (x) => {
-          if (mounted.current) setProgress(Math.round(x * 100));
-        });
+        const blob = kind === 'image' ? await storyImage(story, index) :
+          await storyVideo(story, control.signal, x => {
+            const percent = Math.round(x * 100);
+            if (session.store.getState().progress !== percent) patch({ progress: percent });
+          });
+        const data = new Uint8Array(await blob.arrayBuffer());
         control.signal.throwIfAborted();
-        await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
+        await writeFile(path, data);
       }
-      if (mounted.current) setSaved(path);
+      patch({ saved: path });
     } catch (e) {
-      if (mounted.current && !control.signal.aborted)
-        setError(tr('Export failed. ', 'Dışa aktarılamadı. ') + String(e));
+      if (!control.signal.aborted) patch({ error: tr('Export failed. ', 'Dışa aktarılamadı. ') + String(e) });
     } finally {
-      encoding.current = null;
-      if (mounted.current) setBusy(null);
+      session.operation = null;
+      patch({ busy: null });
     }
   }
+  const last = story && index === story.slides.length - 1;
   return (
     <section className="coding-wrapped" aria-label="Agentic Coding Wrapped">
       <div className="cw-content">
@@ -178,10 +145,8 @@ export default function WrappedPanel() {
             <button
               disabled={!!busy}
               onClick={() => {
-                setStory(null);
                 setPlaying(false);
-                setError('');
-                setSaved('');
+                patch({ story: null, index: 0, error: '', saved: '' });
               }}
             >
               <SlidersHorizontal size={14} />
@@ -230,7 +195,7 @@ export default function WrappedPanel() {
                         min="1970-01-01"
                         max={range.end || isoDay(new Date())}
                         value={range.start}
-                        onChange={(e) => setRange({ ...range, start: e.target.value })}
+                        onChange={(e) => patch({ range: { ...range, start: e.target.value } })}
                       />
                     </label>
                     <label>
@@ -241,7 +206,7 @@ export default function WrappedPanel() {
                         min={range.start}
                         max={isoDay(new Date())}
                         value={range.end}
-                        onChange={(e) => setRange({ ...range, end: e.target.value })}
+                        onChange={(e) => patch({ range: { ...range, end: e.target.value } })}
                       />
                     </label>
                   </div>
@@ -257,8 +222,7 @@ export default function WrappedPanel() {
                   <select
                     value={lang}
                     onChange={(e) => {
-                      setLang(e.target.value as Language);
-                      setError('');
+                      patch({ lang: e.target.value as Language, error: '' });
                     }}
                   >
                     <option value="en">English</option>
@@ -267,7 +231,7 @@ export default function WrappedPanel() {
                 </label>
                 <label>
                   {tr('Slide format', 'Slayt biçimi')}
-                  <select value={aspect} onChange={(e) => setAspect(e.target.value as Aspect)}>
+                  <select value={aspect} onChange={(e) => patch({ aspect: e.target.value as Aspect })}>
                     <option value="16:9">16:9 · {tr('Landscape', 'Yatay')}</option>
                     <option value="9:16">9:16 · {tr('Portrait', 'Dikey')}</option>
                   </select>
@@ -277,7 +241,7 @@ export default function WrappedPanel() {
                 type="button"
                 className="cw-advanced"
                 aria-expanded={advanced}
-                onClick={() => setAdvanced(!advanced)}
+                onClick={() => patch({ advanced: !advanced })}
               >
                 <SlidersHorizontal size={16} />
                 {tr('Advanced', 'Gelişmiş')}
@@ -293,6 +257,22 @@ export default function WrappedPanel() {
                       {tr(en, tu)}
                     </label>
                   ))}
+                  {selected.includes('tokens') && (
+                    <div className="cw-comparison">
+                      <label>
+                        <input type="checkbox" checked={compareTokens}
+                          onChange={e => patch({ compareTokens: e.target.checked })} />
+                        {tr('Estimate my token usage percentile', 'Token kullanım yüzdelik dilimimi tahmin et')}
+                      </label>
+                      {compareTokens && <>
+                        <output>{benchmarkPreview(lang)}</output>
+                        <small>{tr(
+                          'Your daily average includes idle days. Wrapped estimates your percentile using a log-normal curve fitted to two benchmarks from the Jellyfish Q1 2026 study of 12,000 developers. Extreme percentages and short periods are especially uncertain.',
+                          'Günlük ortalamana etkinlik olmayan günler de dahildir. Wrapped, Jellyfish’in 2026 ilk çeyreğinde 12.000 geliştiriciyle yaptığı araştırmadaki iki değere göre lognormal dağılımla yüzdelik dilimini tahmin eder. Uç değerlerde ve kısa dönemlerde belirsizlik artar.',
+                        )}</small>
+                      </>}
+                    </div>
+                  )}
                 </div>
               )}
               <p className="cw-note">
@@ -317,48 +297,42 @@ export default function WrappedPanel() {
           </form>
         ) : (
           <>
-            <div
-              className={'cw-stage ' + (aspect === '9:16' ? 'portrait' : '')}
-              role="img"
-              aria-label={story.slides[index].title + ' · ' + story.slides[index].value}
-              dangerouslySetInnerHTML={{ __html: slideSvg(story, index) }}
-            />
-            <div className="cw-player">
-              <button
-                aria-label={tr('Previous slide', 'Önceki slayt')}
-                disabled={!index}
-                onClick={() => {
-                  setPlaying(false);
-                  setIndex((i) => i - 1);
-                }}
-              >
-                <ArrowLeft size={16} />
-              </button>
-              <button
-                disabled={story.slides.length < 2}
-                onClick={() => {
-                  if (!playing && index === story.slides.length - 1) setIndex(0);
-                  setPlaying(!playing);
-                }}
-              >
-                {playing ? <Pause size={15} /> : <Play size={15} />}{' '}
-                {playing ? tr('Pause', 'Duraklat') : tr('Play', 'Oynat')}
-              </button>
-              <output>
-                {index + 1} / {story.slides.length}
-              </output>
-              <button
-                aria-label={tr('Next slide', 'Sonraki slayt')}
-                disabled={index === story.slides.length - 1}
-                onClick={() => {
-                  setPlaying(false);
-                  setIndex((i) => i + 1);
-                }}
-              >
-                <ArrowRight size={16} />
-              </button>
+            <div className={'cw-story ' + (aspect === '9:16' ? 'portrait' : '')}
+              onKeyDown={e => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  seek(index + (e.key === 'ArrowRight' ? 1 : -1));
+                }
+              }}>
+              <div className="cw-segments" aria-label={tr('Chapters', 'Bölümler')}>
+                {story.slides.map((slide, i) => (
+                  <button key={slide.id} type="button" title={slide.title} aria-label={slide.title}
+                    className={i < index || last ? 'seen' : i === index && playing ? 'running' : ''}
+                    aria-current={i === index ? 'step' : undefined} onClick={() => seek(i)}><span /></button>
+                ))}
+              </div>
+              <div className="cw-stage" key={index} role="img"
+                aria-label={story.slides[index].title + ' · ' + story.slides[index].value}
+                dangerouslySetInnerHTML={artwork} />
+              <div className="cw-player">
+                <button aria-label={tr('Previous slide', 'Önceki slayt')} disabled={!index} onClick={() => seek(index - 1)}>
+                  <ArrowLeft size={16} />
+                </button>
+                <button disabled={story.slides.length < 2} onClick={play}>
+                  {playing ? <Pause size={15} /> : last ? <RotateCcw size={15} /> : <Play size={15} />}
+                  {playing ? tr('Pause', 'Duraklat') : last ? tr('Replay', 'Tekrar oynat') : tr('Play', 'Oynat')}
+                </button>
+                <output>{index + 1} / {story.slides.length}</output>
+                <button aria-label={tr('Next slide', 'Sonraki slayt')} disabled={!!last} onClick={() => seek(index + 1)}>
+                  <ArrowRight size={16} />
+                </button>
+              </div>
             </div>
             <div className="cw-exports">
+              <button disabled={!!busy} onClick={() => void exportStory('image')}>
+                <ImageDown size={15} />
+                {tr('Save slide', 'Slaytı kaydet')}
+              </button>
               <button disabled={!!busy} onClick={() => void exportStory('html')}>
                 <Download size={15} />
                 {tr('Export HTML', 'HTML olarak kaydet')}

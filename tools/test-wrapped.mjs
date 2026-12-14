@@ -87,7 +87,51 @@ try {
   const launchers = page.getByRole('button', { name: 'Agentic Coding Wrapped', exact: true });
   await expect(launchers).toHaveCount(2, { timeout: 45000 });
   await expect(page.locator('.menu-bar-menu').last()).toContainText('Help');
+  const shortcut = page.locator('.wrapped-menu-action');
+  await expect(shortcut).toHaveCSS('font-style', 'normal');
+  await expect(shortcut.locator('svg')).toBeVisible();
+  expect(await shortcut.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.locator('.wrapped-menu-action').click();
+  await expect(page.locator('.cw-heading em')).toHaveCSS('font-style', 'normal');
+  // Measure using the fonts actually available in WebView2, including labels
+  // wider than a whole column and localized numbers that share the same row.
+  const overlaps = await page.evaluate(async () => {
+    const { slideSvg } = await import('/src/components/wrapped/artwork.ts');
+    const { makeStory, sections } = await import('/src/components/wrapped/story.ts');
+    const report = {
+      start: '2026-11-14', end: '2026-12-13',
+      models: [{ agent: 'Claude Code', model: 'long-model-id-'.repeat(6), counts: [9e9, 5e9, 24e9, 1e9], cost: 24567.21 }],
+      hours: { Codex: [0, 75649] }, days: {}, chats: [], chatCount: 10001,
+      longest: { words: 54321 }, largest: null, replayed: 987654321, handoffs: null,
+    };
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;visibility:hidden';
+    document.body.append(box);
+    const errors = [];
+    for (const aspect of ['16:9', '9:16']) for (const lang of ['en', 'tr']) {
+      const story = makeStory(report, sections.map(s => s[0]), lang, aspect);
+      story.slides.forEach((slide, i) => {
+        box.innerHTML = slideSvg(story, i);
+        if (slide.id === 'tokens') {
+          const expected = lang === 'en' ? 'Top 0.00113%' : 'İlk %0,00113';
+          if (!box.textContent.includes(expected) || /#\d|worldwide|rank|dünya|sıralama/i.test(box.textContent))
+            errors.push([aspect, lang, slide.title, box.textContent]);
+        }
+        box.querySelectorAll('.cw-copy,.cw-art').forEach(el => el.style.animation = 'none');
+        const labels = [...box.querySelectorAll('text')].map(el => el.getBoundingClientRect());
+        labels.forEach((a, k) => {
+          for (const b of labels.slice(k + 1)) {
+            if (a.x + 1 < b.x + b.width && b.x + 1 < a.x + a.width &&
+                a.y + 1 < b.y + b.height && b.y + 1 < a.y + a.height)
+              errors.push([aspect, lang, slide.title, k]);
+          }
+        });
+      });
+    }
+    box.remove();
+    return errors;
+  });
+  expect(overlaps).toEqual([]);
   await expect(page.getByLabel('Report language')).toHaveValue('en');
   for (const name of ['Last month', 'Last 3 months', 'Last 6 months', 'Last year']) {
     await page.getByRole('button', { name, exact: true }).click();
@@ -98,11 +142,37 @@ try {
   await page.getByLabel('Through', { exact: true }).fill('2001-01-02');
   await page.getByRole('button', { name: 'Generate Wrapped' }).click();
   await expect(page.getByRole('alert')).toContainText('No recorded activity', { timeout: 30000 });
+  const through = page.getByLabel('Through', {exact: true});
+  const today = await through.getAttribute('max');
+  await through.fill(today);
+  await page.getByLabel('From', {exact: true}).fill(today);
+  await page.getByRole('button', { name: 'Generate Wrapped' }).click();
+  await page.getByRole('button', { name: 'Token usage', exact: true }).click();
+  await expect(page.locator('.cw-stage')).toContainText('1.12K/day');
+  await expect(page.locator('.cw-stage')).toContainText('1 day');
   await page.getByRole('button', { name: 'Close fixture panel' }).click();
   await page.locator('.wrapped-side-action').click();
-  await page.getByRole('button', { name: 'Generate Wrapped' }).click();
-  await expect(page.locator('.cw-stage')).toContainText('Messages', { timeout: 30000 });
+  // Leave the folder in the same event loop turn that starts the native scan.
+  await page.evaluate(() => {
+    document.querySelector('.coding-wrapped form').requestSubmit();
+    window.enterFixture();
+  });
+  await expect(page.locator('.coding-wrapped')).toHaveCount(0);
+  await page.evaluate(() => window.exitFolder());
+  await expect(page.locator('.cw-stage')).toContainText('Your coding story', { timeout: 30000 });
+  await page.getByRole('button', { name: 'Messages', exact: true }).click();
+  async function changeFolder() {
+    await page.evaluate(() => window.enterFixture());
+    await expect(page.locator('.coding-wrapped')).toHaveCount(0);
+    await page.evaluate(() => window.exitFolder());
+    await expect(page.locator('.cw-stage')).toBeVisible();
+  }
+  await changeFolder();
+  await expect(page.locator('.cw-stage')).toContainText('Messages');
   await expect(page.locator('.cw-stage')).toContainText('8');
+  await expect(page.locator('.cw-story output')).toHaveText('2 / 8');
+  await page.getByRole('button', { name: 'Save slide' }).click();
+  await expect(page.locator('.cw-saved')).toContainText('.png');
   await page.getByRole('button', { name: 'Export HTML' }).click();
   await expect(page.locator('.cw-saved')).toBeVisible();
   const find = async (ext, lang) =>
@@ -141,7 +211,12 @@ try {
     await context.close();
     return raw;
   }
-  const english = await verifyHtml('en', 'wide', 6);
+  const png = await readFile(await find('png', 'en'));
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1920, 1080]);
+  const english = await verifyHtml('en', 'wide', 8);
+  expect(english).toContain('Model estimate · Jellyfish');
+  expect(english).toContain('/day');
+  expect(english).toContain('Below 1st percentile');
   expect(english).toContain('#01');
   expect(english).toContain('marker-end');
   expect(english).not.toContain('Estimated API value');
@@ -149,6 +224,18 @@ try {
   await rename(join(source, 'SECRET_CHAT.jsonl'), join(source, 'archived.fixture'));
   await page.getByRole('button', { name: 'Configure' }).click();
   await page.getByRole('button', { name: /Advanced/ }).click();
+  const comparison = page.getByRole('checkbox', { name: 'Estimate my token usage percentile' });
+  await expect(comparison).toBeChecked();
+  await expect(page.locator('.cw-comparison output')).toContainText('12.67M/day');
+  await comparison.uncheck();
+  await page.getByRole('button', { name: 'Generate Wrapped' }).click();
+  await page.getByRole('button', { name: 'Token usage', exact: true }).click();
+  await expect(page.locator('.cw-stage')).not.toContainText('Jellyfish');
+  await expect(page.locator('.cw-stage')).toContainText('/day');
+  await page.getByRole('button', { name: 'Configure' }).click();
+  await comparison.check();
+  await page.getByRole('checkbox', { name:'Token usage', exact:true }).uncheck();
+  await expect(comparison).toHaveCount(0);
   for (const cb of await page.getByRole('checkbox').all()) await cb.uncheck();
   await expect(page.getByRole('button', { name: 'Generate Wrapped' })).toBeDisabled();
   await page.getByRole('checkbox', { name: 'Chat bubbles', exact: true }).check();
@@ -156,6 +243,8 @@ try {
   await expect(page.locator('.cw-stage')).toContainText('2 chats');
   async function video(lang, width, height) {
     await page.getByRole('button', { name: lang === 'en' ? 'Export video' : 'Video olarak kaydet' }).click();
+    await expect(page.locator('.cw-status')).toContainText('WebM');
+    await changeFolder();
     await expect(page.locator('.cw-saved')).toContainText('.webm', { timeout: 45000 });
     const file = await find('webm', lang);
     const meta = JSON.parse(
@@ -185,15 +274,20 @@ try {
   await page.getByLabel('Report language').selectOption('tr');
   await page.getByLabel('Slayt biçimi').selectOption('9:16');
   await page.getByRole('checkbox', { name: 'Sohbet sıralaması' }).check();
+  await page.getByRole('checkbox', { name: 'Token kullanımı', exact: true }).check();
   await page.getByRole('button', { name: 'Wrapped oluştur' }).click();
+  await page.getByRole('button', { name: 'Sohbet balonları', exact: true }).click();
   await expect(page.locator('.cw-stage')).toContainText('2 sohbet');
   await page.getByRole('button', { name: 'HTML olarak kaydet' }).click();
   await expect(page.locator('.cw-saved')).toContainText('.html');
-  expect(await verifyHtml('tr', 'portrait', 2)).toContain('Sohbet sıralaması');
+  const turkish = await verifyHtml('tr', 'portrait', 5);
+  expect(turkish).toContain('Sohbet sıralaması');
+  expect(turkish).toContain('Model tahmini · Jellyfish');
+  expect(turkish).toContain('/gün');
   await video('tr', 720, 1280);
   expect(errors).toEqual([]);
   console.log(
-    'PASS native menu/sidebar, date presets and custom range, anonymous live stats, advanced selections, Turkish + English offline HTML, decoded portrait + landscape WebM.',
+    'PASS native menu/sidebar, periods, anonymous story, folder switches during scan, playback and recording, PNG, Turkish + English offline HTML, decoded portrait + landscape WebM.',
   );
 } catch (e) {
   console.error(stderr.slice(-1200));

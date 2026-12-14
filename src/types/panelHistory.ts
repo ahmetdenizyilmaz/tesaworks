@@ -19,6 +19,7 @@ export interface RememberedPanel {
   group?: SavedPanelGroup;
   children?: RememberedPanel[];
   llmMessages?: LlmChatMessage[];
+  llmConversationId?: string;
   remoteDeviceId?: string;
   locked?: boolean;
   background?: PanelBackground;

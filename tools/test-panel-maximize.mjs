@@ -64,17 +64,17 @@ try {
   await child.locator('.detached-tab').filter({ hasText: 'Timer' }).click();
   const timer = await page.evaluate(() => window.timer);
   const visible = () => child.locator('.mosaic-tile').evaluateAll(nodes => nodes.filter(node => getComputedStyle(node).visibility !== 'hidden').map(node => node.dataset.panelId));
-  const frame = child.frameLocator('iframe');
-  await frame.locator('body').click({ position: { x: 10, y: 10 } });
-  await child.keyboard.press('F11');
+  // Timer runs in a native webview. Exercise the F11 event it sends to the host.
+  const dispatch = () => page.evaluate(() => window.nativeMaximize(window.timer));
+  await dispatch();
   await expect.poll(visible).toEqual([timer]);
   expect(await max()).toBeNull();
-  await child.keyboard.press('F11');
+  await dispatch();
   await expect.poll(async () => (await visible()).length).toBe(2);
   // The native website shortcut enters through this same window-local event.
   const lichess = await page.evaluate(() => window.lichess);
   await child.evaluate(id => window.dispatchEvent(new CustomEvent('tessera:maximize-panel', { detail: id })), lichess);
   await expect.poll(visible).toEqual([lichess]);
   expect(await max()).toBeNull();
-  console.log('PASS plugin iframe F11 and browser-panel events resize only their detached workspace');
+  console.log('PASS simulated Timer F11 and browser-panel events resize only their detached workspace');
 } finally { await browser.close(); }

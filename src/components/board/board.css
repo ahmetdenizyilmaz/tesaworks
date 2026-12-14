@@ -1,3 +1,53 @@
+.board-unread-badge,
+.board-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 12px;
+  font: 700 10px/1 var(--font-ui, system-ui);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  background: #d5374b;
+  color: white;
+}
+.board-unread-badge {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  box-shadow: 0 0 0 2px var(--bg-surface);
+}
+.board-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.board-switch input {
+  flex: none;
+  appearance: none;
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--text-muted);
+  cursor: pointer;
+}
+.board-switch input::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: 3px;
+  border-radius: 50%;
+  background: white;
+}
+.board-switch input:checked { background: var(--accent); }
+.board-switch input:checked::before { transform: translateX(16px); }
+.board-switch input:disabled { opacity: .55; cursor: default; }
 .agent-board {
   container-type: inline-size;
   display: flex;

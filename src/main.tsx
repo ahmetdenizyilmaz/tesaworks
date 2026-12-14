@@ -1,14 +1,15 @@
+import './lib/brandMigration'; // must run before any store hydrates
 import './styles/codex.css';
 import './styles/opencode.css';
 import './styles/antigravity.css';
 import { initCodexBridge } from './lib/codexBridge';
 import { initOpenCodeBridge } from './lib/opencodeBridge';
 import { initAntigravityBridge } from './lib/antigravityBridge';
-import './lib/brandMigration'; // must run before any store hydrates
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AuthGate } from './auth/AuthGate';
 import App from './App';
+import { officeReady } from './lib/officeStorage';
 import { initStreamBridge } from './lib/streamBridge';
 import { startCliUpdates } from './lib/cliUpdates';
 import { useSettingsStore } from './store/settingsStore';
@@ -37,10 +38,11 @@ initThemeManager();
 void initLanBridge();
 void initTerminalSharing();
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+// Workspace restore remaps Office profiles. Wait for the local game first.
+void officeReady.then(() => ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <AuthGate>
       <App />
     </AuthGate>
   </React.StrictMode>,
-);
+));

@@ -19,12 +19,11 @@ import { DEFAULT_OPENCODE_OPTIONS } from './opencodeConfig';
 import { DEFAULT_ANTIGRAVITY_OPTIONS } from './antigravityConfig';
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => true) }));
-vi.mock("../store/llmChatStore", () => ({
-  useLlmChatStore: {
-    setState: vi.fn(),
-    getState: () => ({ remapConversations: vi.fn() }),
-  },
-}));
+import { useLlmChatStore } from '../store/llmChatStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { restoreOnce, saveNow, scheduleSave } from './workspaceSerializer';
+import { useStorageStatus } from '../store/storageStatus';
+
 const config: InstanceConfig = {
   cwd: "C:/project",
   model: "sonnet",
@@ -38,6 +37,7 @@ const config: InstanceConfig = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useLlmChatStore.setState({ conversations: {}, identities: {} });
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
   useInstanceStore.setState({ instances: new Map() });
   usePluginStore.setState({ instances: new Map() });
@@ -496,4 +496,99 @@ it.each(['terminal', 'remote'] as const)('keeps independent root and %s-group di
   useLayoutStore.getState().cycleFocus(1);
   expect(useLayoutStore.getState().panelRects.get(useLayoutStore.getState().focusedId!)?.w).toBe(62);
   useGroupStore.getState().exitGroup();
+});
+
+it('keeps API transcripts local across repeated loads and workspace switches', () => {
+  const empty = serializeWorkspace();
+  const chats = useLlmChatStore.getState;
+  const id = useInstanceStore.getState().addInstance({
+    ...config, llmConfig: { provider: 'ollama', model: 'test', systemPrompt: '' },
+  });
+  useLayoutStore.getState().addPanel(id, 'llm');
+  chats().addUserMessage(id, 'private question');
+  const saved = serializeWorkspace();
+  expect(JSON.stringify(saved)).not.toContain('private question');
+  deserializeWorkspace(saved);
+  const next = useLayoutStore.getState().tabOrder[0];
+  expect(next).not.toBe(id);
+  chats().startStreaming(next);
+  chats().appendChunk(next, 'partial reply');
+  const savedAgain = serializeWorkspace();
+  expect(savedAgain.instances[0].llmConversationId).toBe(id);
+  for (const file of [saved, savedAgain, saved]) {
+    deserializeWorkspace(empty);
+    deserializeWorkspace(file);
+    const conversation = chats().getConversation(useLayoutStore.getState().tabOrder[0]);
+    expect(conversation.messages.map(m => m.content)).toEqual(['private question', 'partial reply']);
+    expect(conversation.isStreaming).toBe(false);
+    expect(conversation.messages[1].isStreaming).toBe(false);
+    expect(Object.keys(chats().conversations)).toHaveLength(1);
+  }
+});
+
+it('rejects broken imports before changing or stopping any session', () => {
+  const id = useInstanceStore.getState().addInstance(config);
+  useLayoutStore.getState().addPanel(id);
+  const before = serializeWorkspace();
+  const { layout, instances } = before;
+  const group = { name: 'Group', parentId: 'g', childIds: ['g'] };
+  for (const patch of [
+    { version: 99 }, { instances: {} }, { instances: [...instances, ...instances] },
+    { instances: [{ id, name: 'Broken' }] }, { layout: {} },
+    { layout: { ...layout, tabOrder: [id, id] } },
+    { layout: { ...layout, tabOrder: ['unknown'] } },
+    { layout: { ...layout, layoutConfig: { type: 'main', panelOrder: {} } } },
+    { groups: { g: group } }, { groups: { g: { ...group, childIds: [id] } } },
+    { plugins: [{}] }, { windows: [null] },
+  ]) {
+    expect(() => deserializeWorkspace({ ...before, ...patch })).toThrow('Invalid workspace');
+    expect(useLayoutStore.getState().tabOrder).toEqual([id]);
+    expect(useInstanceStore.getState().instances.has(id)).toBe(true);
+  }
+  expect(invoke).not.toHaveBeenCalledWith('pty_kill', expect.anything());
+});
+
+it('rolls back a failure during installation without killing the previous panels', () => {
+  const id = useInstanceStore.getState().addInstance(config);
+  useLayoutStore.getState().addPanel(id);
+  const before = serializeWorkspace();
+  const spy = vi.spyOn(useLayoutStore.getState(), 'restoreLayout').mockImplementationOnce(() => {
+    throw new Error('injected layout failure');
+  });
+  try {
+    expect(() => deserializeWorkspace(before)).toThrow('injected layout failure');
+    expect(useLayoutStore.getState().tabOrder).toEqual([id]);
+    expect(useInstanceStore.getState().instances.has(id)).toBe(true);
+    expect(invoke).not.toHaveBeenCalledWith('pty_kill', expect.anything());
+  } finally { spy.mockRestore(); }
+});
+
+it('protects a corrupt startup snapshot, cancels queued saves and reports failed writes', () => {
+  vi.useFakeTimers();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const settings = useSettingsStore.getState();
+  const setItem = vi.fn();
+  vi.stubGlobal('localStorage', { getItem: () => '{bad', setItem });
+  try {
+    restoreOnce();
+    saveNow();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(useStorageStatus.getState().workspace).toContain('restore');
+    deserializeWorkspace(serializeWorkspace());
+    scheduleSave();
+    settings.updateSettings({ autoSave: false });
+    setItem.mockClear();
+    vi.advanceTimersByTime(500);
+    expect(setItem).not.toHaveBeenCalled();
+    settings.updateSettings({ autoSave: true });
+    setItem.mockImplementationOnce(() => { throw new Error('quota exceeded'); });
+    saveNow();
+    expect(useStorageStatus.getState().workspace).toContain('autosave failed');
+    saveNow();
+    expect(useStorageStatus.getState().workspace).toBeUndefined();
+  } finally {
+    useSettingsStore.setState(settings);
+    log.mockRestore();
+    vi.useRealTimers();
+  }
 });

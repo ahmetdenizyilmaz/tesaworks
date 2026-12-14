@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import { emit } from '@tauri-apps/api/event';
 import { MosaicLayout } from '../src/components/layout/MosaicLayout';
 import { TabBar } from '../src/components/tabs/TabBar';
 import { MenuBar } from '../src/components/menubar/MenuBar';
@@ -21,6 +22,7 @@ const addons = new URL(location.href).searchParams.has('addons');
 const noop = () => {};
 const realInvoke = native && window.__TAURI_INTERNALS__.invoke;
 window.calls = [];
+window.nativeMaximize = id => emit('browser-panel-maximize', id);
 window.views = {};
 window.dropTarget = { label: 'main', x: 100, y: 100 };
 const children = new Map();

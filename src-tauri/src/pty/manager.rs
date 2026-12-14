@@ -381,7 +381,8 @@ pub async fn pty_spawn(
             &system_prompt,
             &session_arg,
             &effective_mcp_config,
-            &crate::panelbus::spawn_config::write_for_panel(&app, &id),
+            &crate::panelbus::spawn_config::write_for_panel(&app, &id, &work_dir,
+                attachment.is_none() && crate::fastsh::claude_access(dangerously_skip_permissions.unwrap_or(false),permission_mode.as_deref())),
         );
 
         let port = app.state::<crate::panelbus::PanelBus>().port
@@ -730,6 +731,7 @@ pub async fn pty_kill(
         bus.forget_panel(&id);
     }
     crate::panelbus::spawn_config::remove_for_panel(&id);
+    crate::fastsh::forget(&app,&id);
     Ok(())
 }
 

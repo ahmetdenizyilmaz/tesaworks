@@ -2,6 +2,7 @@ import { AppearanceSettings } from '../settings/AppearanceSettings';
 import { BoardSettings } from '../board/BoardTags';
 import React, { useState } from 'react';
 import { GeneralSettings } from '../settings/GeneralSettings';
+import { PerformanceSettings } from '../settings/PerformanceSettings';
 import { PermissionsSettings } from '../settings/PermissionsSettings';
 import { EnvironmentSettings } from '../settings/EnvironmentSettings';
 import { AdvancedSettings } from '../settings/AdvancedSettings';
@@ -24,6 +25,7 @@ const TABS = [
   { id: 'antigravity', label: 'Antigravity', icon: '△' },
   { id: 'network', label: 'Local Network', icon: '⇄' },
   { id: 'general', label: 'General', icon: '⚙' },
+  { id: 'performance', label: 'Performance', icon: '⚡' },
   { id: 'appearance', label: 'Appearance', icon: '◐' },
   { id: 'board', label: 'Agent Board', icon: '▤' },
   { id: 'permissions', label: 'Permissions', icon: '🔒' },
@@ -49,6 +51,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose 
       case 'antigravity': return <AntigravitySettings />;
       case 'network': return <NetworkSettings />;
       case 'general': return <GeneralSettings />;
+      case 'performance': return <PerformanceSettings />;
       case 'appearance': return <AppearanceSettings />;
       case 'board': return <BoardSettings />;
       case 'permissions': return <PermissionsSettings />;

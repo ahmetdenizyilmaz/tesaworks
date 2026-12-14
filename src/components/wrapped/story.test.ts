@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { benchmarkPreview, dailyTokenUsage, dateRange, makeStory, type Report } from './story';
 import { storyHtml } from './export';
+import { networkLayout } from './network';
 
 const empty: Report = {
   start: '2024-02-01', end: '2024-02-29',
@@ -110,25 +111,73 @@ it('keeps unselected information out of the opening and share cards', () => {
   const story = makeStory(history, ['chats', 'bubbles'], 'en', '16:9');
   expect(story.slides[0].value).toBe('2 chapters');
   const html = storyHtml(story);
-  for (const hidden of ['Feb 28, 2024', '03:00', 'Night owl', 'test-model', 'Claude Code', 'Codex']) {
+  for (const hidden of ['Feb 28, 2024', '03:00', 'Night owl', 'test-model', 'Claude Code']) {
     expect(html).not.toContain(hidden);
   }
 });
 
-it('uses anonymous ranking labels and exports only the selected sections', () => {
+it('uses provider icons when the model is unknown and exports only the selected sections', () => {
   const model = '<private-test-model>';
   const report: Report = {
     ...empty,
-    chats: [{ agent: 'Codex', messages: 4 }], chatCount: 1,
+    chats: [{ agent: 'Codex', model, messages: 4 }], chatCount: 1,
     models: [{ agent: 'Codex', model, counts: [10, 2, 0, 0], cost: null }],
   };
   const story = makeStory(report, ['chats'], 'tr', '9:16');
   expect(story.slides).toHaveLength(1);
-  expect(story.slides[0].rows[0]).toEqual({ label: '#01', n: 4, display: '4' });
+  expect(story.slides[0].rows[0]).toEqual({ label: 'Codex', icon: 'codex', n: 4, display: '4' });
   const html = storyHtml(story);
   expect(html).toContain('Sohbet sıralaması');
   expect(html).not.toContain('private-test-model');
   const htmlWithModels = storyHtml(makeStory(report, ['models'], 'en', '16:9'));
   expect(htmlWithModels).not.toContain(model);
   expect(htmlWithModels).toContain('&lt;private-test-model&gt;');
+});
+
+it.each([['en', '16:9', '1,015'], ['tr', '9:16', '1.015']] as const)(
+  'highlights the model of the actual busiest chat in %s', (lang, aspect, count) => {
+    const report = { ...history, chatCount: 4, chats: [
+      { agent: 'Antigravity', model: 'claude-fable-5-2', messages: 1015 },
+      { agent: 'Antigravity', model: 'gemini-4-neon-high', messages: 12 },
+      { agent: 'Claude Code', model: 'gpt-6-astra', messages: 8 },
+      { agent: 'private-agent', model: 'custom-private', messages: 4 },
+    ] };
+    const story = makeStory(report, ['bubbles'], lang, aspect);
+    expect(story.slides[0].detail).toContain('Fable');
+    expect(story.slides[0].detail).toContain(count);
+    const html = storyHtml(story);
+    for (const icon of ['claude', 'gemini', 'codex', 'chat']) expect(html).toContain('data-icon="' + icon + '"');
+    expect(html).not.toMatch(/#01|private|claude-fable|gemini-4|gpt-6/);
+  },
+);
+
+it('draws all 65 panel bubbles and their directed exchanges without overlap or invented names', () => {
+  const nodes = Array.from({ length: 65 }, (_, i) => 65 - i);
+  const edges = nodes.slice(1).flatMap((n, i) => [[i, i + 1, n], [i + 1, i, 1]]);
+  const handoffs = { nodes, panels: nodes.length, total: 1159, edges, actors: [{ agent: 'claude', model: 'fable' }] };
+  const story = makeStory({ ...empty, handoffs }, ['handoffs'], 'en', '16:9');
+  const slide = story.slides[0];
+  const html = storyHtml(story);
+  expect(html.match(/data-icon=/g)).toHaveLength(65);
+  expect(html.match(/marker-end=/g)).toHaveLength(edges.length);
+  expect(html).not.toMatch(/#01|NaN|Infinity/);
+  expect(slide.detail).toContain('Fable');
+  const points = networkLayout(slide);
+  expect(networkLayout({ ...slide })).toEqual(points);
+  expect(points[0].radius).toBeGreaterThan(points[64].radius);
+  for (const [i, p] of points.entries()) {
+    expect(Math.max(Math.abs(p.x), Math.abs(p.y)) + p.radius).toBeLessThan(200);
+    for (const q of points.slice(0, i)) {
+      expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(p.radius + q.radius);
+    }
+  }
+});
+
+it('keeps total activity and removes dangling arrows when the illustration is full', () => {
+  const handoffs = { total: 4500, panels: 200, nodes: Array(200).fill(45), edges: [[0, 1, 4], [0, 161, 2]] };
+  const [slide] = makeStory({ ...empty, handoffs }, ['handoffs'], 'en', '16:9').slides;
+  expect(slide.value).toBe('4,500');
+  expect(slide.detail).toContain('200 panels exchanged messages. Showing the busiest 160.');
+  expect(slide.rows).toHaveLength(160);
+  expect(slide.edges).toEqual([[0, 1, 4]]);
 });

@@ -1,3 +1,5 @@
+import { identity, type Identity, type ModelIcon } from './identity';
+
 export type Language = 'en' | 'tr';
 export type Aspect = '16:9' | '9:16';
 export type Period = '1' | '3' | '6' | '12' | 'custom';
@@ -24,13 +26,13 @@ export interface Report {
   models: { agent: string; model: string; counts: number[]; cost: number | null }[];
   hours: Record<string, number[]>;
   days: Record<string, number>;
-  chats: { agent: string; messages: number }[];
+  chats: (Identity & { messages: number })[];
   chatCount: number;
   largest: { agent: string; bytes: number } | null;
   longest: { agent: string; chars: number; words: number } | null;
   replayed: number;
   partial: boolean;
-  handoffs: { total: number; panels: number; nodes: number[]; edges: number[][] } | null;
+  handoffs: { total: number; panels: number; nodes: number[]; actors?: Identity[]; edges: number[][] } | null;
 }
 export type Chart = 'bars' | 'hours' | 'bubbles' | 'flow' | 'mark';
 export interface Slide {
@@ -41,7 +43,7 @@ export interface Slide {
   detail: string;
   comparison?: { percentile: string; rate: string };
   chart: Chart;
-  rows: { label: string; n: number; display?: string }[];
+  rows: { label: string; n: number; display?: string; icon?: ModelIcon }[];
   edges?: number[][];
 }
 export interface Story {
@@ -243,33 +245,48 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
     ) : none,
     'hours', hours.map((n, i) => ({ label: String(i), n })),
   );
-  const rankedChats = report.chats.map((c, i) => ({
-    label: '#' + String(i + 1).padStart(2, '0'),
+  const rankedChats = report.chats.map(c => ({
+    ...identity(c),
     n: c.messages,
     display: num(c.messages),
   }));
+  const lead = rankedChats[0];
+  const known = lead && lead.icon !== 'chat';
   cards(
     'bubbles', local('You started or revisited', 'Yeni ve devam eden sohbetlerin'),
     num(report.chatCount) + ' ' + local(report.chatCount === 1 ? 'chat' : 'chats', 'sohbet'),
-    rankedChats.length ? local(
-      'Chat #01 took the lead with ' + rankedChats[0].display + ' messages from you. The bigger the bubble, the busier the chat.',
-      '#01 numaralı sohbet ' + rankedChats[0].display + ' mesajınla ilk sırada. Daha büyük balon, daha çok mesaj demek.',
+    lead ? local(
+      (known ? 'Your busiest chat was with ' + lead.label + '. ' : '') +
+        'You sent ' + lead.display + (lead.n === 1 ? ' message' : ' messages') + (known ? ' in that chat.' : ' in your busiest chat.'),
+      (known ? 'En yoğun sohbetin ' + lead.label + ' ileydi. Bu sohbette ' : 'En yoğun sohbetinde ') +
+        lead.display + ' mesaj gönderdin.',
     ) : none,
     'bubbles',
     rankedChats,
   );
   const network = report.handoffs;
+  // Leave room for recognizable icons in the 400px illustration. Counts always
+  // cover the entire period, including when we have to show a smaller sample.
+  const panels = network?.nodes.slice(0, 160).map((n, i) => ({ ...identity(network.actors?.[i]), n, display: num(n) })) ?? [];
+  const clipped = network && panels.length < network.panels;
+  const busiestPanel = panels[0];
+  const panelDetail = clipped
+    ? local('Showing the busiest ' + num(panels.length) + '.', 'En yoğun ' + num(panels.length) + ' panel gösteriliyor.')
+    : busiestPanel && busiestPanel.icon !== 'chat' && busiestPanel.n > 1
+      ? local('Your busiest panel used ' + busiestPanel.label + ' and handled ' + busiestPanel.display + ' of those messages.',
+        'En yoğun panelin ' + busiestPanel.label + ' kullanıyordu. Bu panelin gelen ve giden mesaj sayısı ' + busiestPanel.display + ' oldu.')
+      : local('Bigger bubbles sent or received more messages.', 'Büyük balonlar daha çok mesaj alıp gönderdi.');
   cards(
     'handoffs', network?.total ? local('Messages between panels', 'Paneller arası mesaj sayısı') : local('How you worked', 'Nasıl çalıştın?'),
     network ? network.total ? num(network.total) : local('Solo run', 'Tek başına') : none,
     network?.total ? local(
-      num(network.panels) + ' panels exchanged messages. Follow the arrows to see who sent work where.',
-      num(network.panels) + ' panel mesajlaştı. Oklar işin hangi yöne aktarıldığını gösteriyor.',
+      num(network.panels) + ' panels exchanged messages. ' + panelDetail,
+      num(network.panels) + ' panel mesajlaştı. ' + panelDetail,
     ) : network ? local('You kept each conversation separate. No messages passed between panels.', 'Her sohbeti ayrı tuttun. Paneller arasında mesaj gönderilmedi.')
       : local('Panel history was unavailable.', 'Panel geçmişine erişilemedi.'),
     'flow',
-    network?.nodes.map((n, i) => ({ label: '#' + String(i + 1).padStart(2, '0'), n })) || [],
-    network?.edges,
+    panels,
+    network?.edges.filter(([a, b]) => a < panels.length && b < panels.length),
   );
   const priced = report.models.filter((m) => m.cost !== null);
   cards(
@@ -299,8 +316,8 @@ export function makeStory(report: Report, selection: Section[], lang: Language, 
     'chats', local('Conversations you kept going', 'Sürdürdüğün sohbetler'),
     num(report.chatCount),
     local(
-      'Top chats by human messages. Labels match the bubble view.',
-      'Kullanıcı mesajına göre en yoğun sohbetler. Numaralar balonlarla eşleşir.',
+      'Each bar is a conversation, ordered by how many messages you sent.',
+      'Her çubuk bir sohbeti gösteriyor. Sohbetler gönderdiğin mesaj sayısına göre sıralandı.',
     ),
     'bars',
     rankedChats.slice(0, 5),

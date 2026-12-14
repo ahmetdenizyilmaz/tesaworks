@@ -1,3 +1,7 @@
+import providerIcons from '../../content/office-provider-icons.json';
+import openCodeIcon from '../../assets/opencode-icon.svg?raw';
+import ollamaIcon from '../../assets/ollama-icon.svg?raw';
+import { networkLayout } from './network';
 import type { Slide, Story } from './story';
 
 // Each chapter uses a different pair of paper and ink colors. Labels use ink
@@ -9,7 +13,7 @@ const palettes = {
   models: ['#a99aff', '#17112f', '#faff8a', '#ff6a49', '#faf2e0'],
   rhythm: ['#121d39', '#e6f5ff', '#ffe462', '#678cff', '#ff906e'],
   bubbles: ['#a1f2dc', '#142f3e', '#ff7654', '#9581ff', '#fff884'],
-  handoffs: ['#ffb1d6', '#251433', '#ee6347', '#bcff78', '#9a82f6'],
+  handoffs: ['#ffb1d6', '#251433', '#ee6347', '#9a82f6', '#bcff78'],
   finale: ['#201942', '#f8f3e8', '#caff5b', '#ff7250', '#ae91ff'],
 } as const;
 const loop = (n: number, draw: (i: number) => string) => Array.from({ length: n }, (_, i) => draw(i)).join('');
@@ -67,9 +71,41 @@ function rosette(ink: string, paper: string, a: string, b: string, c: string, va
     star(150, -148, 39, ink) + star(-170, 137, 25, ink);
 }
 
+// Inline local vectors so exported stories work offline, including SVG images
+// rasterized by WebView2 for PNG and video. No log values become SVG markup.
+const marks = {
+  ...providerIcons,
+  ollama: ollamaIcon,
+  opencode: openCodeIcon,
+  gemini: '<svg viewBox="0 0 28 28"><path d="M14 0C14 7.73 20.27 14 28 14C20.27 14 14 20.27 14 28C14 20.27 7.73 14 0 14C7.73 14 14 7.73 14 0Z"/></svg>',
+  chat: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 3H21V17H10L3 22Z"/></svg>',
+};
+
+type Row = Slide['rows'][number];
+function modelMark(row: Row, x: number, y: number, size: number, color: string, background: string) {
+  const icon = row.icon ?? 'chat';
+  const [, width, height] = /viewBox="0 0 (\d+) (\d+)"/.exec(marks[icon])!;
+  const scale = size / Math.max(+width, +height);
+  const vector = marks[icon]
+    .replace(/^<svg.*?viewBox="[^"]+"/, '<g')
+    .replace('</svg>', '</g>')
+    .replace(/#f5f3e9|#c5cad6|currentColor/g, color)
+    .replaceAll('#1a1a2e', background)
+    .replace('fill="white"', 'fill="' + color + '"');
+  return `<g data-icon="${icon}" fill="${color}" transform="translate(${x} ${y}) scale(${scale}) translate(${-width / 2} ${-height / 2})">` +
+    `<title>${escape(row.label)} · ${escape(row.display ?? String(row.n))}</title>${vector}</g>`;
+}
+
+function modelBubble(row: Row, x: number, y: number, r: number, colors: string[], paper: string) {
+  const [coral, violet, accent, ink] = colors;
+  const fill = row.icon === 'claude' ? coral : row.icon === 'codex' ? ink
+    : row.icon === 'gemini' ? violet : accent;
+  return circle(x, y, r, fill) + modelMark(row, x, y, r * 1.17, fill === colors[3] ? paper : colors[3], fill);
+}
+
 // Position the large bubbles first and find the closest free position for
-// each smaller chat. A minimum radius leaves space for the anonymous number.
-function bubbleArt(slide: Slide, colors: string[], ink: string, paper: string) {
+// each smaller chat. A minimum radius leaves space for each icon.
+function bubbleArt(slide: Slide, colors: string[], paper: string) {
   const rows = slide.rows.slice(0, 12).filter(r => Number.isFinite(r.n) && r.n >= 0);
   const total = Math.max(1, rows.reduce((sum, r) => sum + r.n, 0));
   const placed: { x: number; y: number; radius: number }[] = [];
@@ -94,10 +130,7 @@ function bubbleArt(slide: Slide, colors: string[], ink: string, paper: string) {
   return placed.map((p, i) => {
     const x = (p.x - minX - width / 2) * scale, y = (p.y - minY - height / 2) * scale;
     const r = p.radius * scale;
-    const size = Math.min(r * .64, 36);
-    const light = i % 4 === 0;
-    return circle(x, y, r, light ? ink : colors[i % 4 - 1]) +
-      text(x, y + size * .34, rows[i].label, size, light ? paper : '#17152b', 700, 'middle');
+    return modelBubble(rows[i], x, y, r, colors, paper);
   }).join('');
 }
 
@@ -178,31 +211,39 @@ function illustration(slide: Slide, palette: readonly string[], index: number) {
       text(0, 198, '12', 16, ink, 700, 'middle') + text(-190, 6, '18', 16, ink, 700, 'middle') +
       text(190, 6, '06', 16, ink, 700, 'middle');
   }
-  if (slide.chart === 'bubbles') return bubbleArt(slide, colors, ink, paper);
+  if (slide.chart === 'bubbles') return bubbleArt(slide, colors, paper);
   if (slide.chart === 'flow') {
-    const pos = rows.map((r, i) => {
-      const angle = 2 * Math.PI * i / rows.length - Math.PI / 2;
-      return { x: 150 * Math.cos(angle), y: 150 * Math.sin(angle), radius: 23 + 18 * Math.sqrt(r.n / max) };
-    });
+    const pos = networkLayout(slide);
+    const edges = slide.edges ?? [];
+    const directions = new Set(edges.map(([a, b]) => a * pos.length + b));
     const arrow = 'arrow-' + index;
-    const links = (slide.edges ?? []).map(([from, to, n]) => {
+    const unit = Math.min(1.5, 6 / Math.sqrt(rows.length), ...pos.map(p => p.radius / 5));
+    const links = edges.map(([from, to, n]) => {
       const src = pos[from], dest = pos[to];
-      if (!src || !dest) return '';
-      if (from === to) return `<circle cx="${src.x + 26}" cy="${src.y - 19}" r="27" fill="none" stroke="${ink}" stroke-width="3"/>`;
+      if (!src || !dest || n < 1) return '';
+      if (from === to) {
+        const radius = src.radius * .42;
+        return `<circle cx="${src.x}" cy="${src.y - src.radius}" r="${radius}" fill="none" stroke="${ink}" stroke-width="${2 * unit}"/>`;
+      }
       const dx = dest.x - src.x, dy = dest.y - src.y, len = Math.hypot(dx, dy);
       const ux = dx / len, uy = dy / len;
-      return `<path d="M${src.x + ux * src.radius - uy * 5} ${src.y + uy * src.radius + ux * 5} L${dest.x - ux * (dest.radius + 4) - uy * 5} ${dest.y - uy * (dest.radius + 4) + ux * 5}" stroke="${ink}" stroke-width="${Math.min(6, 1.8 + Math.log1p(n))}" marker-end="url(#${arrow})"/>`;
+      const offset = directions.has(to * pos.length + from) ? 3.6 * unit : 0;
+      const start = Math.sqrt(src.radius ** 2 - offset ** 2);
+      const end = Math.sqrt(dest.radius ** 2 - offset ** 2) + unit;
+      const weight = unit * (1.35 + Math.min(2.7, .55 * Math.log1p(n)));
+      return `<path d="M${src.x + ux * start - uy * offset} ${src.y + uy * start + ux * offset} L${dest.x - ux * end - uy * offset} ${dest.y - uy * end + ux * offset}" stroke="${ink}" stroke-width="${weight}" marker-end="url(#${arrow})"><title>${n}</title></path>`;
     }).join('');
-    return `<defs><marker id="${arrow}" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L12 6 L0 12" fill="${ink}"/></marker></defs>` +
-      links + pos.map((p, i) => circle(p.x, p.y, p.radius, colors[i % 3]) +
-        text(p.x, p.y + 6, rows[i].label, 17, ink, 700, 'middle')).join('');
+    return `<defs><marker id="${arrow}" markerWidth="${8 * unit}" markerHeight="${6 * unit}" refX="8" refY="3" viewBox="0 0 8 6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 3 L0 6Z" fill="${ink}"/></marker></defs>` +
+      links + pos.map((p, i) => modelBubble(rows[i], p.x, p.y, p.radius, colors, paper)).join('');
   }
   const step = Math.min(82, 377 / rows.length);
   return rows.map((r, i) => {
     const y = step * (i - rows.length / 2);
     const value = r.display ?? String(r.n);
-    const label = fit(r.label, 363 - widthOf(value, 19, 700), 19, 600);
-    return text(-191, y + 23, label, 19, ink) + text(191, y + 23, value, 19, ink, 700, 'end') +
+    const inset = r.icon ? 30 : 0;
+    const label = fit(r.label, 363 - inset - widthOf(value, 19, 700), 19, 600);
+    return (r.icon ? modelMark(r, -180, y + 16, 22, ink, paper) : '') +
+      text(-191 + inset, y + 23, label, 19, ink) + text(191, y + 23, value, 19, ink, 700, 'end') +
       `<g opacity=".16">${rect(-191, y + 37, 382, 18, ink, 9)}</g>` +
       rect(-191, y + 37, Math.max(18, 382 * r.n / max), 18, colors[i % 4], 9);
   }).join('');

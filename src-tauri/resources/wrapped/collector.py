@@ -98,7 +98,9 @@ def scan(root, report, records):
                 for model, key, counts in events:
                     options = candidates.get(model, set())
                     fallback = next(iter(options)) if len(options) == 1 else f"Antigravity model {model}"
-                    report.usage("Antigravity", labels.get((model, key), fallback), counts)
+                    label = labels.get((model, key), fallback)
+                    report.usage("Antigravity", label, counts)
+                    report.note_model("Antigravity", path.stem, label)
         except (OSError, sqlite3.Error, IndexError, ValueError):
             report.warnings["Unreadable or partially read Antigravity databases"] += 1
 
@@ -111,10 +113,15 @@ class Report:
         self.warnings = Counter()
         self.lifetime = Counter()
         self.chat_sizes = {}
+        self.chat_models = defaultdict(Counter)
         self.longest = None
         self.largest_file = None
         self.one_hour_writes = Counter()
         self.replayed_tokens = 0
+
+    def note_model(self, agent, chat, model):
+        if isinstance(model, str) and model and model not in ("<synthetic>", "unknown"):
+            self.chat_models[agent, chat][model] += 1
 
     def message(self, agent, stamp, text="", chat=None):
         if stamp > self.end or stamp < self.start:
@@ -188,7 +195,10 @@ def claude(root, r):
             m = e.get("message") or {}
             if not isinstance(m, dict):
                 continue
-            if stamp >= r.start and e.get("type") == "assistant" and m.get("usage") and m.get("id"):
+            if (e.get("type") == "assistant" and "subagents" not in path.parts
+                    and not e.get("isSidechain") and (m.get("model"), m.get("id")) not in replies):
+                r.note_model("Claude Code", e.get("sessionId") or path.stem, m.get("model"))
+            if e.get("type") == "assistant" and m.get("usage") and m.get("id"):
                 u = m["usage"]
                 key = m.get("model"), m["id"]
                 counts = [u.get(k, 0) or 0 for k in ("input_tokens","output_tokens","cache_read_input_tokens","cache_creation_input_tokens")]
@@ -230,9 +240,13 @@ def codex(root, r):
             if e.get("type") == "turn_context" or p.get("type") == "thread_settings_applied":
                 model = p.get("model") or (p.get("thread_settings") or {}).get("model") or model
             stamp = local_time(e.get("timestamp"))
-            if not stamp or e.get("type") != "event_msg":
+            if not stamp:
                 continue
             in_window = r.start <= stamp <= r.end
+            if in_window and human and e.get("type") == "turn_context":
+                r.note_model("Codex", thread, model)
+            if e.get("type") != "event_msg":
+                continue
             if human and in_window and not registered:
                 r.transcript("Codex", path)
                 registered = True
@@ -245,6 +259,8 @@ def codex(root, r):
                 if msg and not machine and "<INSTRUCTIONS>" not in msg and key not in prompts:
                     prompts.add(key)
                     r.message("Codex", stamp, msg, thread)
+                    if ("Codex", thread) not in r.chat_models:
+                        r.note_model("Codex", thread, model)
             if p.get("type") != "token_count":
                 continue
             info = p.get("info") or {}

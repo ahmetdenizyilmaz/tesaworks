@@ -277,8 +277,8 @@ export default function WrappedPanel({ instanceId }: { instanceId: string }) {
               )}
               <p className="cw-note">
                 {tr(
-                  'Reads local Claude Code, Codex and Antigravity logs. Panel messaging comes from TesaWorks. Chats appear by number.',
-                  'Yerel Claude Code, Codex ve Antigravity kayıtları okunur. Panel mesajları TesaWorks kayıtlarından alınır. Sohbetler numarayla gösterilir.',
+                  'Uses local Claude Code, Codex, Antigravity and TesaWorks activity logs. Icons show the model or agent. Chat titles stay private.',
+                  'Yerel Claude Code, Codex, Antigravity ve TesaWorks etkinlik kayıtları kullanılır. Simgeler modeli veya ajanı gösterir. Sohbet adları gizli kalır.',
                 )}
               </p>
               <button className="cw-generate" type="submit" disabled={!valid || !selected.length || !!busy}>

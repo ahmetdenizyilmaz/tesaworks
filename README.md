@@ -113,8 +113,10 @@ agents, credentials, model discovery, permissions, and session storage.
   at the current slide while scans and exports continue. Closing the panel clears its report.
   Export the full story as offline HTML or a silent WebM video. The collector uses Python 3.11+
   and local Claude Code, Codex,
-  and Antigravity CLI histories. The handoff graph reads TesaWorks activity. Chat labels in
-  the story are anonymous numbers. Estimated API value uses the bundled rate snapshot.
+  and Antigravity CLI histories. Chat bubbles show model or agent icons and omit chat titles.
+  The handoff graph groups panels by actual exchanges during the selected dates. Bubble size
+  reflects messages sent and received. For more than 160 panels, the graph shows the busiest
+  160 and the totals still cover all panels. Estimated API value uses the bundled rate snapshot.
   Under **Advanced**, **Estimate my token usage percentile** adds an estimated percentage
   to the token slide and its exports.
   It uses the [Jellyfish Q1 2026 study](https://jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/)

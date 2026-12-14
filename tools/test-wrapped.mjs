@@ -32,7 +32,10 @@ execFileSync('python', [
   '-c',
   `import sqlite3, time, json, sys
 db=sqlite3.connect(sys.argv[1]); db.execute("CREATE TABLE activity_records (kind,started_at,panel_id,data)")
-db.execute("INSERT INTO activity_records VALUES (?,?,?,?)",("handoff", int(time.time()*1000),"SECRET_FROM",json.dumps({"target":{"id":"SECRET_TO","name":"PRIVATE_TITLE"},"status":"delivered","prompt":"PRIVATE_PROMPT"})))
+for i in range(15):
+    for status, stamp in [("delivered", time.time()), ("queued", time.time()), ("failed", time.time()), ("delivered", 1)]:
+        data={"actor":{"provider":"claude","model":"fable"},"target":{"id":"SECRET_TO"+str(i),"name":"PRIVATE_TITLE","provider":"antigravity","model":"gemini-4-neon-high"},"status":status,"prompt":"PRIVATE_PROMPT"}
+        db.execute("INSERT INTO activity_records VALUES (?,?,?,?)",("handoff", int(stamp*1000),"SECRET_FROM",json.dumps(data)))
 db.commit()`,
   join(root, 'activity.db'),
 ]);
@@ -217,8 +220,14 @@ try {
   expect(english).not.toMatch(/Model estimate|Jellyfish/);
   expect(english).toContain('/day');
   expect(english).toContain('Below 1st percentile');
-  expect(english).toContain('#01');
-  expect(english).toContain('marker-end');
+  expect(english).not.toContain('#01');
+  const captions = english.replace(/<\/text><text [^>]*>/g, ' ');
+  expect(captions).toContain('Your busiest chat was with GPT');
+  expect(captions).toContain('16 panels exchanged messages');
+  expect(captions).toContain('handled 30 of those messages');
+  expect(english.match(/data-icon="claude"/g)).toHaveLength(1);
+  expect(english.match(/data-icon="gemini"/g)).toHaveLength(15);
+  expect(english.match(/marker-end=/g)).toHaveLength(15);
   expect(english).not.toContain('Estimated API value');
   // Options-only changes should reuse the scan even if the source log rotates.
   await rename(join(source, 'SECRET_CHAT.jsonl'), join(source, 'archived.fixture'));

@@ -39,7 +39,7 @@ export interface Slide {
   title: string;
   value: string;
   detail: string;
-  comparison?: { percentile: string; rate: string; source: string };
+  comparison?: { percentile: string; rate: string };
   chart: Chart;
   rows: { label: string; n: number; display?: string }[];
   edges?: number[][];
@@ -119,12 +119,7 @@ function tokenComparison(average: number, rate: string, lang: Language): Slide['
   const format = new Intl.NumberFormat(tr ? 'tr-TR' : 'en-US', { style: 'percent', maximumSignificantDigits: 3 });
   const percentile = share > 0.99 ? (tr ? '1. yüzdeliğin altında' : 'Below 1st percentile')
     : (tr ? 'İlk ' : 'Top ') + (share < 1e-7 ? '<' + format.format(1e-7) : format.format(share));
-  return {
-    percentile,
-    rate,
-    source: tr ? 'Model tahmini · Jellyfish 2026 1. çeyrek verileri'
-      : 'Model estimate · Jellyfish Q1 2026 benchmarks',
-  };
+  return { percentile, rate };
 }
 
 const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);

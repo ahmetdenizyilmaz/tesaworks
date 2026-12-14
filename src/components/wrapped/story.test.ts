@@ -41,7 +41,7 @@ describe('token usage comparison', () => {
   ] as const)('estimates the percentage for %i tokens including cache', (total, percentile) => {
     const story = makeStory(sample(total), ['tokens'], 'en', '16:9');
     expect(story.slides[0].comparison?.percentile).toBe(percentile);
-    expect(storyHtml(story)).toContain('Model estimate · Jellyfish Q1 2026 benchmarks');
+    expect(storyHtml(story)).not.toMatch(/Model estimate|Jellyfish/);
   });
   it.each([
     ['en', '16:9', 'Top 0.00113%'], ['tr', '9:16', 'İlk %0,00113'],
@@ -78,15 +78,15 @@ describe('token usage comparison', () => {
     expect(story.slides[0].detail).toContain('60 gün');
     expect(story.slides[0].comparison?.rate).toMatch(/12,67.*\/gün/);
     expect(storyHtml(story)).toContain('İlk %10');
-    expect(storyHtml(story)).toContain('Model tahmini · Jellyfish');
+    expect(storyHtml(story)).not.toMatch(/Model tahmini|Jellyfish/);
   });
   it('omits comparisons for invalid ranges, partial scans, missing data and opt-outs', () => {
     for (const overrides of [{ end: '2026-03-31' }, { partial: true }, { models: [] }]) {
-      expect(storyHtml(makeStory(sample(900_000_000, overrides), ['tokens'], 'en', '16:9'))).not.toContain('Jellyfish');
+      expect(makeStory(sample(900_000_000, overrides), ['tokens'], 'en', '16:9').slides.some(s => s.comparison)).toBe(false);
     }
-    expect(storyHtml(makeStory(sample(380_000_000), ['tokens'], 'en', '16:9', false))).not.toContain('Jellyfish');
+    expect(makeStory(sample(380_000_000), ['tokens'], 'en', '16:9', false).slides[0].comparison).toBeUndefined();
     expect(storyHtml(makeStory(sample(380_000_000), ['tokens'], 'en', '16:9', false))).toContain('12.67M/day');
-    expect(storyHtml(makeStory(sample(380_000_000), ['messages'], 'en', '16:9'))).not.toContain('Jellyfish');
+    expect(makeStory(sample(380_000_000), ['messages'], 'en', '16:9').slides.some(s => s.comparison)).toBe(false);
     expect(makeStory(history, ['tokens'], 'en', '16:9').slides[0].comparison).toBeDefined();
   });
 });

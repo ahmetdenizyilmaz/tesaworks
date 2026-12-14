@@ -267,8 +267,8 @@ export default function WrappedPanel({ instanceId }: { instanceId: string }) {
                       {compareTokens && <>
                         <output>{benchmarkPreview(lang)}</output>
                         <small>{tr(
-                          'Your daily average includes idle days. Wrapped estimates your percentile using a log-normal curve fitted to two benchmarks from the Jellyfish Q1 2026 study of 12,000 developers. Extreme percentages and short periods are especially uncertain.',
-                          'Günlük ortalamana etkinlik olmayan günler de dahildir. Wrapped, Jellyfish’in 2026 ilk çeyreğinde 12.000 geliştiriciyle yaptığı araştırmadaki iki değere göre lognormal dağılımla yüzdelik dilimini tahmin eder. Uç değerlerde ve kısa dönemlerde belirsizlik artar.',
+                          'Your daily average includes idle days. Percentile estimates are less reliable for short periods and unusually high or low usage.',
+                          'Günlük ortalamana etkinlik olmayan günler de dahildir. Kısa dönemlerde ve çok yüksek ya da düşük kullanımda yüzdelik dilim tahmininin güvenilirliği azalır.',
                         )}</small>
                       </>}
                     </div>

@@ -214,7 +214,7 @@ try {
   const png = await readFile(await find('png', 'en'));
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1920, 1080]);
   const english = await verifyHtml('en', 'wide', 8);
-  expect(english).toContain('Model estimate · Jellyfish');
+  expect(english).not.toMatch(/Model estimate|Jellyfish/);
   expect(english).toContain('/day');
   expect(english).toContain('Below 1st percentile');
   expect(english).toContain('#01');
@@ -227,10 +227,11 @@ try {
   const comparison = page.getByRole('checkbox', { name: 'Estimate my token usage percentile' });
   await expect(comparison).toBeChecked();
   await expect(page.locator('.cw-comparison output')).toContainText('12.67M/day');
+  await expect(page.locator('.cw-comparison')).not.toContainText('Jellyfish');
   await comparison.uncheck();
   await page.getByRole('button', { name: 'Generate Wrapped' }).click();
   await page.getByRole('button', { name: 'Token usage', exact: true }).click();
-  await expect(page.locator('.cw-stage')).not.toContainText('Jellyfish');
+  await expect(page.locator('.cw-stage')).not.toContainText('Below 1st percentile');
   await expect(page.locator('.cw-stage')).toContainText('/day');
   await page.getByRole('button', { name: 'Configure' }).click();
   await comparison.check();
@@ -282,7 +283,7 @@ try {
   await expect(page.locator('.cw-saved')).toContainText('.html');
   const turkish = await verifyHtml('tr', 'portrait', 5);
   expect(turkish).toContain('Sohbet sıralaması');
-  expect(turkish).toContain('Model tahmini · Jellyfish');
+  expect(turkish).not.toMatch(/Model tahmini|Jellyfish/);
   expect(turkish).toContain('/gün');
   await video('tr', 720, 1280);
   expect(errors).toEqual([]);

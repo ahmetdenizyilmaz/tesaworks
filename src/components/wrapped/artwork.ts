@@ -257,13 +257,12 @@ export function slideLayers(story: Story, index: number) {
     : lines(s.detail, box, 20).map((line, i) => text(p, captionY + i * 28, line, 20, ink, 400)).join('');
   let comparison = '';
   if (s.comparison) {
-    const { percentile, rate, source } = s.comparison;
+    const { percentile, rate } = s.comparison;
     const y = captionY + 24;
     const labelWidth = box - 48 - widthOf(rate, 17, 600);
-    comparison = rect(p, y, box, 74, ink, 14) +
-      text(p + 16, y + 31, percentile, Math.min(22, 22 * labelWidth / widthOf(percentile, 22, 700)), a, 700) +
-      text(p + box - 16, y + 31, rate, 17, paper, 600, 'end') +
-      text(p + 16, y + 56, source, Math.min(15, 15 * (box - 32) / widthOf(source, 15)), palette[4], 400);
+    comparison = rect(p, y, box, 50, ink, 14) +
+      text(p + 16, y + 33, percentile, Math.min(22, 22 * labelWidth / widthOf(percentile, 22, 700)), a, 700) +
+      text(p + box - 16, y + 31, rate, 17, paper, 600, 'end');
   }
   const motif = s.id === 'finale' ?
     star(wide ? 410 : 425, top + 37, 43, a) + star(wide ? 452 : 467, top + 12, 16, b) : '';

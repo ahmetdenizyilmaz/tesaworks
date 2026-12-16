@@ -174,10 +174,19 @@ agents, credentials, model discovery, permissions, and session storage.
 ## Install
 
 TesaWorks checks the public GitHub `main` branch on startup and every six hours.
-When `main` is ahead of the running build, click **Main updated** in the status bar
-to see how many commits changed and open the comparison. You can also use
-**Help → About TesaWorks → Check for updates**. A new commit can appear before an
-installer is published.
+Choose **Main updated** in the status bar or **Help → About TesaWorks → Check for updates**.
+On stable Windows x64 installations, select **Download & Update** to get the indicated
+commit. You can close the dialog and keep working while the status bar shows progress.
+Once it says **Update ready**, close and reopen TesaWorks whenever you choose. The app
+never restarts automatically. Save unsent drafts before closing.
+
+The Windows updates workflow publishes an executable for each push to `main` on the
+**Windows updates** prerelease. If the build is still pending, try again after it finishes.
+The updater checks the GitHub release asset's publisher, size and SHA-256 digest, then
+replaces the executable in the installation folder. This requires write access there.
+The previous executable stays alongside it as `TesaWorks.previous.exe`. The update
+preserves workspace data and the optional Codex renderer. Tagged installers remain
+available separately.
 
 **Agent CLI updates** are separate. At startup, TesaWorks checks installed copies of
 Codex, Claude Code, and Antigravity in parallel and applies available updates.

@@ -3,6 +3,7 @@ pub mod activity;
 pub mod analytics;
 pub mod antigravity;
 pub mod app_paths;
+mod app_update;
 pub mod auth;
 pub mod browser;
 pub mod board;
@@ -65,6 +66,7 @@ pub fn run() {
             launch::on_second_instance(app, argv);
         }))
         .manage(launch::LaunchQueue::default())
+        .manage(app_update::AppUpdate::default())
         .manage(browser::BrowserPanels::default())
         .manage(html_plugins::HtmlPlugins::default())
         .manage(hibernation::HibernationState::default())
@@ -165,6 +167,8 @@ pub fn run() {
             html_plugins::serve(ctx.app_handle().clone(), ctx.webview_label().to_string(), request, responder);
         })
         .invoke_handler(main_view_commands(tauri::generate_handler![
+            app_update::pending_app_update,
+            app_update::download_app_update,
             hibernation::panel_hibernate,
             hibernation::panel_wake,
             hibernation::panel_hibernation_restore,

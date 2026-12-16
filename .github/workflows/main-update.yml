@@ -1,0 +1,81 @@
+name: Windows updates
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Publish only the newest main build. Stable installer releases stay separate.
+concurrency:
+  group: tesaworks-main-windows
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ahmetdenizyilmaz/tesaworks'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build:stable -- --no-bundle
+      - name: Check updater tests
+        run: ./tools/test-rust.ps1 -Stable -AppUpdate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: main-windows
+          path: src-tauri/target/release/tesaworks.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: main-windows
+      - name: Publish the executable for this exact commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tag = 'main-windows'
+          $sha = $env:GITHUB_SHA
+          $head = gh api "repos/$env:GH_REPO/git/ref/heads/main" --jq '.object.sha'
+          if ($head -ne $sha) { Write-Host 'Superseded by a newer commit.'; return }
+          $file = "TesaWorks-$sha-windows-x64.exe"
+          $version = (Get-Item -LiteralPath 'tesaworks.exe').VersionInfo.ProductVersion
+          if (!$version) { throw 'Missing executable version' }
+          Rename-Item -LiteralPath 'tesaworks.exe' -NewName $file
+          $releases = gh api "repos/$env:GH_REPO/releases" --paginate --jq '.[].tag_name'
+          if ($tag -notin $releases) {
+            gh release create $tag --target $sha --prerelease --latest=false --title 'TesaWorks Windows updates' --notes 'Rolling Windows x64 builds for Download & Update. Use a stable installer for a first installation.'
+          }
+          gh release upload $tag "$file#$version" --clobber
+          $release = gh api "repos/$env:GH_REPO/releases/tags/$tag" | ConvertFrom-Json
+          $asset = $release.assets | Where-Object name -EQ $file
+          $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          if ($asset.digest -ne "sha256:$digest" -or $asset.label -ne $version -or $asset.uploader.login -ne 'github-actions[bot]') {
+            throw 'Published asset failed verification'
+          }
+          # Keep one preceding asset while clients finish downloads.
+          $release.assets | Where-Object { $_.name -match '^TesaWorks-[0-9a-f]{40}-windows-x64\.exe$' -and $_.name -ne $file } |
+            Sort-Object created_at -Descending | Select-Object -Skip 1 | ForEach-Object {
+              gh release delete-asset $tag $_.name --yes
+            }

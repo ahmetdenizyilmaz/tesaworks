@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Keyboard, Search, X } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, Keyboard, Search, X } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-shell';
 import { BUILD_LABEL, BUILD_LOCAL_EDITS, BUILD_REVISION, buildDateLabel } from '../../lib/buildInfo';
 import { githubRepository, hasBuildRevision, updateMessage, useMainUpdates } from '../../lib/mainUpdates';
@@ -30,7 +30,9 @@ const SHORTCUTS: { key: string; label: string }[] = [
 
 export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => {
   const ref = useRef<HTMLDivElement>(null), [search,setSearch] = useState(''), [linkError,setLinkError] = useState('');
-  const { result, checking, error, check } = useMainUpdates();
+  const { result, checking, progress, error, check, download } = useMainUpdates();
+  const downloading = progress !== null;
+  const ready = result?.kind === 'ready';
   useEffect(() => {
     if (!isOpen) return;
     const previous = document.activeElement as HTMLElement | null;
@@ -49,13 +51,23 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => 
         <div className="about-build"><span>{BUILD_LABEL}</span><small>Built {buildDateLabel()}{BUILD_LOCAL_EDITS && ' · includes local edits'}</small></div>
         <div className="about-update">
           <div role="status">
-            {checking ? 'Checking GitHub main…' : error || updateMessage(result)}
+            {ready && <CheckCircle2 size={15} aria-hidden="true" />}
+            {checking ? 'Checking GitHub main…' : downloading
+              ? progress === 100 ? 'Verifying and preparing update…' : `Downloading update… ${progress}%`
+              : error || updateMessage(result)}
           </div>
+          {downloading && <progress aria-label="Update download" value={progress} max={100} />}
+          {result?.kind === 'available' && !error && !checking && <small>
+            {downloading ? 'You can close this dialog and keep working.' : 'Your workspace stays open. The update takes effect on your next launch.'}
+          </small>}
           <div className="about-update-actions">
-            <button type="button" className="btn btn-secondary" disabled={checking || !hasBuildRevision} onClick={() => void check()}>
+            {result?.kind === 'available' && !downloading && <button type="button" className="btn btn-primary" disabled={checking} onClick={() => void download()}>
+              <Download size={13} aria-hidden="true" /> Download &amp; Update
+            </button>}
+            {!ready && !downloading && <button type="button" className="btn btn-secondary" disabled={checking || !hasBuildRevision} onClick={() => void check()}>
               Check for updates
-            </button>
-            {result?.kind === 'available' && <button type="button" className="btn btn-secondary" onClick={() => {
+            </button>}
+            {(result?.kind === 'available' || result?.kind === 'ready') && <button type="button" className="btn btn-secondary" onClick={() => {
               void open(`${githubRepository}/compare/${BUILD_REVISION}...${result.tip}`).catch(() => setLinkError('Could not open GitHub in your browser.'));
             }}>View changes <ExternalLink size={12} aria-hidden="true" /></button>}
           </div>

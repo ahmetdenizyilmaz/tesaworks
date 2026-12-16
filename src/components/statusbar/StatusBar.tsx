@@ -14,6 +14,9 @@ interface StatusBarProps {
 
 export const StatusBar: React.FC<StatusBarProps> = ({ onNewInstance, onUsageClick, onAbout }) => {
   const update = useMainUpdates(s => s.result);
+  const progress = useMainUpdates(s => s.progress);
+  const badge = progress !== null ? (progress === 100 ? 'Verifying update' : `Downloading ${progress}%`)
+    : update?.kind === 'ready' ? 'Update ready' : 'Main updated';
   const check = useMainUpdates(s => s.check);
   useEffect(() => {
     const startup = window.setTimeout(check, 1500);
@@ -36,9 +39,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onNewInstance, onUsageClic
       </div>
       <div className="status-bar-right">
         <UsageSummary onUsageClick={onUsageClick} />
-        {update?.kind === 'available' && onAbout && (
-          <button className="status-main-update" onClick={onAbout} title={updateMessage(update)} aria-label="View changes on GitHub main">
-            <ArrowUpCircle size={14} aria-hidden="true" /><span>Main updated</span>
+        {(update?.kind === 'available' || update?.kind === 'ready') && onAbout && (
+          <button className="status-main-update" onClick={onAbout} title={progress === null ? updateMessage(update) : badge}
+            aria-label={update.kind === 'available' && progress === null ? 'View changes on GitHub main' : badge}>
+            <ArrowUpCircle size={14} aria-hidden="true" /><span>{badge}</span>
           </button>
         )}
         <span

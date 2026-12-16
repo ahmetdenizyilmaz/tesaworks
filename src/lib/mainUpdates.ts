@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { BUILD_REVISION } from './buildInfo';
 
 const repository = 'ahmetdenizyilmaz/tesaworks';
@@ -10,6 +11,7 @@ export const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 type MainUpdate =
   | { kind: 'available'; tip: string; commits: number }
+  | { kind: 'ready'; tip: string }
   | { kind: 'current' | 'local-ahead' | 'diverged' | 'unknown-build' };
 
 function githubError(response: Response): Error {
@@ -44,16 +46,24 @@ export async function compareWithMain(revision: string, request = fetch): Promis
 interface UpdateState {
   result: MainUpdate | null;
   checking: boolean;
+  progress: number | null;
   error: string | null;
   check: () => Promise<void>;
+  download: () => Promise<void>;
 }
 
 export const useMainUpdates = create<UpdateState>((set, get) => ({
-  result: null, checking: false, error: null,
+  result: null, checking: false, progress: null, error: null,
   check: async () => {
-    if (get().checking) return;
+    if (get().checking || get().progress !== null || get().result?.kind === 'ready') return;
     set({ checking: true, error: null });
     try {
+      // A webview reload should keep a verified update visible until the user quits.
+      const pending = await invoke<string | null>('pending_app_update').catch(() => null);
+      if (pending && commitId.test(pending)) {
+        set({ result: { kind: 'ready', tip: pending } });
+        return;
+      }
       set({ result: await compareWithMain(BUILD_REVISION) });
     } catch (error) {
       const message = error instanceof Error && error.message.startsWith('GitHub')
@@ -63,11 +73,28 @@ export const useMainUpdates = create<UpdateState>((set, get) => ({
       set({ checking: false });
     }
   },
+  download: async () => {
+    const { result, checking, progress } = get();
+    if (result?.kind !== 'available' || checking || progress !== null) return;
+    const tip = result.tip;
+    set({ progress: 0, error: null });
+    try {
+      const channel = new Channel<number>();
+      channel.onmessage = percent => {
+        if (get().progress !== null) set({ progress: percent });
+      };
+      await invoke('download_app_update', { tip, progress: channel });
+      set({ result: { kind: 'ready', tip }, progress: null });
+    } catch (error) {
+      set({ progress: null, error: typeof error === 'string' ? error : 'Update failed. Please try again.' });
+    }
+  },
 }));
 
 export function updateMessage(result: MainUpdate | null): string {
   switch (result?.kind) {
     case 'available': return `GitHub main is ${result.commits} commit${result.commits === 1 ? '' : 's'} ahead of this build’s revision.`;
+    case 'ready': return `Update ${result.tip.slice(0, 7)} is ready. It will open the next time you launch TesaWorks.`;
     case 'current': return 'This build’s revision matches GitHub main.';
     case 'local-ahead': return 'This build’s revision is ahead of GitHub main.';
     case 'diverged': return 'This build and GitHub main have separate changes.';

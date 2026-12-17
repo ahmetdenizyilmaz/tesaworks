@@ -1,5 +1,5 @@
 (async () => {
-  const {cells, digits, bit, members, ref, levels, peers, candidates, localCounts, hint, solve, puzzle} = Sudoku;
+  const {cells, digits, bit, members, ref, levels, peers, candidates, hint, solve, puzzle} = Sudoku;
   const $ = selector => document.querySelector(selector);
   const dialog = $('dialog');
   const sdk = window.TesaWorks;
@@ -79,12 +79,10 @@
 
   function start(level, given = puzzle(SudokuPuzzles[level])) {
     const masks = candidates(given);
-    const options = cells.filter(i => members[masks[i]].length >= 3);
-    const selected = options.find(i => localCounts(given, masks, i).filter(Boolean).length > 1)
-      ?? options[0] ?? given.indexOf(0);
+    const selected = cells.find(i => members[masks[i]].length >= 3) ?? given.indexOf(0);
     state = {
       given, board: [...given], selected, level, notes: Array(81).fill(0), removed: Array(81).fill(0),
-      elapsed: 0, undo: [], redo: [], auto: state?.auto ?? false, odds: state?.odds ?? true, light: state?.light ?? false
+      elapsed: 0, undo: [], redo: [], auto: state?.auto ?? false, light: state?.light ?? false
     };
     answer = solve(given).board;
     since = null;
@@ -213,7 +211,7 @@
   const keys = digits.map(d => {
     const button = document.createElement('button');
     button.dataset.digit = d;
-    button.innerHTML = '<strong>' + d + '</strong><small></small>';
+    button.innerHTML = '<strong>' + d + '</strong>';
     button.onclick = () => enter(d);
     button.oncontextmenu = e => { e.preventDefault(); enter(d, 'exclude'); };
     $('#keys').append(button);
@@ -250,13 +248,10 @@
   }
 
   function render() {
-    const {board, selected: i, notes, removed, odds} = state;
-    const raw = candidates(board), masks = raw.map((m, j) => m & ~removed[j]);
+    const {board, selected: i, notes, removed} = state;
+    const raw = candidates(board);
     const bad = checked ? mistakes() : [];
-    const remaining = members[masks[i]].length;
-    const counts = odds && !board[i] ? localCounts(board, masks, i) : null;
-    const total = counts?.reduce((sum, n) => sum + n, 0);
-    const best = total && Math.max(...counts);
+    const remaining = members[raw[i] & ~removed[i]].length;
     const finished = won();
 
     document.documentElement.classList.toggle('light', state.light);
@@ -270,7 +265,6 @@
     $('#erase').disabled = finished || !!state.given[i] || !(board[i] || notes[i] || removed[i]);
     $('#check').disabled = $('#hint').disabled = $('#pause').disabled = finished;
     $('#auto').setAttribute('aria-pressed', state.auto);
-    $('#odds').setAttribute('aria-pressed', odds);
     for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', mode === b.dataset.mode);
     for (const j of cells) drawCell(j, raw, bad);
     for (const d of digits) {
@@ -280,25 +274,18 @@
       const dim = board[i] ? board.filter(n => n === d).length === 9 : !valid;
       key.className = [
         dim && 'dim', out ? 'out' : !board[i] && notes[i] & mask && 'noted',
-        board[i] === d && 'current', best && counts[d] === best && 'best'
+        board[i] === d && 'current'
       ].filter(Boolean).join(' ');
-      const percent = total ? 100 * counts[d] / total : null;
-      const text = total && valid && !out ? (
-        percent > 0 && percent < 1 ? '<1%' : percent > 99 && percent < 100 ? '>99%' : Math.round(percent) + '%'
-      ) : '';
-      key.lastElementChild.textContent = text;
-      key.lastElementChild.hidden = !text;
-      key.title = d + (out ? ' excluded' : text ? ' · ' + text + ' of local arrangements' : '');
+      key.title = d + (out ? ' excluded' : '');
       key.setAttribute('aria-label', key.title);
     }
     if (message) status(message, error);
     else if (finished) status('Puzzle complete in ' + time());
     else if (board[i]) status(state.given[i] ? 'Fixed clue. Select an empty cell.' : 'Your entry. Use Erase to clear it.');
-    else if (!remaining || (odds && !total)) status('No valid fit here. Review entries and exclusions.', true);
+    else if (!remaining) status('No candidates left. Review entries and exclusions.', true);
     else if (mode === 'exclude') status('Tap a digit to cross it out or restore it.');
     else if (mode === 'note') status('Tap a digit to toggle a pencil mark.');
-    else status(remaining + (remaining === 1 ? ' candidate' : ' candidates') +
-      (odds ? ' · Odds use this row, column and box.' : ' · Right-click a digit to exclude it.'));
+    else status(remaining + (remaining === 1 ? ' candidate' : ' candidates') + ' · Right-click a digit to exclude it.');
     syncClock();
   }
 
@@ -308,7 +295,7 @@
     render();
   }
   for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => setMode(b.dataset.mode);
-  for (const option of ['auto', 'odds', 'light']) {
+  for (const option of ['auto', 'light']) {
     $(option === 'light' ? '#theme' : '#' + option).onclick = () => {
       state[option] = !state[option];
       message = '';
@@ -333,8 +320,7 @@
   $('#help').onclick = () => modal('How to play', [
     'Use each digit once per row, column and 3×3 box. Select a cell with the mouse or arrow keys.',
     'P · Place a digit. N · Toggle pencil marks. X · Cross out or restore a candidate. You can also right-click a small digit or number key.',
-    'A · Auto notes show legal digits in every cell. Your pencil marks stay highlighted. Only exclusions affect the odds.',
-    'O · Local odds show the share of valid arrangements of this row, column and box that use each digit, respecting current entries and exclusions. Other cells can still change the answer.',
+    'A · Auto notes show legal digits in every cell. Your pencil marks stay highlighted.',
     'H · Hint explains one move. Delete clears a cell. Ctrl+Z and Ctrl+Y undo and redo.'
   ].join('\n\n'), [['Got it', null, 'primary']]);
   dialog.onclose = () => {
@@ -352,7 +338,7 @@
     } else if (/^[1-9]$/.test(k)) enter(Number(k));
     else if (['delete', 'backspace', '0'].includes(k)) enter(0);
     else if (['p', 'n', 'x', 'escape'].includes(k)) setMode(k === 'x' ? 'exclude' : k === 'n' ? 'note' : 'place');
-    else if (['a', 'o', 'h'].includes(k)) $({a:'#auto', o:'#odds', h:'#hint'}[k]).click();
+    else if (['a', 'h'].includes(k)) $({a:'#auto', h:'#hint'}[k]).click();
     else if (k.startsWith('arrow')) {
       const i = state.selected;
       const delta = {arrowleft: i % 9 ? -1 : 8, arrowright: i % 9 === 8 ? -8 : 1, arrowup: -9, arrowdown: 9};
@@ -372,6 +358,7 @@
   const restored = validSave(saved);
   if (restored) {
     state = saved;
+    delete state.odds;
     answer = restored.board;
     render();
   } else start(0);

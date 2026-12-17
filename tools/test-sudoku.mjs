@@ -43,7 +43,7 @@ try {
   await press('x');
   await number(wrong).click();
   await expect(cell(selected).locator('.out')).toHaveText(String(wrong));
-  await expect(number(wrong).locator('small')).toBeHidden();
+  await expect(number(wrong)).toHaveAccessibleName(wrong + ' excluded');
   await press('Control+z');
   await expect(cell(selected).locator('.out')).toHaveCount(0);
   await press('Control+y');
@@ -52,17 +52,24 @@ try {
   await number(wrong).click({button: 'right'});
   await press('p');
   await press('a');
-  await press('o');
-  await expect(page.locator('#keys small:visible')).toHaveCount(0);
-  await press('o');
-  await expect(number(right).locator('small')).toBeVisible();
   await click('theme');
+  // Simulate a prior version with local odds enabled. Keep the game and
+  // marks, without leaking answers through text, keyboard, or tooltips.
+  await page.evaluate(() => {
+    const game = JSON.parse(localStorage.getItem('sudoku-v1'));
+    localStorage.setItem('sudoku-v1', JSON.stringify({...game, odds: true}));
+  });
   await page.reload();
+  await press('o');
+  await expect(page.locator('#odds, #keys .best, #keys small, #keys [title*="%"], #keys [aria-label*="%"]')).toHaveCount(0);
+  await expect(page.locator('#keys button')).toHaveText(['1','2','3','4','5','6','7','8','9']);
+  await expect(page.locator('#status')).not.toContainText(/odds|%/i);
   await expect(cell(selected).locator('.out')).toHaveText(String(wrong));
   await expect(cell(selected).locator('.noted')).toHaveText(String(right));
   await expect(page.locator('html')).toHaveClass('light');
   await expect(page.locator('#auto')).toHaveAttribute('aria-pressed','true');
   await press(String(wrong));
+  expect(await read()).not.toHaveProperty('odds');
   await click('check');
   await expect(cell(selected)).toHaveClass(/bad/);
   await press('h');
@@ -96,7 +103,7 @@ try {
   await page.reload();
   await expect(page.locator('#level')).toHaveText('Easy');
   expect(errors).toEqual([]);
-  console.log('PASS responsive offline play, notes, exclusion, odds, undo/redo, saved state, hints, pause, restart, completion and invalid save recovery');
+  console.log('PASS responsive offline play, notes, exclusion, spoiler-free keypad, undo/redo, saved state, hints, pause, restart, completion and invalid save recovery');
 } finally {
   await browser.close();
 }

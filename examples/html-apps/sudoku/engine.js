@@ -21,52 +21,6 @@ globalThis.Sudoku = (() => {
     return cells.map(i => board[i] ? 0 : all & ~(used[row(i)] | used[9 + col(i)] | used[18 + box(i)] | (removed?.[i] || 0)));
   }
 
-  // Each group has a small table indexed by the set of digits it consumes.
-  // Counts distinguish placements of those digits in different cells.
-  function assignments(group, masks) {
-    let counts = new Map([[0, 1]]);
-    for (const i of group) {
-      const next = new Map();
-      for (const [used, count] of counts) {
-        for (const d of members[masks[i] & ~used]) {
-          const set = used | bit(d);
-          next.set(set, (next.get(set) || 0) + count);
-        }
-      }
-      counts = next;
-    }
-    return counts;
-  }
-
-  // Count legal completions of the UNION of the three selected houses.
-  // Join on the two box/row and two box/column intersections, counting each
-  // shared cell once. Do not consult a solution or guess about distant cells.
-  function localCounts(board, masks, i) {
-    const counts = Array(10).fill(0);
-    if (!masks[i]) return counts;
-    const [r, c, b] = houses[i].map(u => units[u]);
-    const choices = board.map((d, j) => d ? bit(d) : masks[j]);
-    const inRow = assignments(b.filter(j => row(j) === row(i) && j !== i), choices);
-    const inCol = assignments(b.filter(j => col(j) === col(i) && j !== i), choices);
-    const corners = assignments(b.filter(j => row(j) !== row(i) && col(j) !== col(i)), choices);
-    const outRow = assignments(r.filter(j => box(j) !== box(i)), choices);
-    const outCol = assignments(c.filter(j => box(j) !== box(i)), choices);
-    for (const d of members[masks[i]]) {
-      for (const [x, nx] of inRow) {
-        if (x & bit(d)) continue;
-        const nr = outRow.get(all ^ x ^ bit(d));
-        if (!nr) continue;
-        for (const [y, ny] of inCol) {
-          if (y & (x | bit(d))) continue;
-          const nc = outCol.get(all ^ y ^ bit(d));
-          const nb = corners.get(all ^ x ^ y ^ bit(d));
-          if (nc && nb) counts[d] += nx * ny * nb * nr * nc;
-        }
-      }
-    }
-    return counts;
-  }
-
   // Find one explainable move, from simple placements to eliminations.
   function hint(masks) {
     for (const i of cells) {
@@ -149,5 +103,5 @@ globalThis.Sudoku = (() => {
     });
   }
 
-  return {cells, digits, bit, members, ref, units, houses, peers, levels, candidates, localCounts, hint, solve, shuffle, puzzle};
+  return {cells, digits, bit, members, ref, units, houses, peers, levels, candidates, hint, solve, shuffle, puzzle};
 })();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import '../examples/html-apps/sudoku/engine.js';
 import '../examples/html-apps/sudoku/puzzles.js';
 
-const {bit, cells, levels, puzzle, units, candidates, localCounts, solve, hint} = globalThis.Sudoku;
+const {bit, levels, puzzle, units, candidates, solve, hint} = globalThis.Sudoku;
 
 // Independent search, capped at two solutions to reject ambiguous puzzles.
 function solutions(grid) {
@@ -65,43 +65,4 @@ for (const [level, pool] of bank.entries()) {
 }
 assert.equal(techniques.size, 4);
 
-// For an empty grid each digit has 8! ways to finish the box, then 6! ways
-// to finish each external arm. A corner cell rules out one digit equally.
-const empty = Array(81).fill(0);
-const base = 40320 * 720 ** 2;
-for (const i of cells) {
-  assert.deepEqual(localCounts(empty, candidates(empty), i).slice(1), Array(9).fill(base));
-}
-const masks = candidates(empty);
-masks[0] &= ~bit(1);
-assert.equal(localCounts(empty, masks, 0)[1], 0);
-const counts = localCounts(empty, masks, 10);
-assert.equal(counts[1], base);
-assert.equal(counts[2], 7 * base / 8);
-masks[0] = 0;
-assert.ok(localCounts(empty, masks, 10).every(n => n === 0));
-
-// Independently enumerate small, asymmetric local positions by backtracking.
-function enumerate(board, removed, index) {
-  const counts = Array(10).fill(0);
-  const inside = new Set(units.filter(unit => unit.includes(index)).flat());
-  const todo = [...inside].filter(i => !board[i]);
-  function visit(k) {
-    if (k === todo.length) { counts[board[index]]++; return; }
-    const i = todo[k];
-    for (const d of Sudoku.members[candidates(board, removed)[i]]) {
-      board[i] = d;
-      visit(k + 1);
-      board[i] = 0;
-    }
-  }
-  visit(0);
-  return counts;
-}
-for (const encoded of bank[0].slice(0, 12)) {
-  const board = [...encoded].map(Number);
-  const index = board.indexOf(0);
-  const removed = cells.map(i => i % 7 === 0 ? bit(4) : 0);
-  assert.deepEqual(localCounts(board, candidates(board, removed), index), enumerate(board, removed, index));
-}
-console.log('PASS 256 unique puzzles, transformed grids, four hint techniques and local digit counts');
+console.log('PASS 256 unique puzzles, transformed grids and four hint techniques');

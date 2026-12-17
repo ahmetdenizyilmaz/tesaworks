@@ -89,22 +89,19 @@ progress::-webkit-progress-value { background: var(--move); transition: width .1
 .modes button[data-mode=note][aria-pressed=true] { color: var(--move); }
 .modes svg { width: 15px; height: 15px; }
 #keys { display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); gap: 8px; min-height: 0; flex: 1; max-height: var(--side); }
-#keys button { border-radius: var(--radius); position: relative; background: var(--key); flex-direction: column; gap: 2px; line-height: 1.1; }
+#keys button { border-radius: var(--radius); background: var(--key); line-height: 1.1; }
 #keys button:hover { background: color-mix(in srgb, var(--accent) 24%, var(--key)); }
 #keys strong { font-size: clamp(20px, calc(var(--size) * .053), 34px); font-weight: 600; }
-#keys small { font-size: clamp(11px, 1.6vmin, 14px); font-weight: 600; color: var(--accent); }
 #keys .dim strong { color: var(--muted); opacity: .5; }
 #keys .out strong { color: var(--error); text-decoration: line-through; }
 #keys .noted strong { color: var(--move); }
 #keys .current { outline: 2px solid var(--accent); outline-offset: -2px; }
-#keys .best small { color: var(--move); }
 .actions { justify-content: space-between; }
 .actions button { flex: 1; height: 56px; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .actions svg { width: 20px; height: 20px; }
 #redo svg { transform: scaleX(-1); }
 #hint { color: var(--gold); }
-.switches { gap: 7px; }
-.switches button { flex: 1; font-size: 13px; justify-content: space-between; padding: 10px; border: 1px solid var(--grid); }
+.switches button { flex: 1; font-size: 13px; gap: 10px; padding: 10px; border: 1px solid var(--grid); }
 .switches i { display: block; width: 29px; padding: 3px; border-radius: 20px; background: var(--grid); }
 .switches i::before { content: ''; display: block; width: 11px; height: 11px; border-radius: 50%; background: var(--ink); }
 .switches [aria-pressed=true] i { background: var(--accent); }
@@ -138,7 +135,6 @@ h2 { font-size: 21px; margin: 0 0 10px; letter-spacing: -.03em; }
   .actions button { height: 30px; }
   .actions span, .modes svg { display: none; }
   .switches button { font-size: 12px; padding: 5px 7px; }
-  #keys button { gap: 0; }
   header { gap: 2px; }
   #new { padding: 0 9px; }
   #new span { display: none; }
@@ -152,7 +148,7 @@ h2 { font-size: 21px; margin: 0 0 10px; letter-spacing: -.03em; }
   #keys button { border-radius: 7px; }
   #keys strong { font-size: clamp(19px, 5vw, 28px); }
   .actions button { height: 38px; gap: 2px; }
-  .switches button { justify-content: center; gap: 10px; padding: 6px; }
+  .switches button { padding: 6px; }
   dialog.hint { margin: auto auto 8px; width: min(95vw, 460px); }
   .modes button { height: 30px; }
   #status { font-size: 12px; min-height: 2.7em; }
@@ -175,7 +171,6 @@ h2 { font-size: 21px; margin: 0 0 10px; letter-spacing: -.03em; }
   header button { min-width: 26px; }
   #pause { padding: 0 3px; gap: 2px; }
   #new { font-size: 0; gap: 0; padding: 0 6px; }
-  #keys small { font-size: 10px; }
   .cell small { font-size: 3.25cqw; }
 }
 @media (max-width: 320px), (max-height: 510px) and (max-width: 510px) {

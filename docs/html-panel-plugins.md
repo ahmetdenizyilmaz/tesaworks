@@ -17,9 +17,6 @@ Choose **App library → Games** for the games:
   Use **P** to place a digit, **N** for pencil marks and **X** to exclude or
   restore candidates. Right-clicking a candidate works too. **A** toggles
   automatic notes and **H** explains the next logical move.
-  **Local odds** (**O**) count the share of legal arrangements of the selected
-  row, column and box that contain each digit. They consider current entries
-  and exclusions. A high percentage alone cannot prove the complete solution.
 - [Menja](https://github.com/MilllerTime/menja), by Caleb Miller: slice flying 3D
   cubes, chase a score, or play an endless casual mode. Best scores are saved.
 - [ONOFF](https://github.com/starzonmyarmz/js13k-2018), by Daniel Marino and Brad

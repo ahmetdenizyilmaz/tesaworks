@@ -55,11 +55,14 @@ try {
   await click('theme');
   // Simulate a prior version with local odds enabled. Keep the game and
   // marks, without leaking answers through text, keyboard, or tooltips.
+  // Stop the clock first so the unload handler cannot overwrite the fixture.
+  await click('pause');
   await page.evaluate(() => {
     const game = JSON.parse(localStorage.getItem('sudoku-v1'));
     localStorage.setItem('sudoku-v1', JSON.stringify({...game, odds: true}));
   });
   await page.reload();
+  expect(await read()).toHaveProperty('odds', true);
   await press('o');
   await expect(page.locator('#odds, #keys .best, #keys small, #keys [title*="%"], #keys [aria-label*="%"]')).toHaveCount(0);
   await expect(page.locator('#keys button')).toHaveText(['1','2','3','4','5','6','7','8','9']);

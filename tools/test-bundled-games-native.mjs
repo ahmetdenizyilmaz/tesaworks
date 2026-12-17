@@ -16,17 +16,20 @@ async function launch(){
  page.on('pageerror',e=>errors.push(e.message));await page.waitForFunction(()=>!!window.htmlTest);
 }
 async function finish(){if(page)await invoke('validation_exit').catch(()=>{});if(browser)await browser.close().catch(()=>{});if(child?.exitCode===null)await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,5000))]);if(child?.exitCode===null)child.kill();child=null;browser=null;page=null;}
-async function ready(id,slug){await expect.poll(async()=>{try{return await probe(id,slug==='2048'?'!!window.game':'!!window.panelGame');}catch{return false;}},{timeout:25000}).toBe(true);}
+async function ready(id,slug){
+ const test=slug==='sudoku'?'!!document.querySelector(".cell.selected")':slug==='2048'?'!!window.game':'!!window.panelGame';
+ await expect.poll(async()=>{try{return await probe(id,test);}catch{return false;}},{timeout:25000}).toBe(true);
+}
 async function open(slug){const id=await page.evaluate(name=>{window.htmlTest.creation.createPluginPanel(name);return window.htmlTest.layout.getState().activeTabId;},'html-tessera.game-'+slug);await ready(id,slug);return id;}
 const state2048='game.serialize()';
 const stateTetris='JSON.parse(JSON.stringify({blocks,score,rows,current,next}))';
 const stateBreakout='({level:game.level,score:game.score.score,lives:game.score.lives,hits:game.court.bricks.map(b=>b.hit),x:game.ball.x,y:game.ball.y,paddle:game.paddle.x})';
 try{
  await launch();
- for(const slug of ['2048','tetris','breakout']){const plugin='html-tessera.game-'+slug;await invoke('html_plugin_set_enabled',{plugin,enabled:true});await page.evaluate(name=>window.htmlTest.plugins.getState().setPluginRemoved(name,false),plugin);}
+ for(const slug of ['2048','tetris','breakout','sudoku']){const plugin='html-tessera.game-'+slug;await invoke('html_plugin_set_enabled',{plugin,enabled:true});await page.evaluate(name=>window.htmlTest.plugins.getState().setPluginRemoved(name,false),plugin);}
  await page.getByRole('button',{name:'Apps',exact:true}).click();await page.getByRole('button',{name:'App library…',exact:true}).click();
  const manager=page.getByRole('dialog',{name:'App library',exact:true});await manager.getByLabel('App category').selectOption('Games');
- for(const name of ['2048','Tetris','Breakout'])await expect(manager.getByRole('button',{name:`Open ${name}`,exact:true})).toBeVisible();
+ for(const name of ['2048','Tetris','Breakout','Sudoku'])await expect(manager.getByRole('button',{name:`Open ${name}`,exact:true})).toBeVisible();
  await manager.getByRole('button',{name:'Open 2048',exact:true}).click();const first=await page.evaluate(()=>window.htmlTest.layout.getState().activeTabId);await ready(first,'2048');
  await probe(first,"(()=>{game.grid=new Grid(4);game.grid.insertTile(new Tile({x:0,y:0},2));game.grid.insertTile(new Tile({x:1,y:0},2));game.score=0;game.over=game.won=game.keepPlaying=false;game.actuate();document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',code:'ArrowLeft',which:37,keyCode:37,bubbles:true}));return true})()");
  expect(await probe(first,'game.score')).toBe(4);const firstState=await probe(first,state2048);
@@ -53,8 +56,30 @@ try{
  expect(await probe(breakout,stateBreakout)).toEqual(breakoutState);expect(await probe(breakout,'panelGame.paused')).toBe(true);
  await page.evaluate(id=>window.htmlTest.windows.movePanelToWindow(id,null),breakout);await expect.poll(async()=>(await invoke('validation_info',{id:breakout})).parent).toBe('main');
  expect(await probe(breakout,stateBreakout)).toEqual(breakoutState);
+ const sudoku=await open('sudoku');
+ expect((await probe(sudoku,'TesaWorks.ready')).permissions).toEqual({network:[],panels:[],targets:[]});
+ const grid='Array.from(document.querySelectorAll(".cell"), tile=>tile.getAttribute("aria-label"))';
+ await probe(sudoku,`(()=>{
+   document.querySelector('[data-mode="note"]').click();
+   const keys=document.querySelectorAll('#keys button:not(.dim)');
+   keys[0].click();
+   document.querySelector('[data-mode="exclude"]').click();
+   keys[1].click();
+   document.querySelector('[data-mode="place"]').click();
+   return true;
+ })()`);
+ const played=await probe(sudoku,grid);
+ expect(played.some(label=>label.includes('excluded'))).toBe(true);
+ await expect.poll(()=>probe(sudoku,"TesaWorks.storage.get('sudoku-v1',null,'panel').then(s=>s?.undo.length)")).toBe(2);
+ const other=await open('sudoku');
+ expect((await probe(other,grid)).some(label=>label.includes('excluded'))).toBe(false);
+ await invoke('browser_panel_action',{id:sudoku,action:'reload'});await ready(sudoku,'sudoku');
+ expect(await probe(sudoku,grid)).toEqual(played);
  const saved=await page.evaluate(()=>window.htmlTest.serializeWorkspace());await finish();
  await launch();await page.evaluate(saved=>window.htmlTest.deserializeWorkspace(saved),saved);
+ await ready(sudoku,'sudoku');
+ expect(await probe(sudoku,grid)).toEqual(played);
+ console.log('PASS isolated Sudoku panels, pencil marks and exclusions after reload and app restart');
  for(const [id,slug] of [[first,'2048'],[second,'2048'],[tetris,'tetris'],[breakout,'breakout']])await ready(id,slug);
  expect(await probe(first,state2048)).toEqual(firstState);expect(await probe(second,'game.score')).toBe(0);expect(await probe(tetris,stateTetris)).toEqual(tetrisState);expect(await probe(breakout,stateBreakout)).toEqual(breakoutState);
  expect(await probe(tetris,'panelGame.paused')).toBe(true);expect(await probe(breakout,'panelGame.paused')).toBe(true);

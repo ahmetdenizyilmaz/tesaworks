@@ -73,7 +73,7 @@ agents, credentials, model discovery, permissions, and session storage.
   messaging with selected agent panels are optional permissions. See the
   [HTML app guide](docs/html-panel-plugins.md) for the manifest, SDK, and limits.
 - **Offline games** — Menja (3D cube slicing), ONOFF (world-switching platformer),
-  Radius Raid (space shooter), 2048, Tetris, Breakout, and Memory Break appear under
+  Radius Raid (space shooter), Sudoku, 2048, Tetris, Breakout, and Memory Break appear under
   **App library → Games**. Downloaded open-source games retain their licenses and
   credits. Saved games follow their panels; real-time games pause when you return
   to work.

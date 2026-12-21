@@ -17,6 +17,9 @@
     version: 1,
     ready,
     getInfo: () => call('ready'),
+    vocabulary: {
+      get: (options = {}) => call('vocabulary.get', options),
+    },
     storage: {
       entries: (prefix = "", scope = "app") => call("storage.entries", { prefix, scope }),
       get: async (key, fallback = null, scope = 'app') => (await call('storage.get', { key, scope })) ?? fallback,

@@ -3,7 +3,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub const SAMPLES: &[&str] = &["notes", "timer", "clock", "calculator", "memory", "music", "sudoku", "menja", "onoff", "radius-raid", "2048", "tetris", "breakout"];
+pub const SAMPLES: &[&str] = &["notes", "timer", "clock", "calculator", "memory", "music", "sudoku", "contextle", "menja", "onoff", "radius-raid", "2048", "tetris", "breakout"];
 pub fn sample(sample: &str) -> Result<Package, String> {
     macro_rules! files {
         ($name:literal $(, $asset:literal)*) => { BTreeMap::from([
@@ -17,6 +17,7 @@ pub fn sample(sample: &str) -> Result<Package, String> {
         "calculator" => files!("calculator"), "memory" => files!("memory"),
         "music" => files!("music"),
         "sudoku" => files!("sudoku", "panel.css", "engine.js", "puzzles.js", "panel.js"),
+        "contextle" => files!("contextle", "panel.css", "words.js", "panel.js"),
         "2048" => files!("2048", "panel.css", "panel.js", "style/main.css", "LICENSE.txt", "UPSTREAM.json",
             "js/keyboard_input_manager.js", "js/html_actuator.js", "js/grid.js", "js/tile.js", "js/local_storage_manager.js", "js/game_manager.js"),
         "tetris" => files!("tetris", "panel.css", "panel.js", "game.js", "LICENSE.txt", "UPSTREAM.json"),
@@ -116,7 +117,7 @@ pub async fn html_plugin_migrate_notes(caller:Webview,app:tauri::AppHandle,state
     use super::*;
     #[test] fn all_bundled_apps_use_unprivileged_packages(){for id in SAMPLES{let p=sample(id).unwrap();assert!(p.manifest.permissions.network.is_empty());assert!(p.manifest.permissions.panels.is_empty());}}
     #[test] fn bundled_games_include_the_entire_offline_package_and_original_license() {
-        for id in ["2048", "tetris", "breakout", "menja", "onoff", "radius-raid", "sudoku"] {
+        for id in ["2048", "tetris", "breakout", "menja", "onoff", "radius-raid", "sudoku", "contextle"] {
             let bundled = sample(id).unwrap();
             let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/html-apps").join(id);
             let imported = package::inspect(&folder).unwrap();
@@ -129,8 +130,7 @@ pub async fn html_plugin_migrate_notes(caller:Webview,app:tauri::AppHandle,state
                     assert!(path.starts_with('#') || bundled.files.contains_key(path), "{id} references missing or remote asset {path}");
                 }
             }
-            // Sudoku is original to TesaWorks. Other games ship third-party notices.
-            if id == "sudoku" { continue; }
+            if matches!(id, "sudoku" | "contextle") { continue; }
             let license = std::str::from_utf8(&bundled.files["LICENSE.txt"]).unwrap();
             assert!(license.contains(if id == "menja" { "GNU GENERAL PUBLIC LICENSE" } else { "Permission is hereby granted" }));
             let source: Value = serde_json::from_slice(&bundled.files["UPSTREAM.json"]).unwrap();

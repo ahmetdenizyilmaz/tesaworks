@@ -8,11 +8,16 @@ notes, games, dashboards, and small utilities. Most apps need no permissions.
 Open **Apps → Import HTML app…** (also in File and App library).
 Choose a self-contained `.html` file, a folder, or a ZIP containing `manifest.json`.
 Review the app and any optional permissions, then choose **Install and open**.
-Notes, Timer, Clock, Calculator, Memory Break, Music Remote, Menja, ONOFF, Radius Raid, Sudoku, 2048, Tetris, and Breakout are included automatically.
+Notes, Timer, Clock, Calculator, Memory Break, Music Remote, Menja, ONOFF, Radius Raid, Contextle, Sudoku, 2048, Tetris, and Breakout are included automatically.
 They use the same HTML-app system as imported apps. Their source is in [`examples/html-apps`](../examples/html-apps).
 
 Choose **App library → Games** for the games:
 
+- **Contextle** gives you six guesses for a 4–10 letter word. Choose English or
+  Turkish in **New round**. To play with words from your own prompts, choose
+  **Play from chats → App permissions**, allow vocabulary access, save, then
+  choose a date range and start a round. The built-in word bank works offline
+  even on a new PC with no agent software or Python installed.
 - **Sudoku** has four difficulty levels and saves each panel independently.
   Use **P** to place a digit, **N** for pencil marks and **X** to exclude or
   restore candidates. Right-clicking a candidate works too. **A** toggles
@@ -221,6 +226,40 @@ about once per second. Avoid automatic acknowledgement loops. Native `read_panel
 never exposes an app's private storage. HTML app destinations are local to this
 TesaWorks installation in version 1.
 
+## Optional chat vocabulary
+
+An app can request `"permissions": { "vocabulary": true }` in its manifest.
+Access starts off. The user can grant or revoke it in App permissions on each PC.
+Contextle uses this permission alone. It needs no network or panel access.
+
+```js
+const info = await TesaWorks.getInfo();
+if (info.permissions.vocabulary) {
+  const words = await TesaWorks.vocabulary.get({
+    days: 30, language: 'en', wordLength: 5, userMessagesOnly: true
+  });
+  // Example result: [{ word: 'cache', frequency: 7 }]
+}
+```
+
+Use `en` or `tr` and a length from 4 to 10. Only user prompts are supported.
+`days` counts local calendar days including today (default 30, 0 for all available
+history). For an inclusive custom range, replace `days` with `startDate` and
+`endDate` in YYYY-MM-DD format.
+
+The host checks the local Codex, Claude Code and Antigravity CLI `history.jsonl`
+files, including closed chats and activity outside TesaWorks. It counts matches
+from a fixed dictionary. The app receives words and counts without transcript
+text, file paths, identifiers or timestamps. Counts can reveal which words you
+use, so only enable this for apps you trust. Contextle saves the current puzzle
+and its count with the panel. It discards the rest of the results.
+
+Counts cover available history only. The reader skips malformed or oversized
+records, command lines, fenced code and lines with paths or common credential
+markers. It reads up to the newest 16 MiB per file and 64 MiB per request.
+There is a limit of 20 requests per panel per minute. Missing logs or no matches
+return an empty list. You can always switch to **Word bank**.
+
 ## Optional desktop music controls
 
 Music Remote controls existing Windows media sessions, such as Spotify or browser
@@ -306,6 +345,10 @@ For real WebView2 integration, run Vite on port 1420, build
 then run `node tools/test-html-plugin-native.mjs`. The harness has its own app
 profile, uses synthetic panels, and closes its own windows. No live model turns
 or user sessions are used.
+
+`node tools/test-contextle.mjs` checks offline gameplay and responsive layouts.
+`node tools/test-contextle-native.mjs` uses the WebView2 harness and a temporary
+profile with synthetic prompt history to check consent, word counts and revocation.
 
 `node tools/test-music-native.mjs` uses the same harness with a silent synthetic
 Windows media session to test grants/revocation, cover art, playback controls,

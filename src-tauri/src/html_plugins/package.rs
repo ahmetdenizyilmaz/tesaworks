@@ -15,6 +15,8 @@ pub struct Permissions {
     pub panels: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub vocabulary: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

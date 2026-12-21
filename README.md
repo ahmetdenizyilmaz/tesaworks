@@ -73,10 +73,13 @@ agents, credentials, model discovery, permissions, and session storage.
   messaging with selected agent panels are optional permissions. See the
   [HTML app guide](docs/html-panel-plugins.md) for the manifest, SDK, and limits.
 - **Offline games** — Menja (3D cube slicing), ONOFF (world-switching platformer),
-  Radius Raid (space shooter), Sudoku, 2048, Tetris, Breakout, and Memory Break appear under
+  Radius Raid (space shooter), Contextle, Sudoku, 2048, Tetris, Breakout, and Memory Break appear under
   **App library → Games**. Downloaded open-source games retain their licenses and
   credits. Saved games follow their panels; real-time games pause when you return
   to work.
+- **Contextle** gives you six tries to guess an English or Turkish word. Choose
+  the offline word bank or opt in to [words from your own prompts](docs/html-panel-plugins.md#optional-chat-vocabulary).
+  Each computer uses its own local history.
 - **App library** — search installed apps without crowding New Session. Connect
   a public GitHub repository to browse and download community apps after a
   permission review. See [catalog publishing](docs/github-app-catalog.md).

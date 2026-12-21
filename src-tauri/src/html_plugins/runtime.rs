@@ -34,9 +34,13 @@ fn authorize(caller: &Webview, app: &tauri::AppHandle, method: &str) -> Result<(
     let mut home: tauri::Url = "tessera-plugin://localhost/".parse().unwrap();
     home.set_path(&format!("{}/{}/index.html", session.plugin, session.revision));
     if !navigation_allowed(&url, &home) { return Err("HTML app calls must come from its installed package".into()); }
-    if session.rate.elapsed() >= Duration::from_secs(60) { session.rate = Instant::now(); session.calls = 0; session.sends = 0; }
+    if session.rate.elapsed() >= Duration::from_secs(60) { session.rate = Instant::now(); session.calls = 0; session.sends = 0; session.vocabulary_reads = 0; }
     session.calls += 1;
     if session.calls > 2000 { return Err("HTML app request rate exceeded; retry in a minute".into()); }
+    if method == "vocabulary.get" {
+        session.vocabulary_reads += 1;
+        if session.vocabulary_reads > 20 { return Err("Vocabulary scan limit reached. Try again in a minute.".into()); }
+    }
     if method == "panels.send" { session.sends += 1; if session.sends > 20 { return Err("HTML apps may send at most 20 panel messages per minute".into()); } }
     let panel = session.panel.clone(); let plugin = session.plugin.clone();
     let installed = inner.installed.get(&plugin).filter(|i| i.enabled).ok_or("HTML app has been removed")?.clone();
@@ -80,6 +84,18 @@ pub async fn html_plugin_call(caller: Webview, app: tauri::AppHandle, method: St
     let (panel,installed) = authorize(&caller, &app, &method)?;
     match method.as_str() {
         "ready" => Ok(json!({"instanceId":panel,"pluginName":name(&installed.manifest),"name":installed.manifest.name,"version":installed.manifest.version,"permissions":installed.grants})),
+        "vocabulary.get" => {
+            if !installed.manifest.permissions.vocabulary || !installed.grants.vocabulary {
+                return Err("Vocabulary access is off. Enable it in app permissions.".into());
+            }
+            let history = app.try_state::<vocabulary::History>().ok_or("Vocabulary is unavailable.")?;
+            let result = history.query(params).await?;
+            let (current, latest) = authorize(&caller, &app, "result")?;
+            if current != panel || latest.revision != installed.revision || !latest.grants.vocabulary {
+                return Err("Vocabulary access was revoked.".into());
+            }
+            Ok(result)
+        }
         "media.snapshot" | "media.control" => {
             let permission = if method == "media.snapshot" { "read" } else { "control" };
             if !installed.grants.media.iter().any(|p| p == permission) { return Err(format!("Media {permission} permission is not enabled. Open app permissions to allow it.")); }

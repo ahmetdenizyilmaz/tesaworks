@@ -69,6 +69,7 @@ pub fn run() {
         .manage(app_update::AppUpdate::default())
         .manage(browser::BrowserPanels::default())
         .manage(html_plugins::HtmlPlugins::default())
+        .manage(html_plugins::vocabulary::History::local())
         .manage(hibernation::HibernationState::default())
         .manage(lan_manager)
         .manage(lan::terminal::TerminalRequests::default())

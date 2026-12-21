@@ -1,0 +1,9 @@
+{
+  "id": "tessera.game-contextle",
+  "name": "Contextle",
+  "version": "1.0.0",
+  "description": "Guess a word in six tries. Play offline in English or Turkish, or opt in to words from your own chats.",
+  "entry": "index.html",
+  "icon": "Gamepad2",
+  "permissions": { "vocabulary": true }
+}

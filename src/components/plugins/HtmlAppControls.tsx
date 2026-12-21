@@ -31,7 +31,11 @@ export function HtmlPermissionFields({ requested, value, onChange, disabled }: {
   const toggle = <T extends string>(items: T[], item: T) => items.includes(item) ? items.filter(v => v !== item) : [...items, item];
   const knownIds = new Set(targets.map(t => t.id));
   return <div className="html-app-permissions">
-    {!requested.network.length && !requested.panels.length && !requested.media?.length && <p className="html-app-local"><ShieldCheck size={18}/>This app runs locally. No network or conversation access requested.</p>}
+    {!requested.network.length && !requested.panels.length && !requested.media?.length && !requested.vocabulary && <p className="html-app-local"><ShieldCheck size={18}/>This app runs locally. No network or conversation access requested.</p>}
+    {requested.vocabulary && <fieldset disabled={disabled}><legend>Chat vocabulary</legend>
+      <p>Count dictionary words in your local Codex, Claude Code and Antigravity command history, including closed chats and sessions outside TesaWorks. The app sees matching words and counts. Chat text and file paths stay private.</p>
+      <label><input type="checkbox" checked={value.vocabulary ?? false} onChange={event => onChange({...value, vocabulary: event.target.checked})}/><span>Allow vocabulary access on this computer</span></label>
+    </fieldset>}
     {!!requested.media?.length && <fieldset disabled={disabled}><legend>Desktop media</legend><p>Access Windows media players such as Spotify. No Spotify login or internet access is needed.</p>
       {requested.media.map(permission => <label key={permission}><input type="checkbox" checked={value.media?.includes(permission) ?? false} onChange={() => onChange({...value,media:toggle(value.media ?? [],permission)})}/><span>{permission === 'read' ? 'See players, current song, and cover art' : 'Control playback: play, pause, skip, and seek'}</span></label>)}
     </fieldset>}

@@ -68,6 +68,10 @@ fn main() {
     tauri::Builder::default().plugin(tauri_plugin_shell::init()).plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_dialog::init())
         .manage(Reports::default()).manage(browser::BrowserPanels::default()).manage(html_plugins::HtmlPlugins::default())
         .manage(media_fixture::State::default())
+        .manage(html_plugins::vocabulary::History::from_home(
+            std::env::var_os("CONTEXTLE_TEST_HOME").map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::env::temp_dir().join("tesaworks-empty-vocabulary-fixture"))
+        ))
         .manage(panelbus::PanelBus::new(Some(1),String::new()))
         .register_asynchronous_uri_scheme_protocol("tessera-plugin",|ctx,req,res|html_plugins::serve(ctx.app_handle().clone(),ctx.webview_label().to_string(),req,res))
         .invoke_handler(move |invoke| {if invoke.message.command()=="validation_report" {report(invoke)} else {handler(invoke)}})

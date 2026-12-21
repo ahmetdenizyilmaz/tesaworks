@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Contextle</title>
+  <link rel="stylesheet" href="panel.css">
+  <script defer src="words.js"></script>
+  <script defer src="panel.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-6 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M21 5H9l-7 7 7 7h12V5Zm-10 4 6 6m0-6-6 6"/></symbol>
+    <symbol id="enter" viewBox="0 0 24 24"><path d="M20 5v9H4l5 5M4 14l5-5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 1 1 4.5 2.6q-1.5.9-1.5 2.4m0 3v.1"/></symbol>
+  </svg>
+  <main hidden>
+    <header>
+      <h1><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>Contextle</h1>
+      <button id="help" aria-label="How to play" title="How to play"><svg><use href="#question"/></svg></button>
+      <button id="new"><svg><use href="#plus"/></svg>New round</button>
+    </header>
+    <div class="summary">
+      <button id="source" title="Change word source"><svg><use href="#book"/></svg><span></span></button>
+      <button id="personalize">Play from chats</button>
+    </div>
+    <div id="board" role="group" aria-label="Your guesses"></div>
+    <div class="feedback">
+      <div id="status" role="status"></div>
+      <button id="result" hidden>See result</button>
+    </div>
+    <section id="keyboard" aria-label="Keyboard"></section>
+    <footer>
+      <div class="legend"><span>Exact</span><span>Elsewhere</span><span>Absent</span></div>
+      <span id="record"></span>
+    </footer>
+  </main>
+  <div id="warning" role="alert" hidden></div>
+  <dialog id="settings" aria-labelledby="setup-title">
+    <button class="close" aria-label="Close"><svg><use href="#close"/></svg></button>
+    <h2 id="setup-title">New round</h2>
+    <form id="setup">
+      <fieldset><legend>Word source</legend>
+        <div class="sources">
+          <label><input type="radio" name="source" value="bank" checked><span><svg><use href="#book"/></svg>Word bank</span></label>
+          <label><input type="radio" name="source" value="chats"><span><svg><use href="#chat"/></svg>My chats</span></label>
+        </div>
+      </fieldset>
+      <p id="explain"></p>
+      <div class="fields">
+        <label>Language<select id="language"><option value="en">English</option><option value="tr">Türkçe</option></select></label>
+        <label>Length<select id="length"></select></label>
+      </div>
+      <div id="history" hidden>
+        <label>Chat history<select id="period">
+          <option value="1">Today</option><option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+          <option value="180">Last 6 months</option><option value="365">Last 365 days</option>
+          <option value="0">All available history</option><option value="custom">Custom dates</option>
+        </select></label>
+        <div id="dates" class="fields" hidden>
+          <label>From<input type="date" id="start"></label><label>Through<input type="date" id="end"></label>
+        </div>
+        <button type="button" id="access">App permissions</button>
+      </div>
+      <p id="notice" role="status"></p>
+      <button id="start-round" class="primary" type="submit">Start round</button>
+    </form>
+  </dialog>
+  <dialog id="info" aria-labelledby="title">
+    <button class="close" aria-label="Close"><svg><use href="#close"/></svg></button>
+    <div id="eyebrow"></div><h2 id="title"></h2><p id="details"></p>
+    <button id="next" class="primary"></button>
+  </dialog>
+</body>
+</html>

@@ -7,6 +7,7 @@ pub mod runtime;
 pub mod bundled;
 pub mod catalog;
 pub mod media;
+pub mod vocabulary;
 pub use runtime::{receive, can_receive, panel_info};
 
 use std::{collections::{BTreeMap, HashMap, VecDeque}, path::{Path, PathBuf}, sync::Mutex, time::{Duration, Instant}};
@@ -21,6 +22,8 @@ pub struct Grants {
     pub network: Vec<String>, pub panels: Vec<String>, pub targets: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub vocabulary: bool,
 }
 
 impl Grants {
@@ -29,6 +32,7 @@ impl Grants {
             || self.network.iter().any(|o| !manifest.permissions.network.contains(o))
             || self.panels.iter().any(|p| !manifest.permissions.panels.contains(p))
             || self.media.len() > 2 || self.media.iter().any(|p| !manifest.permissions.media.contains(p))
+            || (self.vocabulary && !manifest.permissions.vocabulary)
             || self.targets.iter().any(|t| t.is_empty() || t.len() > 160) { return Err("Grants must be a subset of the plugin's requested permissions".into()); }
         Ok(())
     }
@@ -44,6 +48,7 @@ pub struct Session {
     pub plugin: String, pub panel: String, pub revision: String,
     pub inbox: VecDeque<Value>, pub rate: Instant, pub calls: usize, pub sends: usize,
     pub network: usize,
+    pub vocabulary_reads: usize,
 }
 
 #[derive(Default)]
@@ -200,7 +205,7 @@ pub fn prepare(app: &tauri::AppHandle, panel: &str, plugin: &str) -> Result<(tau
     let state = app.state::<HtmlPlugins>(); let mut inner = state.0.lock().map_err(|e| e.to_string())?; ensure_loaded(app, &mut inner)?;
     let installed = inner.installed.get(plugin).filter(|p| p.enabled).ok_or("HTML app is not installed or has been removed")?.clone();
     let label = format!("browser-{panel}");
-    inner.sessions.insert(label, Session { plugin: plugin.into(), panel: panel.into(), revision: installed.revision.clone(), inbox: VecDeque::new(), rate: Instant::now(), calls:0, sends:0, network:0 });
+    inner.sessions.insert(label, Session { plugin: plugin.into(), panel: panel.into(), revision: installed.revision.clone(), inbox: VecDeque::new(), rate: Instant::now(), calls:0, sends:0, network:0, vocabulary_reads:0 });
     let mut url: tauri::Url = "tessera-plugin://localhost/".parse().unwrap();
     url.set_path(&format!("{}/{}/{}", plugin, installed.revision, installed.manifest.entry));
     let profile = root(app)?.join("profiles").join(plugin);
@@ -285,7 +290,7 @@ mod tests {
     #[test] fn permission_grants_are_optional_and_scoped() {
         let manifest:Manifest=serde_json::from_value(json!({"id":"test.app","name":"Test","version":"1","permissions":{"panels":["list","send"],"network":["https://api.example.com"]}})).unwrap();
         assert!(Grants::default().validate(&manifest).is_ok());
-        let mut grants=Grants {panels:vec!["send".into()],targets:vec!["chosen".into()],network:vec![],media:vec![]};
+        let mut grants=Grants {panels:vec!["send".into()],targets:vec!["chosen".into()],..Grants::default()};
         assert!(grants.validate(&manifest).is_ok());assert!(grants.allows("send","chosen"));assert!(!grants.allows("read","chosen"));assert!(!grants.allows("send","another"));
         grants.panels.push("read".into());assert!(grants.validate(&manifest).is_err());
         grants.panels.clear();grants.network.push("https://evil.example".into());assert!(grants.validate(&manifest).is_err());

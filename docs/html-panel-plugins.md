@@ -346,6 +346,12 @@ then run `node tools/test-html-plugin-native.mjs`. The harness has its own app
 profile, uses synthetic panels, and closes its own windows. No live model turns
 or user sessions are used.
 
+`node tools/test-sudoku-engine.mjs` checks solution uniqueness and the logic
+grades of all 320 Sudoku boards. `node tools/test-sudoku.mjs` covers browser play
+and save compatibility. `node tools/test-bundled-games-native.mjs` checks the
+installed games in the isolated WebView2 harness. Regenerate the offline puzzle
+bank with `node tools/generate-sudoku.mjs`.
+
 `node tools/test-contextle.mjs` checks offline gameplay and responsive layouts.
 `node tools/test-contextle-native.mjs` uses the WebView2 harness and a temporary
 profile with synthetic prompt history to check consent, word counts and revocation.

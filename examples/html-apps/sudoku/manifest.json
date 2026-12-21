@@ -1,8 +1,8 @@
 {
   "id": "tessera.game-sudoku",
   "name": "Sudoku",
-  "version": "1.0.1",
-  "description": "Solve offline puzzles from Easy to Expert with pencil notes, candidate elimination and step-by-step hints.",
+  "version": "2.0.0",
+  "description": "Five levels from Easy to Master, daily puzzles, pencil marks, cell colors and logical hints. Play offline in English or Turkish.",
   "entry": "index.html",
   "icon": "Gamepad2"
 }

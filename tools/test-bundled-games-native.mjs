@@ -17,7 +17,7 @@ async function launch(){
 }
 async function finish(){if(page)await invoke('validation_exit').catch(()=>{});if(browser)await browser.close().catch(()=>{});if(child?.exitCode===null)await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,5000))]);if(child?.exitCode===null)child.kill();child=null;browser=null;page=null;}
 async function ready(id,slug){
- const test=slug==='sudoku'?'!!document.querySelector(".cell.selected")':slug==='2048'?'!!window.game':'!!window.panelGame';
+ const test=slug==='sudoku'?'document.querySelectorAll(".cell").length===81':slug==='2048'?'!!window.game':'!!window.panelGame';
  await expect.poll(async()=>{try{return await probe(id,test);}catch{return false;}},{timeout:25000}).toBe(true);
 }
 async function open(slug){const id=await page.evaluate(name=>{window.htmlTest.creation.createPluginPanel(name);return window.htmlTest.layout.getState().activeTabId;},'html-tessera.game-'+slug);await ready(id,slug);return id;}
@@ -60,19 +60,23 @@ try{
  expect((await probe(sudoku,'TesaWorks.ready')).permissions).toEqual({network:[],panels:[],targets:[]});
  const grid='Array.from(document.querySelectorAll(".cell"), tile=>tile.getAttribute("aria-label"))';
  await probe(sudoku,`(()=>{
+   const tiles=[...document.querySelectorAll('.cell')];
+   const masks=Sudoku.candidates(tiles.map(b=>Number(b.textContent)));
+   const i=masks.findIndex(m=>Sudoku.members[m].length>=2);
+   tiles[i].click();
    document.querySelector('[data-mode="note"]').click();
-   const keys=document.querySelectorAll('#keys button:not(.dim)');
+   const keys=Sudoku.members[masks[i]].map(n=>document.querySelectorAll('#keys button')[n-1]);
    keys[0].click();
    document.querySelector('[data-mode="exclude"]').click();
    keys[1].click();
-   document.querySelector('[data-mode="place"]').click();
+   document.querySelector('[data-mode="exclude"]').click();
    return true;
  })()`);
  const played=await probe(sudoku,grid);
- expect(played.some(label=>label.includes('excluded'))).toBe(true);
+ expect(played.some(label=>/excluded|elenenler/.test(label))).toBe(true);
  await expect.poll(()=>probe(sudoku,"TesaWorks.storage.get('sudoku-v1',null,'panel').then(s=>s?.undo.length)")).toBe(2);
  const other=await open('sudoku');
- expect((await probe(other,grid)).some(label=>label.includes('excluded'))).toBe(false);
+ expect((await probe(other,grid)).some(label=>/excluded|elenenler/.test(label))).toBe(false);
  await invoke('browser_panel_action',{id:sudoku,action:'reload'});await ready(sudoku,'sudoku');
  expect(await probe(sudoku,grid)).toEqual(played);
  const saved=await page.evaluate(()=>window.htmlTest.serializeWorkspace());await finish();

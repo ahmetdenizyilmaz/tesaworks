@@ -77,6 +77,10 @@ agents, credentials, model discovery, permissions, and session storage.
   **App library → Games**. Downloaded open-source games retain their licenses and
   credits. Saved games follow their panels; real-time games pause when you return
   to work.
+- **Sudoku** includes five difficulty levels, a daily puzzle, English and Turkish
+  controls, and hints that explain each logical step. Click the level to start a
+  new puzzle. Press **F** to fill notes or **H** to preview a hint. Select a digit
+  before a cell to place it repeatedly. The small counts show copies remaining.
 - **Contextle** gives you six tries to guess an English or Turkish word. Choose
   the offline word bank or opt in to [words from your own prompts](docs/html-panel-plugins.md#optional-chat-vocabulary).
   Each computer uses its own local history.

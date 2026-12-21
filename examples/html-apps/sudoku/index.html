@@ -15,7 +15,11 @@
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m-14 0 1.5-1.5m11-11L19 5"/></symbol>
     <symbol id="moon" viewBox="0 0 24 24"><path d="M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z"/></symbol>
     <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
-    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 3v18M16 15v2m-1-1h2"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="bars" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="m14 3 7 7M15 4 8 10l-4 1 9 9 1-4 6-7M9 15l-6 6"/></symbol>
+    <symbol id="palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-5 3-5h2c3 0 4-2 4-5 0-4-4-8-9-8Z"/><path stroke-width="3" d="M7 13h.01M9 8.5h.01M14 7.5h.01M17 11h.01"/></symbol>
     <symbol id="pen" viewBox="0 0 24 24"><path d="m4 16 12-12q1-1 2 0l2 2q1 1 0 2L8 20l-5 1 1-5ZM14 6l4 4M14 20h7"/></symbol>
     <symbol id="dots" viewBox="0 0 24 24"><path stroke-dasharray=".1 6" stroke-width="3.4" d="M6 6h13M6 12h13M6 18h13"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
@@ -26,40 +30,34 @@
   </svg>
   <main hidden>
     <header>
-      <h1><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Sudoku</h1>
-      <span id="level"></span>
-      <button id="pause" title="Pause game" aria-label="Pause game"><svg><use href="#pause-icon"/></svg><time></time></button>
-      <button id="theme" title="Switch theme" aria-label="Switch theme"><svg><use href="#sun"/></svg></button>
-      <button id="help" title="How to play and keyboard shortcuts" aria-label="How to play"><svg><use href="#info"/></svg></button>
-      <button id="new" class="primary" aria-label="New game"><svg><use href="#plus"/></svg>New<span> game</span></button>
+      <button id="new"><svg><use href="#grid"/></svg><span id="level"></span><span id="rating"></span><svg><use href="#down"/></svg></button>
+      <button id="pause"><svg><use href="#pause-icon"/></svg><time></time></button>
+      <div class="options">
+        <button id="theme"><svg><use href="#sun"/></svg></button>
+        <button id="menu"><svg><use href="#bars"/></svg></button>
+      </div>
     </header>
-    <section class="play">
-      <div id="board" role="group" aria-label="Sudoku grid"></div>
-      <aside aria-label="Puzzle controls">
-        <div class="progress"><span id="position"></span><progress max="81"></progress><span id="filled"></span></div>
-        <div class="modes" role="group" aria-label="Input mode">
-          <button data-mode="place" title="Place a digit (P)"><svg><use href="#pen"/></svg>Place</button>
-          <button data-mode="note" title="Toggle a pencil mark (N)"><svg><use href="#dots"/></svg>Notes</button>
-          <button data-mode="exclude" title="Cross out or restore a candidate (X)"><svg><use href="#cross"/></svg>Exclude</button>
-        </div>
-        <div id="keys" role="group" aria-label="Digits"></div>
-        <div class="actions">
-          <button id="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg><use href="#undo-icon"/></svg><span>Undo</span></button>
-          <button id="redo" aria-label="Redo" title="Redo (Ctrl+Y)"><svg><use href="#undo-icon"/></svg><span>Redo</span></button>
-          <button id="erase" aria-label="Erase" title="Clear entry or marks (Delete)"><svg><use href="#eraser"/></svg><span>Erase</span></button>
-          <button id="check" aria-label="Check" title="Check entries and exclusions"><svg><use href="#tick"/></svg><span>Check</span></button>
-          <button id="hint" aria-label="Hint" title="Explain the next step (H)"><svg><use href="#bulb"/></svg><span>Hint</span></button>
-        </div>
-        <div class="switches">
-          <button id="auto" aria-pressed="false" title="Show all legal candidates (A)">Auto notes<i></i></button>
-        </div>
-        <div id="status" role="status"></div>
-      </aside>
+    <div id="board" role="group" aria-label="Sudoku"></div>
+    <section class="actions">
+      <button id="undo"><svg><use href="#undo-icon"/></svg></button>
+      <button id="erase"><svg><use href="#eraser"/></svg></button>
+      <button id="note" data-mode="note"><svg><use href="#pen"/></svg></button>
+      <button id="fill"><svg><use href="#dots"/></svg></button>
+      <button id="hint"><svg><use href="#bulb"/></svg></button>
+      <button id="color" data-mode="color"><svg><use href="#palette"/></svg></button>
     </section>
+    <div id="keys" role="group"></div>
+    <section class="extras">
+      <button id="redo"><svg><use href="#undo-icon"/></svg></button>
+      <button id="exclude" data-mode="exclude"><svg><use href="#cross"/></svg></button>
+      <button id="lock"><svg><use href="#pin"/></svg></button>
+      <button id="check"><svg><use href="#tick"/></svg></button>
+    </section>
+    <div id="status" role="status"></div>
   </main>
   <div id="warning" role="alert" hidden></div>
   <dialog aria-labelledby="heading">
-    <h2 id="heading"></h2><div id="details"></div>
+    <h2 id="heading"></h2><div id="details"></div><div id="content"></div>
     <div id="choices"></div>
   </dialog>
 </body>

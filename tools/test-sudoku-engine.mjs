@@ -34,22 +34,34 @@ function solutions(grid) {
 
 const bank = globalThis.SudokuPuzzles;
 assert.equal(bank.length, levels.length);
-assert.equal(new Set(bank.flat()).size, 256);
+assert.equal(new Set(bank.flat()).size, 320);
+let seed = 123;
+const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
 const techniques = new Set();
 for (const [level, pool] of bank.entries()) {
+  assert.equal(pool.length, 64);
   for (const encoded of pool) {
     assert.match(encoded, /^[0-9]{81}$/);
     const given = [...encoded].map(Number);
     assert.equal(solutions(given), 1, encoded);
     assert.equal(solve(given).level, level);
-    const game = puzzle([encoded]);
+    if (level === 0) assert(given.filter(Boolean).length >= 37);
+    if (level === 1) assert(given.filter(Boolean).length < 37);
+    const game = puzzle([encoded], random);
     const result = solve(game);
     assert.equal(result.level, level);
+    assert(result.rating >= [1, 1.5, 2.6, 4.5, 6.4][level]);
     for (const unit of units) assert.equal(unit.map(i => result.board[i]).sort().join(''), '123456789');
     const removed = Array(81).fill(0);
     while (game.includes(0)) {
       const masks = candidates(game, removed);
       const step = hint(masks);
+      assert(step);
+      const tr = hint(masks, true);
+      assert.notEqual(tr.text, step.text);
+      assert.deepEqual(tr.targets, step.targets);
+      assert(step.level <= level);
+      if (step.level === 4) assert(step.sources.length >= 4);
       techniques.add(step.title);
       for (const i of step.targets) {
         if (step.value) {
@@ -63,6 +75,6 @@ for (const [level, pool] of bank.entries()) {
     }
   }
 }
-assert.equal(techniques.size, 4);
-
-console.log('PASS 256 unique puzzles, transformed grids and four hint techniques');
+assert.deepEqual(techniques, new Set(['Naked single','Hidden single','Locked candidates','Naked pair',
+  'Naked triple','Y-Wing','X-Wing','Skyscraper','XY-chain']));
+console.log('PASS 320 unique puzzles, transformed grids and nine bilingual logical techniques');

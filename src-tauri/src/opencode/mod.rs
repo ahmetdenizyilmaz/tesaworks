@@ -243,6 +243,10 @@ pub struct OpenCodeManager {
     gate: tokio::sync::Mutex<()>,
 }
 impl OpenCodeManager {
+    pub fn process_ids(&self) -> Vec<(u32, String)> {
+        self.sessions.lock().unwrap().iter().filter(|(_, s)| !s.stopped.load(Ordering::SeqCst))
+            .map(|(id, s)| (s.child.lock().unwrap().id(), id.clone())).collect()
+    }
     fn get(&self, id: &str) -> Result<Arc<Server>, String> {
         self.sessions
             .lock()

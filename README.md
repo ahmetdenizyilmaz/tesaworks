@@ -162,6 +162,9 @@ agents, credentials, model discovery, permissions, and session storage.
   read its conversation, or use coins earned from recorded usage to furnish the office.
 - **Panel hibernation** — put idle panels to sleep to free their agent and MCP processes. Wake a
   panel to resume it. See [panel hibernation](docs/panel-hibernation.md).
+- **Servers and background processes** — select **Servers** in the status bar to see what each panel
+  left running, preview local sites one by one, and stop what you no longer need. **Stop idle servers…**
+  shows its list first. **All processes** adds agents and their tools; agents stop by closing their panel.
 - **Cloud and local models** — configure API keys and local server addresses in **Settings → LLM Providers**.
   Discover models from OpenRouter, Ollama, and LM Studio.
 - **MCP server manager** — add and toggle MCP servers for coding-agent panels.

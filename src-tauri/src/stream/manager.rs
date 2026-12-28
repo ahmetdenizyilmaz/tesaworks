@@ -92,6 +92,10 @@ pub struct StreamJsonManager {
 }
 
 impl StreamJsonManager {
+    pub fn process_ids(&self) -> Vec<(u32, String)> {
+        self.instances.lock().map(|instances| instances.iter()
+            .filter_map(|(id, i)| Some((i.child.as_ref()?.id(), id.clone()))).collect()).unwrap_or_default()
+    }
     pub fn has_pending_turn(&self, id: &str) -> bool {
         self.instances.lock().map(|instances| instances.get(id).is_some_and(|i| i.pending_turns > 0)).unwrap_or(true)
     }

@@ -115,6 +115,10 @@ struct Launch {
     latest: std::sync::Weak<Client>,
 }
 impl CodexManager {
+    pub fn process_ids(&self) -> Vec<(u32, String)> {
+        self.sessions.lock().unwrap().iter()
+            .filter_map(|(id, s)| Some((s.client.process_id()?, id.clone()))).collect()
+    }
     pub fn client(&self, id: &str) -> Result<Arc<Client>, String> {
         self.sessions
             .lock()

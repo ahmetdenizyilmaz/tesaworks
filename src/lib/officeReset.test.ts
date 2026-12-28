@@ -17,6 +17,8 @@ beforeEach(()=>{
   fixture.write.mockImplementation(async(path:string,content:string)=>{fixture.files.set(path,content);});
   fixture.remove.mockImplementation(async(path:string)=>{fixture.files.delete(path);});
 });
+// Every case imports the stores afresh, which takes seconds on a busy computer.
+vi.setConfig({testTimeout:30_000});
 const request='office-reset-request.json';
 
 it('only applies an explicit request, backs up the game, and survives StrictMode and interrupted cleanup',async()=>{

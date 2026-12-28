@@ -145,6 +145,7 @@ pub fn run() {
             Ok(())
         })
         .manage(PtyManager::new())
+        .manage(system::processes::Processes::default())
         .manage(RelayClient::new())
         .manage(StreamJsonManager::new())
         .manage(codex::CodexManager::default())
@@ -260,6 +261,8 @@ pub fn run() {
             // System commands
             system::monitor::system_monitor_start,
             system::monitor::system_monitor_stop,
+            system::processes::processes_list,
+            system::processes::process_stop,
             // Auth commands
             auth::keyring_store::get_access_token,
             auth::keyring_store::get_server_url,

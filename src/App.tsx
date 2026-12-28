@@ -17,6 +17,7 @@ import { MosaicLayout } from './components/layout/MosaicLayout';
 import { Sidebar } from './components/layout/Sidebar';
 import { useBoardStatus } from './components/board/useBoard';
 import { StatusBar } from './components/statusbar/StatusBar';
+import { ProcessDrawer } from './components/processes/ProcessDrawer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SplashScreen } from './components/SplashScreen';
 import { NewInstanceDialog } from './components/dialogs/NewInstanceDialog';
@@ -292,6 +293,7 @@ export default function App() {
         )}
         </div>
 
+        <ProcessDrawer onShowPanels={showPanels} />
         <StatusBar
           onNewInstance={openNewSessionWizard}
           onUsageClick={() => setShowUsage(true)}

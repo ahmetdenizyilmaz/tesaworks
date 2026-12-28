@@ -89,6 +89,12 @@ impl PtyManager {
         }
     }
 
+    /// The running process of every panel, for the background process list.
+    pub fn process_ids(&self) -> Vec<(u32, String)> {
+        self.instances.lock().map(|instances| instances.iter()
+            .filter_map(|(id, i)| Some((i.child.process_id()?, id.clone()))).collect()).unwrap_or_default()
+    }
+
     fn gate(&self, id: &str) -> Result<Arc<Mutex<()>>, String> {
         Ok(self.panel_gates.lock().map_err(|e| e.to_string())?
             .entry(id.into()).or_default().clone())

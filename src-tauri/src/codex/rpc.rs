@@ -427,6 +427,10 @@ impl Client {
         let _ = self.tx.send(Value::Null);
     }
 
+    pub(super) fn process_id(&self) -> Option<u32> {
+        self.child.lock().unwrap().as_ref().map(|c| c.id())
+    }
+
     pub(super) fn take_child(&self) -> Option<Child> {
         self.child.lock().unwrap().take()
     }

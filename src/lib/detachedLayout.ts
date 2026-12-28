@@ -21,7 +21,7 @@ function readGroupLayout(store: LayoutStore, group?: GroupState, previousGroup?:
   const slots = group?.sidebarSlotFractions ?? current.sidebarSlotFractions;
   let config = group?.layoutConfig;
   if (!config || config.panelOrder.length !== ids.length || config.panelOrder.some(id => !ids.includes(id))) {
-    config = getDefaultConfig(ids, focused, current.layoutConfig);
+    config = getDefaultConfig(ids, focused, config ?? current.layoutConfig);
   }
   if (group?.panelRects) config = restoreClockwiseOrder(config, group.panelRects);
   // Repair complete geometry saved with a gap; missing geometry is computed below.

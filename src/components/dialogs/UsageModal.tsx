@@ -1,6 +1,7 @@
 import React from 'react';
 import { useUsageStore } from '../../store/usageStore';
 import { useInstanceStore } from '../../store/instanceStore';
+import { focusShortcutPanel } from '../../lib/panelShortcuts';
 import { useLayoutStore } from '../../store/layoutStore';
 import { MAGNITUDE, formatTokens, formatCost } from '../analytics/chartTheme';
 import { providerName } from '../../lib/activityGraph';
@@ -56,7 +57,9 @@ export const UsageModal: React.FC<UsageModalProps> = ({ isOpen, onClose }) => {
   };
 
   const openAnalytics = () => {
-    addWidgetPanel('analytics');
+    // It may already be open in another group: go there instead.
+    const existing = Object.entries(useLayoutStore.getState().widgetKinds).find(([, kind]) => kind === 'analytics')?.[0];
+    if (!existing || !focusShortcutPanel(existing)) addWidgetPanel('analytics');
     onClose();
   };
 

@@ -88,7 +88,7 @@ function applyLayoutFromGroup(group: GroupState) {
     : getDefaultConfig(childIds, group.focusedChildId, group.layoutConfig);
   const rects = group.panelRects.size === childIds.length
     ? group.panelRects
-    : computeRects(config, group.focusedChildId, group.stealFraction, ls.sidebarSlotFractions);
+    : computeRects(config, group.focusedChildId, group.stealFraction, group.sidebarSlotFractions ?? []);
 
   ls.restoreLayout(
     childIds,
@@ -99,7 +99,7 @@ function applyLayoutFromGroup(group: GroupState) {
     group.stealFraction,
     ls.panelTypes,
     ls.widgetKinds,
-    group.sidebarSlotFractions ?? ls.sidebarSlotFractions,
+    group.sidebarSlotFractions ?? [],
   );
 }
 
@@ -134,6 +134,12 @@ function restoreLayoutFromSaved(saved: SavedLayoutState) {
     mergedKinds,
     saved.sidebarSlotFractions ?? ls.sidebarSlotFractions,
   );
+}
+
+/** Membership changed off screen. Keep the chosen divider sizes and the order
+ * of the panels that stay; the missing panels make the next visit recompute. */
+function withoutPanels(config: LayoutConfig | null, removed: (id: string) => boolean): LayoutConfig | null {
+  return config && { ...config, panelOrder: config.panelOrder.filter(id => !removed(id)), slotRects: undefined };
 }
 
 /** Save current layoutStore state back into a group's fields */
@@ -293,7 +299,7 @@ export function removePanelsFromWorkspace(panelIds: Iterable<string>) {
       ...saved, tabOrder,
       activeTabId: ids.has(saved.activeTabId ?? '') ? (tabOrder[0] ?? null) : saved.activeTabId,
       focusedId: ids.has(saved.focusedId ?? '') ? (tabOrder[0] ?? null) : saved.focusedId,
-      layoutConfig: changed ? null : saved.layoutConfig,
+      layoutConfig: changed ? withoutPanels(saved.layoutConfig, id => ids.has(id)) : saved.layoutConfig,
       panelRects: changed ? new Map() : saved.panelRects,
       panelTypes: withoutTypes(saved.panelTypes), widgetKinds: withoutTypes(saved.widgetKinds),
     };
@@ -306,7 +312,7 @@ export function removePanelsFromWorkspace(panelIds: Iterable<string>) {
       const childIds = group.childIds.filter(child => !ids.has(child));
       if (childIds.length === group.childIds.length) continue;
       changed = true;
-      groups.set(id, { ...group, childIds, layoutConfig: null, panelRects: new Map(),
+      groups.set(id, { ...group, childIds, layoutConfig: withoutPanels(group.layoutConfig, child => ids.has(child)), panelRects: new Map(),
         focusedChildId: ids.has(group.focusedChildId ?? '') ? (childIds[0] ?? null) : group.focusedChildId,
         activeChildId: ids.has(group.activeChildId ?? '') ? (childIds[0] ?? null) : group.activeChildId,
       });
@@ -420,9 +426,10 @@ export const useGroupStore = create<GroupStoreState>((set, get) => ({
     const state = get();
     if (state.groupStack.length === 0) return; // Already at root
 
-    // Save current layout back to the group we're leaving
+    // Save every level we're leaving, not only the innermost one: the groups in
+    // between keep their live layout on the saved stack that is dropped below.
     const currentGroupId = state.groupStack[state.groupStack.length - 1];
-    const newGroups = syncLayoutToGroup(state.groups, currentGroupId);
+    const newGroups = captureGroupSnapshot().groups;
 
     if (groupId === null) {
       // Jump to root — restore the bottom of the saved stack
@@ -647,7 +654,7 @@ export const useGroupStore = create<GroupStoreState>((set, get) => ({
         ? group.childIds.filter(id => id !== panelId)
         : [...group.childIds, panelId];
       groups.set(groupId, {
-        ...group, childIds, layoutConfig: null, panelRects: new Map(),
+        ...group, childIds, layoutConfig: withoutPanels(group.layoutConfig, id => id === panelId), panelRects: new Map(),
         focusedChildId: childIds.includes(group.focusedChildId ?? '') ? group.focusedChildId : (childIds[0] ?? null),
         activeChildId: childIds.includes(group.activeChildId ?? '') ? group.activeChildId : (childIds[0] ?? null),
       });
@@ -664,7 +671,7 @@ export const useGroupStore = create<GroupStoreState>((set, get) => ({
         ? saved.tabOrder.filter(id => id !== panelId)
         : [...saved.tabOrder.filter(id => id !== panelId), panelId];
       savedLayoutStack[index] = {
-        ...saved, tabOrder, layoutConfig: null, panelRects: new Map(),
+        ...saved, tabOrder, layoutConfig: withoutPanels(saved.layoutConfig, id => id === panelId), panelRects: new Map(),
         focusedId: tabOrder.includes(saved.focusedId ?? '') ? saved.focusedId : (tabOrder[0] ?? null),
         activeTabId: tabOrder.includes(saved.activeTabId ?? '') ? saved.activeTabId : (tabOrder[0] ?? null),
       };

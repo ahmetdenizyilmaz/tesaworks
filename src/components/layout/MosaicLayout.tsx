@@ -9,7 +9,7 @@ import {
   type Gutter,
 } from '../../store/layoutStore';
 import { useGroupStore } from '../../store/groupStore';
-import type { PanelRect, SnapZone } from '../../types/session';
+import type { LayoutConfig, PanelRect, SnapZone } from '../../types/session';
 import { TerminalPanel } from '../terminal/TerminalPanel';
 import { ComputerPanel } from '../computer/ComputerPanel';
 import { LlmPanel } from '../llm/LlmPanel';
@@ -93,6 +93,7 @@ export function MosaicLayout() {
     gutter: Gutter;
     startPos: number;
     startRects: Map<string, PanelRect>;
+    startConfig: LayoutConfig | null;
     commit: () => void;
     pointerId: number;
     captureTarget: HTMLElement;
@@ -258,11 +259,12 @@ export function MosaicLayout() {
     const captureTarget = e.currentTarget as HTMLElement;
     captureTarget.setPointerCapture(e.pointerId);
     captureTarget.focus({ preventScroll: true });
-    const currentRects = useLayoutStore.getState().panelRects;
+    const { panelRects: currentRects, layoutConfig: startConfig } = useLayoutStore.getState();
     resizeRef.current = {
       gutter,
       startPos: gutter.axis === 'x' ? e.clientX : e.clientY,
       startRects: new Map(currentRects),
+      startConfig,
       commit: beginPanelResize(useLayoutStore),
       pointerId: e.pointerId,
       captureTarget,
@@ -341,6 +343,9 @@ export function MosaicLayout() {
       const rs = resizeRef.current;
       if (rs) {
         if (e.pointerId !== rs.pointerId) return;
+        // A panel opened, closed or took focus mid-drag. The captured
+        // rectangles are stale, so keep the new layout and end the gesture.
+        if (useLayoutStore.getState().layoutConfig !== rs.startConfig) { releaseResize(); return; }
         if (!(e.buttons & 1)) { void onUp(e); return; }
         const c = containerRef.current;
         if (!c) return;
@@ -412,8 +417,13 @@ export function MosaicLayout() {
       // Gutter resize end
       if (resizeRef.current) {
         if (event.pointerId !== resizeRef.current.pointerId) return;
-        const { gutter, commit } = releaseResize()!;
+        const { gutter, commit, startRects, startConfig } = releaseResize()!;
         window.getSelection()?.removeAllRanges();
+        // A plain click on a divider is not a resize. Committing it would pin
+        // the slots and stop the layout from enlarging the focused panel.
+        const current = useLayoutStore.getState();
+        if (current.layoutConfig !== startConfig
+          || [...current.panelRects].every(([id, rect]) => samePanelRect(startRects.get(id), rect))) return;
         finishResizeRef.current(gutter.axis, gutter.panelsBefore, gutter.panelsAfter);
         commit();
         return;
@@ -468,10 +478,7 @@ export function MosaicLayout() {
     const cancel = () => {
       const rs = releaseResize();
       if (rs) {
-        const current = useLayoutStore.getState().panelRects;
-        if (current.size === rs.startRects.size && [...current.keys()].every(id => rs.startRects.has(id))) {
-          setRawPanelRectsRef.current(rs.startRects);
-        }
+        if (useLayoutStore.getState().layoutConfig === rs.startConfig) setRawPanelRectsRef.current(rs.startRects);
       }
       dragState.current = null;
       setGutterDragging(false); setDraggingId(null); setActiveSnap(null);

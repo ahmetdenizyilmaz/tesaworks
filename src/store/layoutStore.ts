@@ -400,6 +400,24 @@ export function recoverPanelRects(config: LayoutConfig, focusedId: string | null
   return reconnected ?? computeRects(config, focusedId, stealFraction, sideFractions);
 }
 
+/** Give one slot the larger share of each divider next to it by swapping that
+ * divider's proportions (25/75 becomes 75/25). Panels stay where they are. */
+function enlargeSlot(slots: PanelRect[], index: number): PanelRect[] {
+  const swap = (rects: PanelRect[], start: 'x' | 'y', size: 'w' | 'h') => {
+    const target = rects[index], end = target[start] + target[size];
+    if (target[size] > 49.999) return rects;
+    const cut = target[start] < .001 ? end : end > 99.999 ? target[start] : 0;
+    if (!cut) return rects;
+    // One monotonic remap of the whole axis, so shared edges stay shared.
+    const move = (v: number) => v <= cut ? v * (100 - cut) / cut : 100 - cut + (v - cut) * cut / (100 - cut);
+    return rects.map(r => {
+      const from = move(r[start]);
+      return { ...r, [start]: from, [size]: move(r[start] + r[size]) - from };
+    });
+  };
+  return swap(swap(slots, 'x', 'w'), 'y', 'h');
+}
+
 export function computeFocusedLayout(config: LayoutConfig, id: string | null, fraction: StealFraction,
   sideFractions: number[], previousRects: Map<string, PanelRect>, lockedIds: ReadonlySet<string>) {
   const rotates = config.type === 'main' || config.type === 'grid';
@@ -413,6 +431,12 @@ export function computeFocusedLayout(config: LayoutConfig, id: string | null, fr
   if (savedSlots && targetIndex >= 0 && !hasLocks
     && slots.every(r => Math.abs(r.w * r.h - 10000 / 3) < .01)) {
     config = { ...config, slotRects: undefined };
+    return { layoutConfig: config, panelRects: computeRects(config, id, fraction, sideFractions) };
+  }
+  // Resized two- and four-panel layouts keep every panel in place, so the
+  // selection grows there instead of staying in the small slot it was left in.
+  if (!rotates && !savedSlots && !hasLocks && targetIndex >= 0 && validSlotRects(config.slotRects, order.length)) {
+    config = { ...config, slotRects: enlargeSlot(config.slotRects!, targetIndex) };
     return { layoutConfig: config, panelRects: computeRects(config, id, fraction, sideFractions) };
   }
   const fixedSlots = !rotates && (savedSlots !== undefined || (hasLocks && validSlotRects(slots, order.length)));
@@ -827,6 +851,14 @@ export interface LayoutState {
   applySnap: (snappedId: string, zone: SnapZone) => void;
 }
 
+/** Opening or closing one panel must not reshuffle the others: keep the ring of
+ * an existing main layout, then append panels it does not know yet. */
+function mainRing(tabOrder: string[], config: LayoutConfig | null): string[] {
+  if (tabOrder.length < 5 || (config?.type !== 'main' && config?.type !== 'grid')) return tabOrder;
+  const kept = config.panelOrder.filter(id => tabOrder.includes(id));
+  return [...kept, ...tabOrder.filter(id => !kept.includes(id))];
+}
+
 function recompute(
   tabOrder: string[],
   focusedId: string | null,
@@ -836,7 +868,7 @@ function recompute(
 ): { layoutConfig: LayoutConfig; panelRects: Map<string, PanelRect> } {
   const config = currentConfig && currentConfig.panelOrder.length === tabOrder.length
     ? { ...currentConfig, panelOrder: [...tabOrder] }
-    : getDefaultConfig(tabOrder, focusedId, currentConfig);
+    : getDefaultConfig(mainRing(tabOrder, currentConfig), focusedId, currentConfig);
   const rects = computeRects(config, focusedId, stealFraction, sideFractions);
   return { layoutConfig: config, panelRects: rects };
 }
@@ -900,8 +932,11 @@ export const createLayoutStore = () => create<LayoutState>((set, get) => ({
     if (alreadyOpen) {
       // Focus the existing panel instead
       const existingId = Object.entries(state.widgetKinds).find(([, k]) => k === kind)?.[0];
-      if (existingId) {
-        set({ activeTabId: existingId, focusedId: existingId });
+      // It may live in another group; focusing a panel that is not on screen
+      // would leave nothing focused here.
+      if (existingId && state.tabOrder.includes(existingId)) {
+        get().setActiveTab(existingId);
+        get().setFocused(existingId);
       }
       return '';
     }
@@ -949,12 +984,10 @@ export const createLayoutStore = () => create<LayoutState>((set, get) => ({
     const newWidgetKinds = { ...state.widgetKinds };
     delete newWidgetKinds[id];
 
-    const newFocused = state.focusedId === id
-      ? (newOrder[0] ?? null)
-      : state.focusedId;
-    const newActive = state.activeTabId === id
-      ? (newOrder[0] ?? null)
-      : state.activeTabId;
+    // Select the next tab, or the previous one after closing the last tab.
+    const neighbour = newOrder[Math.min(state.tabOrder.indexOf(id), newOrder.length - 1)] ?? null;
+    const newFocused = state.focusedId === id ? neighbour : state.focusedId;
+    const newActive = state.activeTabId === id ? neighbour : state.activeTabId;
     // Closing the maximized panel drops back to the mosaic rather than
     // silently maximizing whichever panel inherited focus.
     const newMaximized = state.maximizedId === id ? null : state.maximizedId;

@@ -87,5 +87,46 @@ try {
   await expect(page.locator('.mosaic-tile')).toHaveCount(12); await settle();
   expect(await sizes()).toEqual(last); await checkMainEdge();
   console.log('PASS reopening keeps the sizes, and a workspace saved with the gap reopens repaired');
+
+  // A click without movement must not pin the layout, and a panel opened while
+  // a divider is held must appear at once and end that gesture.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.tab-item')).toHaveCount(3);
+  await page.evaluate(() => { const s = window.layout.getState(); s.removePanel(window.group); s.setFocused(window.lichess); });
+  await settle();
+  const divider = async () => { const g = await page.locator('.mosaic-gutter-x').boundingBox(); return { x: g.x + g.width / 2, y: g.y + 300 }; };
+  const width = id => page.evaluate(id => window.layout.getState().panelRects.get(window[id]).w, id);
+  let at = await divider();
+  await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.mouse.up(); await settle();
+  await page.evaluate(() => window.layout.getState().setFocused(window.timer)); await settle();
+  expect(await width('timer')).toBe(75);
+  at = await divider();
+  await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.mouse.move(at.x + 60, at.y, { steps: 3 });
+  await page.evaluate(() => window.creation.createPluginPanel('notepad'));
+  await expect(page.locator('.mosaic-tile')).toHaveCount(3);
+  const opened = await sizes();
+  await page.mouse.move(at.x + 120, at.y, { steps: 3 });
+  await expect(page.locator('.mosaic-tile')).toHaveCount(3);
+  await page.mouse.up(); await settle();
+  expect(await sizes()).toEqual(opened);
+  await expect(page.locator('.mosaic-gutter-dragging')).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.style.cursor)).toBe('');
+  console.log('PASS clicking a divider does not pin it, and a panel opened mid-drag appears immediately');
+
+  // Four panels with a row dragged small: a real click must enlarge its target.
+  await page.evaluate(() => window.creation.createPluginPanel('notepad'));
+  await expect(page.locator('.mosaic-tile')).toHaveCount(4); await settle();
+  const row = await page.locator('.mosaic-gutter-y').first().boundingBox();
+  await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2); await page.mouse.down();
+  await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2 - 120, { steps: 6 }); await page.mouse.up(); await settle();
+  const four = await page.evaluate(() => window.layout.getState().layoutConfig.panelOrder);
+  for (const id of [...four, four[0]]) {
+    const tile = page.locator(`.mosaic-tile[data-panel-id="${id}"]`);
+    if (await tile.locator('.unfocused-overlay').count()) await tile.locator('.unfocused-overlay').click();
+    await page.waitForTimeout(320); await settle();
+    const r = await page.evaluate(id => window.layout.getState().panelRects.get(id), id);
+    expect(r.w).toBeGreaterThan(50); expect(r.h).toBeGreaterThan(75);
+  }
+  console.log('PASS clicking each of four panels enlarges it after a divider was dragged');
   expect(errors).toEqual([]);
 } finally { await browser.close(); }

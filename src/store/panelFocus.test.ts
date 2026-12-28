@@ -67,13 +67,33 @@ it('swaps only the main and directly selected panels when every panel is locked'
   expect(store.getState().panelRects.get(main)).toEqual(before.get('g'));
   for (const id of ids.filter(id => id !== main && id !== 'g')) expect(store.getState().panelRects.get(id)).toEqual(before.get(id));
 });
-it.each([2, 4])('keeps manually resized slots fixed when focusing a %s-panel layout', count => {
+it.each([2, 4])('enlarges the selected panel in place and keeps the chosen proportions in a resized %s-panel layout', count => {
   const store = createLayoutStore(); ids.slice(0, count).forEach(id => store.getState().addPanel(id));
   const config = store.getState().layoutConfig!;
   const rects = computeRects(config, 'a', { x: .2, y: .1 });
   store.getState().setRawPanelRects(rects);
   store.getState().finishResize('x', ['a'], ['b']);
-  ids.slice(0, count).forEach(id => { store.getState().setFocused(id); expect(store.getState().panelRects).toEqual(rects); });
+  const width = Math.max(rects.get('a')!.w, 100 - rects.get('a')!.w), height = rects.get('a')!.h;
+  for (const id of [...ids.slice(0, count), 'a']) {
+    store.getState().setFocused(id);
+    const next = store.getState().panelRects;
+    expect(next.get(id)!.w).toBeCloseTo(width);
+    expect(next.get(id)!.h).toBeCloseTo(height === 100 ? 100 : Math.max(height, 100 - height));
+    expect(validSlotRects([...next.values()], count)).toBe(true);
+    for (const [panel, r] of rects) {
+      expect([next.get(panel)!.x < .001, next.get(panel)!.y < .001]).toEqual([r.x < .001, r.y < .001]);
+    }
+  }
+});
+it('keeps locked panels fixed while focusing a resized four-panel layout', () => {
+  const store = createLayoutStore(); ids.slice(0, 4).forEach(id => store.getState().addPanel(id));
+  store.getState().setFocused('a');
+  store.getState().finishResize('y', ['a', 'b'], ['c', 'd']);
+  const before = new Map(store.getState().panelRects);
+  usePanelLockStore.getState().setLocked('b', true);
+  store.getState().setFocused('d');
+  expect(store.getState().panelRects.get('b')).toEqual(before.get('b'));
+  expect(store.getState().panelRects.get('d')).toEqual(before.get('a'));
 });
 it.each(['a', 'b'])('promotes each selected panel into the largest resized slot after dragging with %s focused', initial => {
   const store = createLayoutStore();

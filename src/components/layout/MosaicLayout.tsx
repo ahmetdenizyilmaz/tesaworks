@@ -3,6 +3,7 @@ import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import {
   useLayoutStore as useMainLayoutStore,
   computeGutters,
+  validSlotRects,
   computeSnapLayout,
   detectSnapZone,
   type Gutter,
@@ -347,7 +348,9 @@ export function MosaicLayout() {
         const containerDim = rs.gutter.axis === 'x' ? b.width : b.height;
         const mousePos = rs.gutter.axis === 'x' ? e.clientX : e.clientY;
         const deltaPx = mousePos - rs.startPos;
-        setRawPanelRectsRef.current(resizePanels(rs.startRects, rs.gutter, (deltaPx / containerDim) * 100));
+        const next = resizePanels(rs.startRects, rs.gutter, (deltaPx / containerDim) * 100);
+        // Hold the last good frame rather than showing (and autosaving) a gap.
+        if (validSlotRects([...next.values()], next.size)) setRawPanelRectsRef.current(next);
         return;
       }
 

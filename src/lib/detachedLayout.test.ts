@@ -116,3 +116,18 @@ it.each(['top', 'right'] as const)('keeps clockwise movement after reopening a l
   expect(layout.getState().panelRects.get(ids.at(-1)!)).toEqual(legacy.get(ids[0]));
   for (const id of ids.slice(1, -1)) expect(layout.getState().panelRects.get(id)).toEqual(legacy.get(id));
 });
+it('repairs a gap saved in a detached group without changing its main width', () => {
+  const { group, layout } = makeGroup(8);
+  const s = layout.getState(), order = s.layoutConfig!.panelOrder;
+  const good = computeRects({ ...s.layoutConfig!, mainWidthPercent: 60, slotRects: undefined }, order[0], s.stealFraction);
+  const bad = new Map(good);
+  order.slice(1, 4).forEach(id => bad.set(id, { ...bad.get(id)!, x: 70, w: 30 }));
+  const saved = useGroupStore.getState().groups.get(group)!;
+  useGroupStore.setState(state => ({ groups: new Map(state.groups).set(group, { ...saved, panelRects: bad,
+    layoutConfig: { ...s.layoutConfig!, slotRects: undefined } }) }));
+  const reopened = createDetachedLayout(group).getState();
+  for (const id of order) for (const key of ['x', 'y', 'w', 'h'] as const) {
+    expect(reopened.panelRects.get(id)![key]).toBeCloseTo(good.get(id)![key]);
+  }
+  expect(reopened.layoutConfig!.panelOrder).toEqual(order);
+});

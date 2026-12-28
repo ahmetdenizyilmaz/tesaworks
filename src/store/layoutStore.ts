@@ -361,6 +361,45 @@ export function validSlotRects(rects: PanelRect[] | undefined, count: number): b
     || Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) < .001));
 }
 
+/** Reconnect a main layout whose side stack or footer came apart from the main
+ * panel, keeping the chosen main size, side heights and footer proportions. */
+function reconnectMainSlots(config: LayoutConfig, rects: Map<string, PanelRect>): Map<string, PanelRect> | null {
+  const { direction } = config;
+  const slots = mainSlotOrder(config);
+  // Work in the unrotated (left) orientation; see the end of computeRects.
+  const flat = slots.map(id => {
+    const r = rects.get(id)!;
+    if (direction === 'right') return { ...r, x: 100 - r.x - r.w };
+    if (direction === 'top') return { x: r.y, y: r.x, w: r.h, h: r.w };
+    if (direction === 'bottom') return { x: 100 - r.y - r.h, y: r.x, w: r.h, h: r.w };
+    return { ...r };
+  });
+  const main = flat[0], footer = flat.slice(5);
+  const footerWidth = Math.max(...footer.map(r => r.x + r.w));
+  const fixed = flat.map((r, i) => i === 0 ? r
+    : i < 5 ? { ...r, x: main.w, w: 100 - main.w }
+      : { ...r, x: r.x * main.w / footerWidth, w: r.w * main.w / footerWidth });
+  if (!validSlotRects(fixed, slots.length)) return null;
+  const byId = new Map(slots.map((id, i) => {
+    const r = fixed[i];
+    return [id, direction === 'right' ? { ...r, x: 100 - r.x - r.w }
+      : direction === 'top' ? { x: r.y, y: r.x, w: r.h, h: r.w }
+        : direction === 'bottom' ? { x: r.y, y: 100 - r.x - r.w, w: r.h, h: r.w } : r] as const;
+  }));
+  return new Map(config.panelOrder.map(id => [id, byId.get(id)!]));
+}
+
+/** Return valid geometry untouched. Rebuild geometry with gaps or overlaps from
+ * its surviving divider sizes, else from the saved slots or layout settings. */
+export function recoverPanelRects(config: LayoutConfig, focusedId: string | null, stealFraction: StealFraction,
+  sideFractions: number[] | undefined, rects: Map<string, PanelRect>): Map<string, PanelRect> {
+  const order = config.panelOrder, slots = order.map(id => rects.get(id)!);
+  if (!order.length || validSlotRects(slots, order.length)) return rects;
+  const reconnected = config.type === 'main' && slots.every(Boolean)
+    ? reconnectMainSlots(config, rects) : null;
+  return reconnected ?? computeRects(config, focusedId, stealFraction, sideFractions);
+}
+
 export function computeFocusedLayout(config: LayoutConfig, id: string | null, fraction: StealFraction,
   sideFractions: number[], previousRects: Map<string, PanelRect>, lockedIds: ReadonlySet<string>) {
   const rotates = config.type === 'main' || config.type === 'grid';
@@ -484,25 +523,26 @@ export function computeGutters(rects: Map<string, PanelRect>): Gutter[] {
 
   // Merge only connected segments of the same actual edge. Separate rows
   // may happen to align without sharing a divider across the panel between.
+  // Collect the whole connected run: float drift reorders segments of one
+  // edge, so a late segment can bridge two runs that looked separate.
+  const touches = (a: Gutter, b: Gutter) => a.axis === b.axis && Math.abs(a.position - b.position) < TOLERANCE
+    && a.start <= b.end + TOLERANCE && a.end >= b.start - TOLERANCE;
   const merged: Gutter[] = [];
-  gutters.sort((a, b) => a.axis.localeCompare(b.axis) || a.position - b.position || a.start - b.start);
-  for (const g of gutters) {
-    const existing = merged.find(
-      (m) => m.axis === g.axis && Math.abs(m.position - g.position) < TOLERANCE
-        && g.start <= m.end + TOLERANCE && g.end >= m.start - TOLERANCE,
-    );
-    if (existing) {
-      for (const id of g.panelsBefore) {
-        if (!existing.panelsBefore.includes(id)) existing.panelsBefore.push(id);
-      }
-      for (const id of g.panelsAfter) {
-        if (!existing.panelsAfter.includes(id)) existing.panelsAfter.push(id);
-      }
-      existing.start = Math.min(existing.start, g.start);
-      existing.end = Math.max(existing.end, g.end);
-    } else {
-      merged.push({ ...g });
+  let pending = gutters.sort((a, b) => a.axis.localeCompare(b.axis) || a.position - b.position || a.start - b.start);
+  while (pending.length) {
+    const run = [pending[0]];
+    pending = pending.slice(1);
+    for (let i = 0; i < run.length; i++) {
+      run.push(...pending.filter(g => touches(run[i], g)));
+      pending = pending.filter(g => !run.includes(g));
     }
+    merged.push({
+      ...run[0],
+      start: Math.min(...run.map(g => g.start)),
+      end: Math.max(...run.map(g => g.end)),
+      panelsBefore: [...new Set(run.flatMap(g => g.panelsBefore))],
+      panelsAfter: [...new Set(run.flatMap(g => g.panelsAfter))],
+    });
   }
 
   return merged;
@@ -969,10 +1009,15 @@ export const createLayoutStore = () => create<LayoutState>((set, get) => ({
             ? panelRects.get(layoutConfig.panelOrder[0])?.h : panelRects.get(layoutConfig.panelOrder[0])?.w) : undefined)),
       };
       layoutConfig = restoreClockwiseOrder(layoutConfig, panelRects);
+    }
+    // A broken drag could be saved with a gap between panels. Repair it here.
+    if (layoutConfig) panelRects = recoverPanelRects(layoutConfig, focusedId, stealFraction,
+      sidebarSlotFractions ?? get().sidebarSlotFractions, panelRects);
+    if (layoutConfig?.type === 'main') {
       // Old builds saved the actual resized rectangles but could forget
       // footer dividers and split segments. Recover every slot on restore.
       const slots = layoutConfig.panelOrder.map(id => panelRects.get(id)!);
-      if (layoutConfig.type === 'main' && validSlotRects(slots, slots.length)) layoutConfig = { ...layoutConfig, slotRects: slots };
+      if (validSlotRects(slots, slots.length)) layoutConfig = { ...layoutConfig, slotRects: slots };
     }
     set((state) => ({
       layout: tabOrder[0] ?? null,
@@ -1076,16 +1121,24 @@ export const createLayoutStore = () => create<LayoutState>((set, get) => ({
   },
 
   finishResize: (gutterAxis: 'x' | 'y', gutterBefore: string[], gutterAfter: string[]) => {
-    const state = get();
-    if (!state.layoutConfig) return;
-    const slots = state.layoutConfig.panelOrder.map(id => state.panelRects.get(id)!);
-    const resizedConfig = { ...state.layoutConfig, slotRects: validSlotRects(slots, slots.length) ? slots : undefined };
-    set({ layoutConfig: resizedConfig });
+    const current = get();
+    const { layoutConfig } = current;
+    if (!layoutConfig) return;
+    const type = layoutConfig.type;
+    const vertical = layoutConfig.direction === 'top' || layoutConfig.direction === 'bottom';
+    // Never commit a layout with gaps or overlaps, whatever the drag produced.
+    // The dragged main size still wins over the size saved before the drag.
+    const dragged = current.panelRects.get(mainSlotOrder(layoutConfig)[0]);
+    const panelRects = recoverPanelRects(type === 'main' || type === 'grid'
+      ? { ...layoutConfig, mainWidthPercent: normalizeMainWidth(vertical ? dragged?.h : dragged?.w) } : layoutConfig,
+      current.focusedId, current.stealFraction, current.sidebarSlotFractions, current.panelRects);
+    const state = { ...current, layoutConfig, panelRects };
+    const slots = layoutConfig.panelOrder.map(id => state.panelRects.get(id)!);
+    const resizedConfig = { ...layoutConfig, slotRects: validSlotRects(slots, slots.length) ? slots : undefined };
+    set({ layoutConfig: resizedConfig, panelRects });
 
     // Main+sidebar widths belong to the layout, not to the focused panel.
     // Only capture the main/sidebar gutter, not dividers inside the bottom strip.
-    const type = state.layoutConfig.type;
-    const vertical = state.layoutConfig.direction === 'top' || state.layoutConfig.direction === 'bottom';
     if ((type === 'main' || type === 'grid') && gutterAxis === (vertical ? 'y' : 'x')) {
       const [mainId, ...otherIds] = mainSlotOrder(state.layoutConfig);
       const neighbours = gutterBefore.includes(mainId) ? gutterAfter : gutterAfter.includes(mainId) ? gutterBefore : [];

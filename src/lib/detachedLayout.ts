@@ -1,4 +1,4 @@
-import { computeRects, computeFocusedLayout, createLayoutStore, getDefaultConfig, restoreClockwiseOrder, validSlotRects, useLayoutStore, type LayoutStore } from '../store/layoutStore';
+import { computeRects, computeFocusedLayout, createLayoutStore, getDefaultConfig, recoverPanelRects, restoreClockwiseOrder, validSlotRects, useLayoutStore, type LayoutStore } from '../store/layoutStore';
 import { useGroupStore, type GroupState } from '../store/groupStore';
 import { usePanelLockStore } from '../store/panelLockStore';
 
@@ -24,7 +24,9 @@ function readGroupLayout(store: LayoutStore, group?: GroupState, previousGroup?:
     config = getDefaultConfig(ids, focused, current.layoutConfig);
   }
   if (group?.panelRects) config = restoreClockwiseOrder(config, group.panelRects);
-  const savedRects = group?.panelRects;
+  // Repair complete geometry saved with a gap; missing geometry is computed below.
+  const savedRects = group?.panelRects && ids.every(id => group.panelRects.has(id))
+    ? recoverPanelRects(config, focused, fraction, slots, group.panelRects) : group?.panelRects;
   const savedSlots = config.panelOrder.map(id => savedRects?.get(id)!);
   if (config.type === 'main' && validSlotRects(savedSlots, ids.length)) config = { ...config, slotRects: savedSlots };
   const geometry = changedSelection ? computeFocusedLayout(config, focused, fraction, slots, savedRects ?? current.panelRects, usePanelLockStore.getState().lockedIds) : null;

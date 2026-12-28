@@ -23,6 +23,31 @@ try {
   await page.evaluate(() => window.windows.movePanelToWindow(window.lichess, window.workspaces.getState().windows[0]));
   await expect(child.locator('.detached-tab')).toHaveCount(2);
   await expect.poll(() => page.evaluate(() => window.views[window.lichess]?.label)).toMatch(/^workspace-/);
+  // Tabs reorder beside a folder here too, without moving a panel.
+  await page.evaluate(() => {
+    window.windows.movePanelToWindow(window.group, window.workspaces.getState().windows[0]);
+    window.dropTarget = { label: window.windows.windowLabel(window.workspaces.getState().windows[0].id), x: 100, y: 100 };
+  });
+  await expect(child.locator('.detached-tab')).toHaveCount(3);
+  const order = () => page.evaluate(() => window.groups.getState().groups.get(window.workspaces.getState().windows[0].groupId).childIds);
+  const places = () => page.evaluate(() => Object.fromEntries(window.groups.getState().groups.get(window.workspaces.getState().windows[0].groupId).panelRects));
+  const ids = await page.evaluate(() => ({ timer: window.timer, lichess: window.lichess, group: window.group }));
+  expect(await order()).toEqual([ids.timer, ids.lichess, ids.group]);
+  await child.waitForTimeout(350);
+  const placed = await places();
+  const from = await child.locator(`[data-tab-id="${ids.timer}"]`).boundingBox(), to = await child.locator(`[data-tab-id="${ids.group}"]`).boundingBox();
+  await child.mouse.move(from.x + 30, from.y + 12); await child.mouse.down();
+  await child.mouse.move(to.x + to.width * .1, to.y + 12, { steps: 12 });
+  await expect(child.locator('[data-tab-drop-marker=before]')).toBeVisible();
+  await child.mouse.up();
+  await expect.poll(order).toEqual([ids.lichess, ids.timer, ids.group]);
+  expect(await places()).toEqual(placed);
+  await child.locator(`[data-tab-id="${ids.group}"]`).click({ button: 'right' });
+  await child.getByRole('button', { name: 'Change color…', exact: true }).click();
+  await child.locator('.color-picker-popover__swatches button').nth(1).click();
+  await expect(child.locator(`[data-tab-id="${ids.group}"] svg`).first()).toHaveCSS('color', 'rgb(255, 107, 107)');
+  await page.evaluate(() => { window.windows.movePanelToWindow(window.group, null); window.dropTarget = { label: null, x: 1450, y: 120 }; });
+  await expect(child.locator('.detached-tab')).toHaveCount(2);
   // Host dialogs must open in the child document and hide its native website.
   await child.locator('.browser-panel').filter({ hasText: 'Lichess' }).getByRole('button', { name: 'Move to group', exact: true }).click();
   await expect(child.getByRole('dialog')).toBeVisible();
@@ -61,5 +86,5 @@ try {
   await expect.poll(() => child.isClosed()).toBe(true);
   expect(await page.evaluate(() => window.workspaces.getState().windows.length)).toBe(0);
   expect(errors).toEqual([]);
-  console.log('PASS detach, merge, transfer, browser retention, child dialogs, creation, close contents, empty-window cleanup, arrow cursor');
+  console.log('PASS detach, merge, transfer, browser retention, child dialogs, creation, close contents, empty-window cleanup, arrow cursor, tab order, folder color');
 } finally { await browser.close(); }

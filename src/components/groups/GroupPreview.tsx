@@ -197,7 +197,7 @@ export function GroupPreview({ groupId, focused, onActivate }: GroupPreviewProps
         }}
       >
         <span style={{ color: group?.color ?? 'var(--accent)', display: 'flex', alignItems: 'center' }}>
-          {group?.remotePeerId ? <Monitor size={14} /> : <Folder size={14} />}
+          {group?.remotePeerId ? <Monitor size={14} /> : <Folder size={14} fill="currentColor" fillOpacity={0.35} />}
         </span>
         <span
           style={{

@@ -574,11 +574,19 @@ export function computeGutters(rects: Map<string, PanelRect>): Gutter[] {
 
 // ─── Default Config Selection ───────────────────────────────────────────────
 
+/** Tab order and panel positions are separate: moving a tab must never move a
+ * panel. Keep the panels that are already placed, then append the new ones. */
+function placedOrder(tabOrder: string[], config?: LayoutConfig | null): string[] {
+  const kept = config?.panelOrder.filter(id => tabOrder.includes(id)) ?? [];
+  return [...kept, ...tabOrder.filter(id => !kept.includes(id))];
+}
+
 export function getDefaultConfig(
   tabOrder: string[],
   focusedId: string | null,
   previousConfig?: LayoutConfig | null,
 ): LayoutConfig {
+  tabOrder = placedOrder(tabOrder, previousConfig);
   const n = tabOrder.length;
   if (n <= 1) {
     return { type: 'single', panelOrder: tabOrder.slice(0, 1) };
@@ -614,8 +622,9 @@ export function buildSnapConfig(
   zone: SnapZone,
   currentConfig: LayoutConfig | null,
 ): LayoutConfig {
-  const others = tabOrder.filter((id) => id !== snappedId);
-  const n = tabOrder.length;
+  const order = placedOrder(tabOrder, currentConfig);
+  const others = order.filter((id) => id !== snappedId);
+  const n = order.length;
   if (n <= 1) return { type: 'single', panelOrder: [...tabOrder] };
 
   if (n === 2) {
@@ -651,9 +660,7 @@ export function buildSnapConfig(
 
   if (n === 4) {
     // Convert to quarters, swap snappedId to target quadrant
-    const existing = currentConfig?.type === 'quarters'
-      ? [...currentConfig.panelOrder]
-      : [...tabOrder];
+    const existing = [...order];
 
     const quadrantMap: Record<string, number> = {
       'top-left': 0,
@@ -680,7 +687,11 @@ export function buildSnapConfig(
 
   // 5+: main layout with the snapped panel as main
   const direction = zone === 'center' ? currentConfig?.direction ?? 'left' : zone.includes('-') ? (zone.endsWith('left') ? 'left' : 'right') : zone;
-  return { type: 'main', direction, panelOrder: [snappedId, ...others], mainWidthPercent: currentConfig?.mainWidthPercent };
+  // Staying on the same side keeps every divider where it was dragged.
+  const slotRects = currentConfig?.type === 'main' && (currentConfig.direction ?? 'left') === direction
+    && currentConfig.panelOrder.length === n ? currentConfig.slotRects : undefined;
+  return { type: 'main', direction, panelOrder: [snappedId, ...others], mainWidthPercent: currentConfig?.mainWidthPercent,
+    ...(slotRects ? { slotRects } : {}) };
 }
 
 /** Shared by the drag preview and commit; the drop selects the moved panel. */
@@ -772,6 +783,23 @@ export function detectSnapZone(
   return null;
 }
 
+/** Where dropping an open panel at this point would put it. Unlike the plain
+ * zones this knows the real tiles, which are rarely equal in size. */
+export function detectPanelDrop(mouseX: number, mouseY: number, width: number, height: number,
+  panelId: string, config: LayoutConfig | null, rects: Map<string, PanelRect>): SnapZone | null {
+  const zone = detectSnapZone(mouseX, mouseY, width, height, rects.size);
+  if (!zone || !config) return zone;
+  const x = mouseX / width * 100, y = mouseY / height * 100;
+  const under = [...rects].find(([, r]) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)?.[0];
+  if (!under) return zone;
+  // Letting go of a small panel over itself is a cancelled drag, not a request
+  // to turn the whole layout around. A large panel needs its own area to aim.
+  const own = rects.get(under)!;
+  if (under === panelId && own.w * own.h < 4999) return null;
+  if (config.type !== 'quarters') return zone;
+  return (['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const)[config.panelOrder.indexOf(under)] ?? zone;
+}
+
 // ─── Derive Steal Fraction ──────────────────────────────────────────────────
 
 export function deriveStealFraction(
@@ -851,14 +879,6 @@ export interface LayoutState {
   applySnap: (snappedId: string, zone: SnapZone) => void;
 }
 
-/** Opening or closing one panel must not reshuffle the others: keep the ring of
- * an existing main layout, then append panels it does not know yet. */
-function mainRing(tabOrder: string[], config: LayoutConfig | null): string[] {
-  if (tabOrder.length < 5 || (config?.type !== 'main' && config?.type !== 'grid')) return tabOrder;
-  const kept = config.panelOrder.filter(id => tabOrder.includes(id));
-  return [...kept, ...tabOrder.filter(id => !kept.includes(id))];
-}
-
 function recompute(
   tabOrder: string[],
   focusedId: string | null,
@@ -867,8 +887,8 @@ function recompute(
   sideFractions?: number[],
 ): { layoutConfig: LayoutConfig; panelRects: Map<string, PanelRect> } {
   const config = currentConfig && currentConfig.panelOrder.length === tabOrder.length
-    ? { ...currentConfig, panelOrder: [...tabOrder] }
-    : getDefaultConfig(mainRing(tabOrder, currentConfig), focusedId, currentConfig);
+    ? { ...currentConfig, panelOrder: placedOrder(tabOrder, currentConfig) }
+    : getDefaultConfig(tabOrder, focusedId, currentConfig);
   const rects = computeRects(config, focusedId, stealFraction, sideFractions);
   return { layoutConfig: config, panelRects: rects };
 }

@@ -5,6 +5,7 @@ import {
   computeGutters,
   validSlotRects,
   computeSnapLayout,
+  detectPanelDrop,
   detectSnapZone,
   type Gutter,
 } from '../../store/layoutStore';
@@ -390,11 +391,10 @@ export function MosaicLayout() {
         const c = containerRef.current;
         if (!c) return;
         const b = c.getBoundingClientRect();
-        const zone = detectSnapZone(
-          e.clientX - b.left, e.clientY - b.top,
-          b.width, b.height,
-          tabOrderRef.current.length,
-        );
+        const { panelRects: rects, layoutConfig: config, maximizedId: maximized } = useLayoutStore.getState();
+        const zone = maximized
+          ? detectSnapZone(e.clientX - b.left, e.clientY - b.top, b.width, b.height, tabOrderRef.current.length)
+          : detectPanelDrop(e.clientX - b.left, e.clientY - b.top, b.width, b.height, ds.panelId, config, rects);
         ds.currentSnap = zone;
         setActiveSnap(zone);
         return;

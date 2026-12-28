@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
-import { useDroppable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { FolderOpen, Folder, Bot, Server, BarChart3, GitBranch, Plus, Monitor, ChartNoAxesColumnIncreasing, Activity, X, ClipboardList } from 'lucide-react';
 import { PluginIcon } from '../icons/PluginIcon';
@@ -45,11 +44,11 @@ const WIDGET_TAB_INFO: Record<string, { icon: React.ReactNode; label: string }> 
 interface TabItemProps {
   id: string;
   onContextMenu: (e: React.MouseEvent, id: string) => void;
-  isDragActive?: boolean;
-  dragSourceId?: string | null;
+  /** A dragged tab would be filed into this folder. */
+  isDropTarget?: boolean;
 }
 
-export function TabItem({ id, onContextMenu, isDragActive, dragSourceId }: TabItemProps) {
+export function TabItem({ id, onContextMenu, isDropTarget }: TabItemProps) {
   const instance = useInstanceStore((s) => s.instances.get(id));
   const activeTabId = useLayoutStore((s) => s.activeTabId);
   const panelType = useLayoutStore((s) => s.panelTypes[id]);
@@ -68,26 +67,13 @@ export function TabItem({ id, onContextMenu, isDragActive, dragSourceId }: TabIt
   const {
     attributes,
     listeners,
-    setNodeRef: setSortableRef,
+    setNodeRef,
     transform,
     transition,
     isDragging,
-  } = useSortable({ id, disabled: isRenaming || panelType === 'remote' });
+  } = useSortable({ id, disabled: { draggable: isRenaming || panelType === 'remote' } });
 
-  // Group tabs are also droppable targets for cross-group moves
   const isGroup = panelType === 'group';
-  const isValidDropTarget = isGroup && isDragActive && dragSourceId !== id;
-  const { setNodeRef: setDroppableRef, isOver: isDropOver } = useDroppable({
-    id,
-    disabled: !isValidDropTarget,
-  });
-
-  // Combine sortable and droppable refs
-  const setNodeRef = (node: HTMLElement | null) => {
-    setSortableRef(node);
-    if (isGroup) setDroppableRef(node);
-  };
-
   const isWidget = panelType === 'widget';
   const isPlugin = panelType === 'plugin';
   const isRemote = panelType === 'remote';
@@ -144,14 +130,11 @@ export function TabItem({ id, onContextMenu, isDragActive, dragSourceId }: TabIt
     ? remote!.panel.name
     : instance!.name;
 
-  // Visual class for drop-target highlight
-  const dropTargetClass = isDropOver && isValidDropTarget ? ' tab-item-drop-target' : '';
-
   return (
     <div
       ref={setNodeRef}
       data-tab-id={id}
-      className={`tab-item ${isActive ? 'tab-item-active' : ''}${dropTargetClass}`}
+      className={`tab-item ${isActive ? 'tab-item-active' : ''}${isDropTarget ? ' tab-item-drop-target' : ''}`}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
@@ -174,7 +157,7 @@ export function TabItem({ id, onContextMenu, isDragActive, dragSourceId }: TabIt
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           color: group?.color ?? 'var(--accent)', width: 16, height: 16,
         }}>
-          <Folder size={13} />
+          <Folder size={13} fill="currentColor" fillOpacity={0.35} />
         </span>
       ) : isWidget ? (
         <span className="tab-provider-icon" style={{

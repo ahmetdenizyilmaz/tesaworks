@@ -160,6 +160,9 @@ agents, credentials, model discovery, permissions, and session storage.
   or smoothly follow the most recently active conversation. See [Activity history](docs/activity-history.md).
 - **Office View** — open it with `Ctrl+G` to see an agent at each workstation. Select an agent to
   read its conversation, or use coins earned from recorded usage to furnish the office.
+- **Tabs and folders** — drag a tab to reorder it; a line shows where it will land, and panels stay where
+  they are. Drop it on the middle of a folder tab to file it inside. Right-click a folder tab
+  to change its color.
 - **Panel hibernation** — put idle panels to sleep to free their agent and MCP processes. Wake a
   panel to resume it. See [panel hibernation](docs/panel-hibernation.md).
 - **Servers and background processes** — select **Servers** in the status bar to see what each panel

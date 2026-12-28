@@ -343,6 +343,7 @@ interface GroupStoreState {
   // Group CRUD
   createGroup: (parentId: string | null, name?: string) => string;
   renameGroup: (groupId: string, name: string) => void;
+  setGroupColor: (groupId: string, color: string) => void;
   deleteGroup: (groupId: string) => void;
   restoreGroups: (groups: Map<string, GroupState>) => void;
 
@@ -499,6 +500,11 @@ export const useGroupStore = create<GroupStoreState>((set, get) => ({
     const newGroups = new Map(state.groups);
     newGroups.set(groupId, { ...group, name });
     set({ groups: newGroups });
+  },
+
+  setGroupColor: (groupId: string, color: string) => {
+    const group = get().groups.get(groupId);
+    if (group) set({ groups: new Map(get().groups).set(groupId, { ...group, color }) });
   },
 
   deleteGroup: (groupId: string) => {

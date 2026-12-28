@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { DndContext, pointerWithin, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import { DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowLeft, Plus, X, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Folder, Plus, X, ExternalLink } from 'lucide-react';
 import { useWorkspaceWindowStore, type DetachedWorkspace } from '../../store/workspaceWindowStore';
 import { useGroupStore } from '../../store/groupStore';
 import { useLayoutStore } from '../../store/layoutStore';
@@ -20,6 +20,9 @@ import { connectDetachedLayout, createDetachedLayout } from '../../lib/detachedL
 import { PanelWindowContext } from './PanelWindowContext';
 import { installWorkspaceHistoryShortcuts } from '../../lib/workspaceHistoryShortcuts';
 import { useWorkspaceHistoryStore } from '../../store/workspaceHistoryStore';
+import { tabCollision, tabDropIndex, tabDropOf, type TabDrop } from '../../lib/tabDrop';
+import { TabDropMarker } from '../tabs/TabDropMarker';
+import { ColorPickerPopover } from '../dialogs/ColorPickerPopover';
 import './windows.css';
 
 function panelName(id: string): string {
@@ -30,15 +33,17 @@ function panelName(id: string): string {
     ?? useGroupStore.getState().groups.get(id)?.name ?? (widget === 'new-session' ? 'New session' : 'Panel');
 }
 
-function DetachedTab({ id, active, select, menu }: { id: string; active: boolean; select: () => void; menu: (x: number, y: number) => void }) {
+function DetachedTab({ id, active, dropTarget, select, menu }: { id: string; active: boolean; dropTarget: boolean; select: () => void; menu: (x: number, y: number) => void }) {
   useInstanceStore(s => s.instances.get(id)?.name);
   usePluginStore(s => s.instances.get(id)?.title);
+  const group = useGroupStore(s => s.groups.get(id));
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
   return <div ref={setNodeRef} {...attributes} {...listeners} role="tab" aria-selected={active}
     onPointerDown={e => { if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId); listeners?.onPointerDown?.(e); }}
-    className={`detached-tab ${active ? 'detached-tab-active' : ''}`} data-tab-id={id}
+    className={`detached-tab ${active ? 'detached-tab-active' : ''}${dropTarget ? ' tab-item-drop-target' : ''}`} data-tab-id={id}
     style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? .5 : 1 }}
     onClick={select} onContextMenu={e => { e.preventDefault(); menu(e.clientX, e.clientY); }} title={`${panelName(id)} — drag to move between windows`}>
+    {group && <Folder size={13} fill="currentColor" fillOpacity={0.35} style={{ flexShrink: 0, color: group.color ?? 'var(--accent)' }} />}
     <span>{panelName(id)}</span><button type="button" className="tab-close-btn" aria-label={`Close ${panelName(id)}`} onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); void closePanel(id); }}><X size={14} strokeWidth={1.8} aria-hidden="true" /></button>
   </div>;
 }
@@ -51,7 +56,9 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
   const [path, setPath] = useState<string[]>([]);
   const [newMenu, setNewMenu] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [drop, setDrop] = useState<TabDrop | null>(null);
   const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [colorFor, setColorFor] = useState<string | null>(null);
   const groupId = path.filter(id => groups.has(id)).at(-1) ?? workspace.groupId;
   const layout = useMemo(() => createDetachedLayout(groupId), [groupId]);
   useLayoutEffect(() => connectDetachedLayout(layout, groupId), [layout, groupId]);
@@ -103,18 +110,18 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
     return () => child.removeEventListener('keydown', key);
   }, [child, active, ids.join('|'), workspace.id, groupId, layout]);
   const dragEnd = async (event: DragEndEvent) => {
-    setDragging(false);
+    setDragging(false); setDrop(null);
+    const id = String(event.active.id), target = tabDropOf(event.collisions, id);
     const moved = await finishWindowTabDrag(String(event.active.id), label);
     endWindowPanelDrag();
-    if (moved || !event.over || event.active.id === event.over.id) return;
-    const target = String(event.over.id);
-    if (useLayoutStore.getState().panelTypes[target] === 'group') {
-      useGroupStore.getState().movePanelToLevel(String(event.active.id), target);
+    if (moved || !target) return;
+    if (target.place === 'into') {
+      useGroupStore.getState().movePanelToLevel(id, target.id);
       return;
     }
-    const from = ids.indexOf(String(event.active.id)), to = ids.indexOf(target);
-    if (from < 0 || to < 0) return;
-    layout.getState().moveTab(from, to);
+    const { tabOrder, moveTab } = layout.getState();
+    const from = tabOrder.indexOf(id), to = tabDropIndex(tabOrder, id, target.id, target.place);
+    if (from >= 0 && to >= 0 && from !== to) moveTab(from, to);
   };
   const newPlugin = (name: string) => {
     createPluginPanel(name, groupId);
@@ -124,12 +131,13 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
     <div className="detached-workspace" onPointerDown={() => { if (contextMenu) setContextMenu(null); }}>
       <div className="detached-tabs" role="tablist" data-window-tabstrip={label}>
         {path.length > 0 && <button className="detached-tool" title="Back to parent group" onClick={() => setPath(p => p.slice(0, -1))}><ArrowLeft size={15} /></button>}
-        <DndContext sensors={sensors} collisionDetection={pointerWithin}
+        <DndContext sensors={sensors} collisionDetection={tabCollision} onDragMove={event => setDrop(tabDropOf(event.collisions, String(event.active.id)))}
           onDragStart={event => { setDragging(true); beginWindowPanelDrag(String(event.active.id), label, event.activatorEvent); }} onDragEnd={dragEnd}
-          onDragCancel={() => { setDragging(false); endWindowPanelDrag(); }}>
-          <SortableContext items={ids} strategy={horizontalListSortingStrategy}>
-            {ids.map(id => <DetachedTab key={id} id={id} active={id === active} select={() => select(id)} menu={(x, y) => setContextMenu({ id, x, y })} />)}
+          onDragCancel={() => { setDragging(false); setDrop(null); endWindowPanelDrag(); }}>
+          <SortableContext items={ids} strategy={() => null}>
+            {ids.map(id => <DetachedTab key={id} id={id} active={id === active} dropTarget={drop?.place === 'into' && drop.id === id} select={() => select(id)} menu={(x, y) => setContextMenu({ id, x, y })} />)}
           </SortableContext>
+          <TabDropMarker drop={drop} />
         </DndContext>
         <div className="detached-new"><button className="detached-tool" title="Add a panel" onClick={() => setNewMenu(v => !v)}><Plus size={16} /></button>
           {newMenu && <div className="menu-dropdown" data-browser-overlay>
@@ -148,8 +156,13 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
       {contextMenu && <div className="context-menu" style={{ position: 'fixed', left: Math.min(contextMenu.x, child.innerWidth - 230), top: contextMenu.y, zIndex: 10000 }} onPointerDown={e => e.stopPropagation()}>
         <button className="menu-dropdown-item" onClick={() => { void detachPanel(contextMenu.id); setContextMenu(null); }}>Move to new window</button>
         <button className="menu-dropdown-item" onClick={() => { movePanelToWindow(contextMenu.id, null); setContextMenu(null); }}>Move to main window</button>
+        {groups.has(contextMenu.id) && !groups.get(contextMenu.id)!.remotePeerId
+          && <button className="menu-dropdown-item" onClick={() => { setColorFor(contextMenu.id); setContextMenu(null); }}>Change color…</button>}
         <button className="menu-dropdown-item" onClick={() => { void closePanel(contextMenu.id); setContextMenu(null); }}>Close panel</button>
       </div>}
+      {colorFor && <ColorPickerPopover isOpen onClose={() => setColorFor(null)} currentColor={groups.get(colorFor)?.color ?? ''}
+        onColorChange={color => useGroupStore.getState().setGroupColor(colorFor, color)}
+        anchorEl={child.document.querySelector<HTMLElement>(`[data-tab-id="${globalThis.CSS.escape(colorFor)}"]`)} />}
       <div className="detached-content" style={{ pointerEvents: dragging ? 'none' : undefined }}>
         <MosaicLayout key={groupId} />
       </div>

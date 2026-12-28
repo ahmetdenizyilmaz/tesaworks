@@ -2,79 +2,38 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { Plus, ChevronDown } from 'lucide-react';
 import {
   DndContext,
-  closestCenter,
-  pointerWithin,
   PointerSensor,
   useSensor,
   useSensors,
   DragOverlay,
   type DragEndEvent,
   type DragStartEvent,
-  type DragOverEvent,
-  type CollisionDetection,
+  type DragMoveEvent,
 } from '@dnd-kit/core';
-import {
-  SortableContext,
-  horizontalListSortingStrategy,
-} from '@dnd-kit/sortable';
+import { SortableContext } from '@dnd-kit/sortable';
 import { useLayoutStore } from '../../store/layoutStore';
 import { useGroupStore } from '../../store/groupStore';
 import { TabItem } from './TabItem';
 import { TabContextMenu } from './TabContextMenu';
+import { TabDropMarker } from './TabDropMarker';
+import { ColorPickerPopover } from '../dialogs/ColorPickerPopover';
+import { tabCollision, tabDropIndex, tabDropOf, type TabDrop } from '../../lib/tabDrop';
 import { SwitchSessionDialog } from '../dialogs/SwitchSessionDialog';
 import { startFreshSession } from '../../lib/sessionActions';
 import { GroupBreadcrumb } from '../groups/GroupBreadcrumb';
 import { openNewSessionWizard } from '../../lib/newSessionActions';
 import { useInstanceStore } from '../../store/instanceStore';
 import { usePluginStore } from '../../store/pluginStore';
-import { INSTANCE_COLORS } from '../../types/instance';
 import { closePanel } from '../../lib/panelCleanup';
 import { beginWindowPanelDrag, endWindowPanelDrag, finishWindowTabDrag } from '../../lib/workspaceWindows';
-
-// Shared drag state for cross-group operations
-// Anchored to globalThis to survive HMR
-export const crossGroupDragState: {
-  activeDragId: string | null;
-  overDropTargetId: string | null;
-  overDropTargetType: 'group-tab' | 'breadcrumb' | 'navigate-up' | null;
-} = (globalThis as any).__crossGroupDragState ??= {
-  activeDragId: null,
-  overDropTargetId: null,
-  overDropTargetType: null,
-};
-
-// Custom collision detection: prioritize breadcrumb/group droppables over sortable tabs
-// when the pointer is directly over them. Mouse drops outside real targets do nothing.
-const crossGroupCollision: CollisionDetection = (args) => {
-  // First, check if pointer is directly within any droppable
-  const pointerCollisions = pointerWithin(args);
-
-  // Prioritize breadcrumb and navigate-up droppables
-  const breadcrumbCollision = pointerCollisions.find((c) => {
-    const id = String(c.id);
-    return id.startsWith('breadcrumb-') || id === 'breadcrumb-navigate-up';
-  });
-  if (breadcrumbCollision) return [breadcrumbCollision];
-
-  // Prioritize group tab droppables (pointer must be directly over them)
-  const pointerGroupCollision = pointerCollisions.find((c) => {
-    const id = String(c.id);
-    const panelType = useLayoutStore.getState().panelTypes[id];
-    return panelType === 'group' && id !== String(args.active.id);
-  });
-  if (pointerGroupCollision) return [pointerGroupCollision];
-
-  // A mouse drop must hit a real target, including when leaving the strip.
-  return args.pointerCoordinates ? pointerCollisions : closestCenter(args);
-};
 
 const EMPTY_TAB_ORDER: string[] = [];
 
 export function TabBar() {
   const tabOrder = useLayoutStore((s) => s.tabOrder ?? EMPTY_TAB_ORDER);
-  const moveTab = useLayoutStore((s) => s.moveTab);
 
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [drop, setDrop] = useState<TabDrop | null>(null);
   const activeTabId = useLayoutStore((s) => s.activeTabId);
   const tabsRef = useRef<HTMLDivElement>(null);
   const [isOverflowing, setIsOverflowing] = useState(false);
@@ -108,6 +67,7 @@ export function TabBar() {
   } | null>(null);
   // Panel whose session is being switched via the context menu
   const [switchSessionFor, setSwitchSessionFor] = useState<string | null>(null);
+  const [colorFor, setColorFor] = useState<{ id: string; tab: HTMLElement | null } | null>(null);
 
   // Timer for "navigate up" hover zone
   const navigateUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -118,140 +78,62 @@ export function TabBar() {
     }),
   );
 
+  const clearDrag = useCallback(() => {
+    setActiveDragId(null);
+    setDrop(null);
+    if (navigateUpTimerRef.current) clearTimeout(navigateUpTimerRef.current);
+    navigateUpTimerRef.current = null;
+  }, []);
+
   const handleDragStart = useCallback((event: DragStartEvent) => {
     const dragId = String(event.active.id);
     beginWindowPanelDrag(dragId, 'main', event.activatorEvent);
     setActiveDragId(dragId);
-    crossGroupDragState.activeDragId = dragId;
   }, []);
 
-  const handleDragOver = useCallback((event: DragOverEvent) => {
-    const { over } = event;
-    if (!over) {
-      crossGroupDragState.overDropTargetId = null;
-      crossGroupDragState.overDropTargetType = null;
-      if (navigateUpTimerRef.current) {
-        clearTimeout(navigateUpTimerRef.current);
-        navigateUpTimerRef.current = null;
-      }
-      return;
-    }
-
-    const overId = String(over.id);
-
-    // Check if hovering over a "navigate-up" zone
-    if (overId === 'breadcrumb-navigate-up') {
-      if (crossGroupDragState.overDropTargetType !== 'navigate-up') {
-        crossGroupDragState.overDropTargetId = overId;
-        crossGroupDragState.overDropTargetType = 'navigate-up';
-        // Start a 500ms timer to navigate up
-        if (navigateUpTimerRef.current) clearTimeout(navigateUpTimerRef.current);
-        navigateUpTimerRef.current = setTimeout(() => {
-          const groupStack = useGroupStore.getState().groupStack;
-          if (groupStack.length > 0) {
-            useGroupStore.getState().exitGroup();
-          }
-          navigateUpTimerRef.current = null;
-        }, 500);
-      }
-      return;
-    }
-
-    // Clear navigate-up timer if we moved away
-    if (navigateUpTimerRef.current) {
+  const handleDragMove = useCallback((event: DragMoveEvent) => {
+    setDrop(tabDropOf(event.collisions, String(event.active.id)));
+    // Resting on the top edge of the breadcrumb goes up one level.
+    if (event.collisions?.[0]?.id === 'breadcrumb-navigate-up') {
+      navigateUpTimerRef.current ??= setTimeout(() => {
+        if (useGroupStore.getState().groupStack.length > 0) useGroupStore.getState().exitGroup();
+      }, 500);
+    } else if (navigateUpTimerRef.current) {
       clearTimeout(navigateUpTimerRef.current);
       navigateUpTimerRef.current = null;
     }
-
-    // Check if hovering over a breadcrumb drop target
-    if (overId.startsWith('breadcrumb-')) {
-      crossGroupDragState.overDropTargetId = overId;
-      crossGroupDragState.overDropTargetType = 'breadcrumb';
-      return;
-    }
-
-    // Check if hovering over a group tab (the tab is in tabOrder and its type is 'group')
-    const overPanelType = useLayoutStore.getState().panelTypes[overId];
-    if (overPanelType === 'group' && overId !== String(event.active.id)) {
-      crossGroupDragState.overDropTargetId = overId;
-      crossGroupDragState.overDropTargetType = 'group-tab';
-      return;
-    }
-
-    // Regular tab reorder - clear cross-group state
-    crossGroupDragState.overDropTargetId = null;
-    crossGroupDragState.overDropTargetType = null;
   }, []);
 
-  const handleDragEnd = useCallback(
-    async (event: DragEndEvent) => {
-      const { active, over } = event;
+  const handleDragEnd = useCallback(async (event: DragEndEvent) => {
+    clearDrag();
+    const activeId = String(event.active.id);
+    const overId = event.collisions?.[0] ? String(event.collisions[0].id) : null;
+    const target = tabDropOf(event.collisions, activeId);
+    const movedWindow = await finishWindowTabDrag(activeId);
+    endWindowPanelDrag();
+    if (movedWindow) return;
 
-      // Clear navigate-up timer
-      if (navigateUpTimerRef.current) {
-        clearTimeout(navigateUpTimerRef.current);
-        navigateUpTimerRef.current = null;
-      }
-
-      // Reset drag state
-      setActiveDragId(null);
-      crossGroupDragState.activeDragId = null;
-      crossGroupDragState.overDropTargetId = null;
-      crossGroupDragState.overDropTargetType = null;
-
-      const movedWindow = await finishWindowTabDrag(String(active.id));
-      endWindowPanelDrag();
-      if (movedWindow || !over || active.id === over.id) return;
-
-      const activeId = String(active.id);
-      const overId = String(over.id);
-
-      // Don't allow moving a group into itself
-      if (activeId === overId) return;
-
-      // --- Cross-group: Drop on breadcrumb segment ---
-      if (overId.startsWith('breadcrumb-')) {
-        const targetGroupId = overId === 'breadcrumb-root' ? null : overId.replace('breadcrumb-', '');
-        const currentGroupId = useGroupStore.getState().getCurrentGroupId();
-
-        // If we're at root and dropping on root, nothing to do
-        if (currentGroupId === null && targetGroupId === null) return;
-
-        // Move the panel out of the current level into the target level's
-        // saved layout (root = bottom of the layout stack) — adding it back
-        // to the live tabOrder here would re-add it to the current group
-        useGroupStore.getState().movePanelToLevel(activeId, targetGroupId);
-        return;
-      }
-
-      // --- Cross-group: Drop on group tab ---
-      const overPanelType = useLayoutStore.getState().panelTypes[overId];
-      if (overPanelType === 'group') {
-        useGroupStore.getState().movePanelToLevel(activeId, overId);
-        return;
-      }
-
-      // --- Regular tab reorder ---
-      const fromIndex = tabOrder.indexOf(activeId);
-      const toIndex = tabOrder.indexOf(overId);
-      if (fromIndex !== -1 && toIndex !== -1) {
-        moveTab(fromIndex, toIndex);
-      }
-    },
-    [tabOrder, moveTab],
-  );
+    if (overId?.startsWith('breadcrumb-') && overId !== 'breadcrumb-navigate-up') {
+      // Move the panel out of the current level into the target level's
+      // saved layout (root = bottom of the layout stack) — adding it back
+      // to the live tabOrder here would re-add it to the current group
+      useGroupStore.getState().movePanelToLevel(activeId, overId === 'breadcrumb-root' ? null : overId.replace('breadcrumb-', ''));
+      return;
+    }
+    if (!target) return;
+    if (target.place === 'into') {
+      useGroupStore.getState().movePanelToLevel(activeId, target.id);
+      return;
+    }
+    const { tabOrder: order, moveTab } = useLayoutStore.getState();
+    const from = order.indexOf(activeId), to = tabDropIndex(order, activeId, target.id, target.place);
+    if (from >= 0 && to >= 0 && from !== to) moveTab(from, to);
+  }, [clearDrag]);
 
   const handleDragCancel = useCallback(() => {
     endWindowPanelDrag();
-    setActiveDragId(null);
-    crossGroupDragState.activeDragId = null;
-    crossGroupDragState.overDropTargetId = null;
-    crossGroupDragState.overDropTargetType = null;
-    if (navigateUpTimerRef.current) {
-      clearTimeout(navigateUpTimerRef.current);
-      navigateUpTimerRef.current = null;
-    }
-  }, []);
+    clearDrag();
+  }, [clearDrag]);
 
   const handleContextMenu = useCallback((e: React.MouseEvent, tabId: string) => {
     e.preventDefault();
@@ -289,16 +171,7 @@ export function TabBar() {
 
   const handleChangeColor = useCallback(() => {
     if (!contextMenu) return;
-    const panelType = useLayoutStore.getState().panelTypes[contextMenu.tabId];
-    if (panelType === 'group' || panelType === 'widget' || panelType === 'plugin') {
-      // Groups/widgets/plugins don't use instance color cycling (yet)
-      return;
-    }
-    const instance = useInstanceStore.getState().getInstance(contextMenu.tabId);
-    if (!instance) return;
-    const currentIdx = INSTANCE_COLORS.indexOf(instance.color);
-    const nextColor = INSTANCE_COLORS[(currentIdx + 1) % INSTANCE_COLORS.length];
-    useInstanceStore.getState().setColor(contextMenu.tabId, nextColor);
+    setColorFor({ id: contextMenu.tabId, tab: tabsRef.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(contextMenu.tabId)}"]`) ?? null });
   }, [contextMenu]);
 
   const handleCloseTab = useCallback(async () => {
@@ -320,9 +193,9 @@ export function TabBar() {
     <div className="tab-bar">
       <DndContext
         sensors={sensors}
-        collisionDetection={crossGroupCollision}
+        collisionDetection={tabCollision}
         onDragStart={handleDragStart}
-        onDragOver={handleDragOver}
+        onDragMove={handleDragMove}
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
       >
@@ -331,7 +204,7 @@ export function TabBar() {
 
         <SortableContext
           items={tabOrder}
-          strategy={horizontalListSortingStrategy}
+          strategy={() => null}
         >
           <div className="tab-bar-tabs" ref={tabsRef} data-window-tabstrip="main">
             {tabOrder.map((id) => (
@@ -339,12 +212,12 @@ export function TabBar() {
                 key={id}
                 id={id}
                 onContextMenu={handleContextMenu}
-                isDragActive={activeDragId !== null}
-                dragSourceId={activeDragId}
+                isDropTarget={drop?.place === 'into' && drop.id === id}
               />
             ))}
           </div>
         </SortableContext>
+        <TabDropMarker drop={drop} />
         <DragOverlay dropAnimation={null}>
           {activeDragId ? (
             <div className="tab-item tab-item-active" style={{ opacity: 0.8, cursor: 'default' }}>
@@ -409,6 +282,19 @@ export function TabBar() {
           onStartFresh={handleStartFresh}
           onClose={handleCloseTab}
           onDismiss={() => setContextMenu(null)}
+        />
+      )}
+
+      {colorFor && (
+        <ColorPickerPopover
+          isOpen
+          onClose={() => setColorFor(null)}
+          currentColor={useGroupStore.getState().groups.get(colorFor.id)?.color
+            ?? useInstanceStore.getState().getInstance(colorFor.id)?.color ?? ''}
+          onColorChange={color => useGroupStore.getState().groups.has(colorFor.id)
+            ? useGroupStore.getState().setGroupColor(colorFor.id, color)
+            : useInstanceStore.getState().setColor(colorFor.id, color)}
+          anchorEl={colorFor.tab}
         />
       )}
 

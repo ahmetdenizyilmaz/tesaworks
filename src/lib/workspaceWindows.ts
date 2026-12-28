@@ -148,7 +148,7 @@ export function movePanelToWindow(panelId: string, target: DetachedWorkspace | n
       if (group?.childIds.includes(panelId)) {
         const childIds = group.childIds.filter(id => id !== panelId);
         childIds.splice(placement.index, 0, panelId);
-        useGroupStore.setState(s => ({ groups: new Map(s.groups).set(groupId, { ...group, childIds, layoutConfig: null, panelRects: new Map() }) }));
+        useGroupStore.setState(s => ({ groups: new Map(s.groups).set(groupId, { ...group, childIds }) }));
       }
     }
   }

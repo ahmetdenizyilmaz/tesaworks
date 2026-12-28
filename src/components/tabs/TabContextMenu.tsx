@@ -92,7 +92,7 @@ function MoveToSubmenu({ tabId, onDismiss }: { tabId: string; onDismiss: () => v
             disabled={isCurrent}
           >
             {item.id !== null && (
-              <Folder size={12} style={{ flexShrink: 0, color: 'var(--accent)' }} />
+              <Folder size={12} style={{ flexShrink: 0, color: useGroupStore.getState().groups.get(item.id)?.color ?? 'var(--accent)' }} />
             )}
             <span>{item.name}</span>
             {isCurrent && (
@@ -127,6 +127,8 @@ export function TabContextMenu({
   const forkable = useInstanceStore((s) => s.instances.has(tabId));
   // Session actions only make sense on panels that host a Claude session
   const claudePanel = isClaudePanel(tabId);
+  // Widgets and small tools have no color of their own.
+  const hasColor = groups.has(tabId) || forkable;
 
   // Determine if "Move to..." should be shown
   // Show when: groups exist OR panel is inside a group
@@ -168,11 +170,11 @@ export function TabContextMenu({
       >
         Rename
       </button>}
-      {!isRemoteGroup && <button
+      {!isRemoteGroup && hasColor && <button
         className="context-menu-item"
         onClick={() => { onChangeColor(); onDismiss(); }}
       >
-        Change Color
+        Change Color…
       </button>}
 
       {/* Move to... with submenu */}

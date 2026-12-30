@@ -76,7 +76,17 @@ pub fn definitions(app: &AppHandle) -> Vec<Value> {
     if let Ok(tags) = crate::board::live_tags(app) {
         definitions.extend(crate::board::tools(&tags));
     }
+    definitions.extend(crate::computer::desk::definitions(app));
     definitions
+}
+
+/// Computer control answers with MCP content, because it also returns pictures.
+pub async fn computer(app: &AppHandle, caller_id: &str, name: &str, args: Value) -> Result<Vec<Value>, String> {
+    let local = app.state::<PanelBus>().with_registry(|r| r.get(caller_id).is_some_and(|p| {
+        p.remote_device_id.is_none() && matches!(p.kind.as_str(), "terminal" | "chat")
+    }));
+    if !local { return Err("Computer control needs an open agent panel on this computer.".into()); }
+    crate::computer::desk::call(app, caller_id, name, args).await
 }
 
 pub async fn call(

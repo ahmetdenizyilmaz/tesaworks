@@ -1,5 +1,7 @@
 //! The release build can replace its own executable for the next launch.
-//! No installer, child process, window close or application restart is involved.
+//! Installing never closes anything. Only `restart_when_closed`, sent when the
+//! user presses a restart button, makes the app open itself again after a
+//! normal close.
 use reqwest::{Client, Response, StatusCode};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -7,6 +9,7 @@ use std::{
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, SystemTime},
 };
 use tokio::sync::Mutex;
@@ -34,6 +37,7 @@ fn stamp(path: &Path) -> Option<FileStamp> {
 pub struct AppUpdate {
     installed: Option<FileStamp>,
     ready: Mutex<Option<String>>,
+    restart: AtomicBool,
 }
 
 impl Default for AppUpdate {
@@ -41,8 +45,66 @@ impl Default for AppUpdate {
         Self {
             installed: std::env::current_exe().ok().and_then(|path| stamp(&path)),
             ready: Mutex::new(None),
+            restart: AtomicBool::new(false),
         }
     }
+}
+
+const PREVIOUS_PROCESS: &str = "TESAWORKS_PREVIOUS_PROCESS";
+
+/// The page saves the workspace and closes its window as usual. The new process
+/// starts at the very end, after every agent of this one has stopped.
+#[tauri::command]
+pub fn restart_when_closed(state: tauri::State<'_, AppUpdate>) {
+    state.restart.store(true, Ordering::Release);
+}
+
+/// Last step of a normal exit. The launch folder of `cgui <folder>` is left
+/// out: that panel is part of the saved workspace by now.
+pub fn reopen_if_asked(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if !app.state::<AppUpdate>().restart.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let opened = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .env(PREVIOUS_PROCESS, std::process::id().to_string())
+            .spawn()
+    });
+    if let Err(error) = opened {
+        eprintln!("[update] could not reopen TesaWorks: {error}");
+    }
+}
+
+/// First step of a start. The previous process still holds the database, the
+/// LAN port and the browser profile for a moment while it exits.
+pub fn wait_for_previous_process() {
+    let previous = std::env::var(PREVIOUS_PROCESS).ok().and_then(|id| id.parse::<u32>().ok());
+    // Agents started from here must not inherit it.
+    std::env::remove_var(PREVIOUS_PROCESS);
+    if let Some(id) = previous {
+        wait_for_exit(id, Duration::from_secs(15));
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_exit(id: u32, limit: Duration) {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+    unsafe {
+        // An error means it is gone already.
+        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, id) {
+            WaitForSingleObject(process, limit.as_millis() as u32);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_for_exit(_: u32, _: Duration) {
+    std::thread::sleep(Duration::from_secs(1));
 }
 
 #[tauri::command]

@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>Computer control validation</title></head>
+  <body>
+    <main id="root" style="height: 95vh; display: flex; flex-direction: column"></main>
+    <script type="module">
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { invoke } from '@tauri-apps/api/core';
+      import { ComputerControlDialog } from '/src/components/computer/ComputerControlDialog.tsx';
+      import { ComputerControlBadge } from '/src/components/computer/ComputerControlBadge.tsx';
+      import { ComputerSettings } from '/src/components/settings/ComputerSettings.tsx';
+      import '/src/styles/global.css';
+      import '/src/components/statusbar/statusbar.css';
+      window.fixture = { invoke };
+      const el = React.createElement;
+      createRoot(document.querySelector('#root')).render(el(React.Fragment, null,
+        el('section', { style: { flex: 1, padding: 24 } }, el(ComputerSettings)),
+        el('div', { className: 'status-bar' }, el('div', { className: 'status-bar-left' }, el(ComputerControlBadge))),
+        el(ComputerControlDialog)));
+    </script>
+  </body>
+</html>

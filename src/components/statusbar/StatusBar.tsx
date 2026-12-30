@@ -3,6 +3,7 @@ import { ArrowUpCircle } from 'lucide-react';
 import { SystemResources } from './SystemResources';
 import { UsageSummary } from './UsageSummary';
 import { ServersButton } from '../processes/ServersButton';
+import { ComputerControlBadge } from '../computer/ComputerControlBadge';
 import { BUILD_LABEL, buildDateLabel } from '../../lib/buildInfo';
 import { UPDATE_INTERVAL_MS, useMainUpdates, updateMessage } from '../../lib/mainUpdates';
 import './statusbar.css';
@@ -38,6 +39,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onNewInstance, onUsageClic
         )}
         <SystemResources />
         <ServersButton />
+        <ComputerControlBadge />
       </div>
       <div className="status-bar-right">
         <UsageSummary onUsageClick={onUsageClick} />

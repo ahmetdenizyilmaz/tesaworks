@@ -128,6 +128,15 @@ export function GeneralSettings() {
 
       <div className="form-group">
         <label className="form-checkbox-label">
+          <input type="checkbox" checked={settings.gpuTerminals}
+            onChange={e => updateSettings({ gpuTerminals: e.target.checked })} />
+          Draw terminals with the GPU
+        </label>
+        <div className="form-hint">Smoother scrolling and lower CPU use when agents print a lot. Turn it off if terminal text looks wrong. Applies immediately without restarting agents.</div>
+      </div>
+
+      <div className="form-group">
+        <label className="form-checkbox-label">
           <input type="checkbox" checked={settings.autoUpdateClis}
             onChange={e => updateSettings({ autoUpdateClis: e.target.checked })} />
           Update installed agent CLIs on startup

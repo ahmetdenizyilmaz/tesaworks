@@ -229,6 +229,13 @@ async fn handle(
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            if name.starts_with("computer_") {
+                let (content, is_error) = match tools::computer(&app, &panel_id, name, args).await {
+                    Ok(content) => (content, false),
+                    Err(e) => (vec![json!({"type":"text","text":e})], true),
+                };
+                return Ok(json_response(rpc_ok(id, json!({"content":content,"isError":is_error}))));
+            }
             let result = tools::call(&app, &panel_id, name, args).await;
             let (payload, is_error) = match result {
                 Ok(v) => (v, false),

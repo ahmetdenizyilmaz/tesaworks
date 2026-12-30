@@ -58,6 +58,7 @@ export default defineConfig({
             '@xterm/addon-search',
             '@xterm/addon-serialize',
             '@xterm/addon-web-links',
+            '@xterm/addon-webgl',
           ],
         },
       },

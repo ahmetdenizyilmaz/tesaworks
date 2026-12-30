@@ -1,0 +1,753 @@
+//! Computer control for agent panels, over the MCP link every panel already has.
+//!
+//! One panel at a time: a panel asks with `computer_start`, the person at the
+//! computer approves it, and only then is the desktop engine started. It is
+//! stopped again when the panel finishes, closes or goes quiet, so nothing is
+//! kept in memory between uses.
+use super::engine::{locate, Engine};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::{Notify, OnceCell};
+
+const CHANGED: &str = "computer-control-changed";
+const IDLE: Duration = Duration::from_secs(5 * 60);
+/// Codex gives up on a tool call after 60 seconds, so answer before that.
+const APPROVAL_WAIT: Duration = Duration::from_secs(45);
+const REQUEST_LIFETIME: Duration = Duration::from_secs(10 * 60);
+
+pub const TOOLS: [&str; 13] = [
+    "computer_start", "computer_stop", "computer_windows", "computer_controls", "computer_click", "computer_type",
+    "computer_key", "computer_steps", "computer_point", "computer_focus", "computer_open", "computer_screenshot", "computer_read_text",
+];
+
+/// Time for a program to redraw before its window is read again.
+const SETTLE: Duration = Duration::from_millis(150);
+
+const GUIDE: &str = "You control this Windows computer now. It is the user's real desktop.\n\
+1. computer_controls(window=...) lists a window's controls by name, with what fields and tables hold and which boxes are on. Exact and fast; use it before a screenshot. filter=\"a|b\" keeps names or table values containing a or b. \
+It shows only what the program has in view: before you count, add up or conclude that something is missing, use all=true, which scrolls through the whole list or page.\n\
+2. computer_steps does several actions in one call. Send everything you already know at once, for example a whole form: \
+[{\"do\":\"set\",\"name\":\"City\",\"value\":\"Ankara\"},{\"do\":\"set\",\"name\":\"Express\",\"value\":\"on\"},{\"do\":\"click\",\"name\":\"Save\"}].\n\
+3. \"set\" fills a field, picks a dropdown or list entry, ticks a box (on/off), moves a slider or enters a date, and checks the result. Prefer it to click and type. \
+With \"find\":\"old part\" it changes only that part of a longer text and keeps the rest. \
+{\"do\":\"scroll\",\"until\":\"text\"} goes to a row of a long list, fast; \"a · b\" is the row holding both. Use it, not all=true, when you only need to reach one row. \"hover\" shows what appears only under the mouse. \
+{\"do\":\"drag\",\"name\":\"card\",\"to\":\"other card\",\"side\":\"below\"} drags one named thing onto, above or below another.\n\
+4. Never guess names. A name shared by a label and its field means the field. When it still repeats, pass near=<a control beside it> or index.\n\
+5. Every action's reply shows what changed in the window, or the dialog it opened. That is your check: do not look again with a screenshot unless something is missing from it. \
+Steps wait for their own target to appear, so add no waits between them.\n\
+6. For things without a name (drawings, games, icons) take computer_screenshot, then computer_point at positions in that picture: click, drag, hover. Do several clicks or drags in one call; the reply shows the result.\n\
+7. A reply starting with STOP means the user took the computer back: stop at once and tell them what is done and what is left.\n\
+8. Ask the user before anything that sends, buys, deletes or submits.\n\
+9. Close a popup inside a web page with the escape key, not with a control called Close. When the action you are about to send completes the job, give it finish=true: it returns the computer to the user as soon as the action has worked, and its reply still shows the result. Otherwise call computer_stop when done.";
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    enabled: bool,
+    folder: String,
+}
+
+struct Holder {
+    id: u64,
+    panel: String,
+    name: String,
+    purpose: String,
+    used: Instant,
+    active: usize,
+    engine: Arc<OnceCell<Engine>>,
+}
+
+struct Request {
+    id: u64,
+    panel: String,
+    name: String,
+    purpose: String,
+    asked: Instant,
+}
+
+#[derive(Default)]
+struct State {
+    settings: Settings,
+    holder: Option<Holder>,
+    request: Option<Request>,
+    next: u64,
+}
+
+pub struct Desk {
+    state: Mutex<State>,
+    changed: Notify,
+    file: PathBuf,
+}
+
+/// Where a call may continue: the holder's engine, marked as in use.
+struct Turn<'a> {
+    desk: &'a Desk,
+    id: u64,
+    name: String,
+    engine: Arc<OnceCell<Engine>>,
+}
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        if let Some(holder) = self.desk.lock().holder.as_mut().filter(|h| h.id == self.id) {
+            holder.active -= 1;
+            holder.used = Instant::now();
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Ask {
+    Granted,
+    Waiting(u64),
+}
+
+impl Desk {
+    pub fn load(file: PathBuf) -> Self {
+        let mut settings: Settings = std::fs::read(&file).ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        if settings.folder.is_empty() {
+            settings.folder = dirs::home_dir().and_then(|home| find_folder(&home.join("Desktop")))
+                .map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        }
+        Self { state: Mutex::new(State { settings, ..Default::default() }), changed: Notify::new(), file }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn available(&self) -> bool {
+        let settings = self.lock().settings.clone();
+        settings.enabled && locate(Path::new(&settings.folder)).is_some()
+    }
+
+    fn ask(&self, panel: &str, name: &str, purpose: &str) -> Result<Ask, String> {
+        let mut state = self.lock();
+        if let Some(holder) = &state.holder {
+            if holder.panel == panel { return Ok(Ask::Granted); }
+            return Err(format!("The computer is in use by the panel \"{}\" ({}). Only one panel can control it at a time. \
+                Do not retry in a loop: tell the user, or continue with other work.", holder.name, holder.purpose));
+        }
+        if state.request.as_ref().is_some_and(|r| r.asked.elapsed() > REQUEST_LIFETIME) { state.request = None; }
+        if let Some(request) = &state.request {
+            if request.panel == panel { return Ok(Ask::Waiting(request.id)); }
+            return Err(format!("The panel \"{}\" is already waiting for permission to use the computer. Try again later.", request.name));
+        }
+        state.next += 1;
+        let id = state.next;
+        state.request = Some(Request { id, panel: panel.into(), name: name.into(), purpose: purpose.into(), asked: Instant::now() });
+        Ok(Ask::Waiting(id))
+    }
+
+    /// Returns the new holder's id when access was given.
+    fn answer(&self, request: u64, allow: bool) -> Result<Option<u64>, String> {
+        let mut state = self.lock();
+        if state.request.as_ref().map(|r| r.id) != Some(request) {
+            return Err("That request is no longer waiting.".into());
+        }
+        let request = state.request.take().unwrap();
+        let holder = allow.then(|| Holder {
+            id: request.id, panel: request.panel, name: request.name, purpose: request.purpose,
+            used: Instant::now(), active: 0, engine: Arc::default(),
+        });
+        let id = holder.as_ref().map(|h| h.id);
+        state.holder = holder;
+        drop(state);
+        self.changed.notify_waiters();
+        Ok(id)
+    }
+
+    /// `None` when nobody answered in time.
+    async fn decision(&self, panel: &str, request: u64, limit: Duration) -> Option<bool> {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            {
+                let state = self.lock();
+                if state.holder.as_ref().is_some_and(|h| h.panel == panel) { return Some(true); }
+                if state.request.as_ref().map(|r| r.id) != Some(request) { return Some(false); }
+            }
+            tokio::time::timeout_at(deadline, changed).await.ok()?;
+        }
+    }
+
+    fn turn(&self, panel: &str) -> Result<Turn<'_>, String> {
+        let mut state = self.lock();
+        match state.holder.as_mut() {
+            Some(holder) if holder.panel == panel => {
+                holder.active += 1;
+                Ok(Turn { desk: self, id: holder.id, name: holder.name.clone(), engine: holder.engine.clone() })
+            }
+            Some(holder) => Err(format!("The computer is in use by the panel \"{}\".", holder.name)),
+            None => Err("This panel does not control the computer. Call computer_start first; the user has to allow it. \
+                If you were in control before, it ended because the user stopped it or because of 5 minutes without use.".into()),
+        }
+    }
+
+    fn holds(&self, id: u64) -> bool {
+        self.lock().holder.as_ref().is_some_and(|h| h.id == id)
+    }
+
+    /// Take control away. Matches on the holder, so a late call cannot end the next panel's turn.
+    async fn release(&self, matches: impl Fn(&str, u64) -> bool) -> bool {
+        let holder = {
+            let mut state = self.lock();
+            if !state.holder.as_ref().is_some_and(|h| matches(&h.panel, h.id)) { return false; }
+            state.holder.take().unwrap()
+        };
+        self.changed.notify_waiters();
+        if let Some(engine) = holder.engine.get() { engine.stop().await; }
+        true
+    }
+
+    async fn use_engine(&self, panel: &str, tool: &str, arguments: Value) -> Result<Vec<Value>, String> {
+        let turn = self.turn(panel)?;
+        let folder = self.lock().settings.folder.clone();
+        let started = turn.engine.get_or_try_init(|| async {
+            Engine::start(Path::new(&folder), &format!("TesaWorks: {}", turn.name)).await
+        }).await;
+        let engine = match started {
+            Ok(engine) => engine,
+            Err(error) => {
+                self.release(|_, id| id == turn.id).await;
+                return Err(error);
+            }
+        };
+        // Stopped while the engine was still starting: release() could not see it.
+        if !self.holds(turn.id) {
+            engine.stop().await;
+            return Err("STOP: the user took the computer back. Do not continue.".into());
+        }
+        let result = engine.call(tool, arguments).await;
+        if !self.holds(turn.id) {
+            return Err("STOP: the user took the computer back. Do not continue; tell them what is done and what is left.".into());
+        }
+        if result.as_ref().is_ok_and(|content| user_aborted(content)) {
+            self.release(|_, id| id == turn.id).await;
+        }
+        result
+    }
+
+    /// True once this holder is gone, by going quiet or otherwise.
+    async fn expire(&self, id: u64, idle: Duration) -> bool {
+        let quiet = match &self.lock().holder {
+            Some(h) if h.id == id => h.active == 0 && h.used.elapsed() >= idle,
+            _ => return true,
+        };
+        quiet && self.release(|_, holder| holder == id).await
+    }
+
+    /// Closed panels lose control and their unanswered request.
+    async fn keep(&self, open: &[String]) -> bool {
+        let dropped = {
+            let mut state = self.lock();
+            let gone = state.request.as_ref().is_some_and(|r| !open.contains(&r.panel));
+            if gone { state.request = None; }
+            gone
+        };
+        if dropped { self.changed.notify_waiters(); }
+        self.release(|panel, _| !open.iter().any(|p| p == panel)).await || dropped
+    }
+
+    fn status(&self) -> Value {
+        let state = self.lock();
+        json!({
+            "enabled": state.settings.enabled,
+            "folder": state.settings.folder,
+            "found": locate(Path::new(&state.settings.folder)).is_some(),
+            "holder": state.holder.as_ref().map(|h| json!({"panel":h.panel,"name":h.name,"purpose":h.purpose})),
+            "request": state.request.as_ref().map(|r| json!({"id":r.id,"panel":r.panel,"name":r.name,"purpose":r.purpose})),
+        })
+    }
+
+    pub fn shutdown(&self) {
+        if let Some(engine) = self.lock().holder.take().as_ref().and_then(|h| h.engine.get()) { engine.kill(); }
+    }
+}
+
+/// `<Desktop>/desktop controller`, or one folder deeper.
+fn find_folder(desktop: &Path) -> Option<PathBuf> {
+    let inside = std::fs::read_dir(desktop).ok()?.flatten().map(|e| e.path());
+    std::iter::once(desktop.to_path_buf()).chain(inside).map(|p| p.join("desktop controller")).find(|p| locate(p).is_some())
+}
+
+/// Esc+Esc ends control for good: continuing needs a new approval.
+fn starts(content: &[Value], with: &str) -> bool {
+    content.first().and_then(|c| c["text"].as_str()).is_some_and(|t| t.starts_with(with))
+}
+fn stopped(content: &[Value]) -> bool { starts(content, "STOP") }
+/// The action closed the window or changed its title.
+fn no_window(content: &[Value]) -> bool { starts(content, "No window matching") }
+
+fn user_aborted(content: &[Value]) -> bool {
+    content.iter().filter_map(|b| b["text"].as_str())
+        .any(|t| (t.starts_with("STOP:") || t.starts_with("DENIED")) && t.contains("ESC+ESC"))
+}
+
+fn text(args: &Value, key: &str) -> String {
+    args[key].as_str().unwrap_or("").trim().to_owned()
+}
+fn required(args: &Value, key: &str) -> Result<String, String> {
+    Some(text(args, key)).filter(|v| !v.is_empty()).ok_or_else(|| format!("`{key}` is required"))
+}
+/// Some models send numbers and flags as text.
+fn number(args: &Value, key: &str) -> i64 {
+    args[key].as_i64().or_else(|| args[key].as_f64().map(|n| n as i64)).or_else(|| args[key].as_str()?.trim().parse().ok()).unwrap_or(0)
+}
+fn flag(args: &Value, key: &str) -> bool {
+    args[key].as_bool().unwrap_or_else(|| args[key].as_str().is_some_and(|v| v.eq_ignore_ascii_case("true")))
+}
+
+/// Our small, forgiving tools onto the engine's, which require every field.
+fn translate(tool: &str, args: &Value) -> Result<(&'static str, Value), String> {
+    let batch = |window: &str, steps: Value| ("do_steps", json!({"steps":steps.to_string(),"window":window,"stop_on_error":true}));
+    Ok(match tool {
+        "computer_windows" => ("list_windows", json!({})),
+        "computer_controls" => ("find_controls", json!({"window":text(args,"window"),"only_named":true,"filter":text(args,"filter"),"all":flag(args,"all")})),
+        "computer_click" => ("click", json!({
+            "name":required(args,"name")?,"window":required(args,"window")?,"control_type":text(args,"control_type"),
+            "by_label":false,"index":number(args,"index"),"near":text(args,"near"),
+        })),
+        // Focus and typing in one engine call: nothing can take the focus in between.
+        "computer_type" => {
+            let window = required(args, "window")?;
+            let typed = args["text"].as_str().filter(|t| !t.is_empty()).ok_or("`text` is required")?;
+            let field = text(args, "name");
+            if !field.is_empty() {
+                let value = typed.trim_end_matches(['\n', '\r']);
+                return Ok(batch(&window, json!([{"do":"set","name":field,"value":value,"enter":value.len() < typed.len()}])));
+            }
+            batch(&window, json!([{"do":"focus","title":window},{"do":"type","text":typed}]))
+        }
+        "computer_key" => {
+            let (keys, times, window) = (required(args, "keys")?, number(args, "times").clamp(1, 200), text(args, "window"));
+            if window.is_empty() { ("press_key", json!({"keys":keys,"times":times})) }
+            else { batch(&window, json!([{"do":"focus","title":window},{"do":"key","keys":keys,"times":times}])) }
+        }
+        "computer_steps" => {
+            let steps = match &args["steps"] {
+                Value::String(raw) => serde_json::from_str(raw).map_err(|_| "`steps` must be a list of steps")?,
+                other => other.clone(),
+            };
+            if !steps.as_array().is_some_and(|s| !s.is_empty()) { return Err("`steps` must be a list of steps".into()); }
+            batch(&text(args, "window"), steps)
+        }
+        "computer_point" => {
+            let window = required(args, "window")?;
+            let given = match &args["points"] {
+                Value::String(raw) => serde_json::from_str(raw).unwrap_or(Value::Null),
+                other => other.clone(),
+            };
+            // Several drags, each from its first point to its last.
+            let drags = serde_json::from_value::<Vec<Vec<[f64; 2]>>>(given.clone()).ok()
+                .filter(|d| text(args, "action") == "drag" && !d.is_empty() && d.iter().all(|stroke| stroke.len() >= 2));
+            if let Some(drags) = drags {
+                return Ok(("mouse_path", json!({"window":window,"points":json!(drags).to_string(),"action":"drag","button":"left",
+                    "frame_w":0,"frame_h":0,"strokes_from":"","layer":"","target":""})));
+            }
+            let mut points: Vec<[f64; 2]> = serde_json::from_value(given).map_err(|_| "`points` must look like [[x,y]] or, for drag, [[x,y],[x,y]]")?;
+            let (action, button) = match text(args, "action").as_str() {
+                "drag" => ("drag", "left"),
+                "hover" => ("move", "left"),
+                "right_click" => ("click", "right"),
+                "" | "click" | "double_click" => ("click", "left"),
+                other => return Err(format!("unknown action: {other}")),
+            };
+            let one = matches!(text(args, "action").as_str(), "hover" | "double_click");
+            if points.is_empty() || (action == "drag" && points.len() < 2) || (one && points.len() != 1) {
+                return Err("click needs one or more points, hover and double_click exactly one, drag at least two".into());
+            }
+            if text(args, "action") == "double_click" { points.push(points[0]); }
+            ("mouse_path", json!({"window":window,"points":json!(points).to_string(),"action":action,"button":button,
+                "frame_w":0,"frame_h":0,"strokes_from":"","layer":"","target":""}))
+        }
+        "computer_focus" => ("focus_window", json!({"title":required(args,"window")?,"maximize":flag(args,"maximize")})),
+        "computer_open" => ("open_app", json!({"name":required(args,"app")?})),
+        "computer_screenshot" => ("screenshot", json!({"window":text(args,"window")})),
+        "computer_read_text" => ("read_labels", json!({"window":required(args,"window")?})),
+        other => return Err(format!("unknown tool: {other}")),
+    })
+}
+
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({"name":name,"description":description,"inputSchema":{
+        "type":"object","properties":properties,"required":required,"additionalProperties":false}})
+}
+
+/// How the window looks after an action. Sent with the action's own reply, it
+/// saves the agent one whole model turn per action.
+fn after(name: &str, args: &Value) -> Option<(&'static str, Value)> {
+    let window = text(args, "window");
+    if window.is_empty() { return None; }
+    match name {
+        "computer_point" | "computer_click" | "computer_type" | "computer_key" | "computer_steps" =>
+            Some(("find_controls", json!({"window":window,"only_named":true,"filter":"","follow":true,"changes_only":name == "computer_point"}))),
+        _ => None,
+    }
+}
+
+/// Nothing with a name changed, so what a pointer action did can only be seen.
+fn needs_picture(view: &[Value]) -> bool {
+    starts(view, "UNKNOWN") || view.first().and_then(|c| c["text"].as_str()).is_some_and(|t| t.ends_with("controls are as they were."))
+}
+
+/// All of it worked, so an action that was to be the last one was.
+fn worked(name: &str, content: &[Value]) -> bool {
+    // An action that opened a question, or that the program seems to have
+    // ignored, was not the last one after all.
+    if content.iter().filter_map(|c| c["text"].as_str()).any(|t| t.starts_with("A window opened") || t.contains("NOTHING visibly changed")) { return false; }
+    let said = content.first().and_then(|c| c["text"].as_str()).unwrap_or("");
+    match name {
+        "computer_point" => ["Clicked.", "Dragged.", "The mouse is there."].iter().any(|ok| said.starts_with(ok)),
+        "computer_click" => said.starts_with("Clicked "),
+        "computer_key" if said.starts_with("Pressed ") => true,
+        _ => said.split_once(" steps in ").and_then(|(n, _)| n.split_once('/')).is_some_and(|(done, all)| done == all),
+    }
+}
+
+pub fn definitions(app: &AppHandle) -> Vec<Value> {
+    if app.try_state::<Desk>().is_some_and(|d| d.available()) { tool_list() } else { vec![] }
+}
+
+fn tool_list() -> Vec<Value> {
+    let window = json!({"type":"string","description":"Part of the window's title, from computer_windows."});
+    let finish = json!({"type":"boolean","description":"true on the last action of the job: gives the computer back once it worked."});
+    vec![
+        tool("computer_start", "Ask to control this Windows computer: see windows, click, type and take screenshots in desktop apps and the user's own browser. \
+            The user must approve, and only one panel can have control. Call this before any other computer_ tool, only when the task needs the desktop.",
+            json!({"purpose":{"type":"string","description":"One short sentence the user reads before allowing it: what you will do and in which app."},
+                "window":{"type":"string","description":"Part of the title of the window you will work in, if you know it: its controls and a picture come with the reply. Otherwise you get the list of open windows."}}), &["purpose"]),
+        tool("computer_stop", "Give the computer back. Call this when you finish, unless your last action had finish=true.", json!({}), &[]),
+        tool("computer_windows", "List the open windows.", json!({}), &[]),
+        tool("computer_controls", "List the buttons, fields, links and other controls of a window by name, including web pages in Chrome and Edge. Use it to find what to click and to check results.",
+            json!({"window":window,"filter":{"type":"string","description":"Only names or table values containing this text; a|b for either. Use it on busy pages."},
+                "all":{"type":"boolean","description":"Read every row of a list, table or web page by scrolling through it. Always before counting, adding up or concluding that something is not there."}}), &["window"]),
+        tool("computer_click", "Click a control by its exact name from computer_controls.",
+            json!({"window":window,"name":{"type":"string"},"near":{"type":"string","description":"When the name repeats: the name of a control beside the right one."},
+                "index":{"type":"integer","description":"When the name repeats: which one, as numbered [k/N]."},
+                "control_type":{"type":"string","description":"For example ButtonControl or EditControl."},"finish":finish}), &["window","name"]),
+        tool("computer_type", "Put text into the field called name, replacing what it holds. Without name: type into the focused field. Any language works; a newline at the end presses Enter.",
+            json!({"window":window,"name":{"type":"string","description":"The field's name from computer_controls."},"text":{"type":"string"},"finish":finish}), &["window","text"]),
+        tool("computer_key", "Press a key or shortcut such as enter, escape, tab, ctrl+s or alt+f4. Give window unless the shortcut is system-wide.",
+            json!({"window":window,"keys":{"type":"string"},"times":{"type":"integer"},"finish":finish}), &["keys"]),
+        tool("computer_steps", "Do several known actions in one call, in order. Stops at the first failure and shows the controls on screen.",
+            json!({"window":window,"finish":finish,"steps":{"type":"array","items":{"type":"object","properties":{
+                "do":{"type":"string","enum":["set","click","double_click","right_click","hover","drag","scroll","type","key","focus","wait","wait_for"]},
+                "name":{"type":"string","description":"The control. Optional for scroll."},
+                "value":{"type":"string","description":"For set: the text, the dropdown or list entry, on or off, a number, or a date as the box shows it."},
+                "find":{"type":"string","description":"For set: change only this part of the field's text to value; the rest stays as it is."},
+                "until":{"type":"string","description":"For scroll: keep going until this text is in view; \"a · b\" for a row holding both."},
+                "to":{"type":"string","description":"For drag: the name of what to drop it on."},"side":{"type":"string","enum":["above","below"],"description":"For drag: at the upper or lower edge of it."},"near":{"type":"string"},"index":{"type":"integer"},
+                "text":{"type":"string","description":"For type: goes to the focused field."},"keys":{"type":"string","description":"For key."},
+                "title":{"type":"string","description":"Window title, for focus."},"seconds":{"type":"number","description":"For wait."},
+                "direction":{"type":"string","enum":["up","down","left","right"]},"amount":{"type":"integer"},
+                "expect":{"type":"string","description":"A control name that must appear after this step."},
+                "gone":{"type":"string","description":"A control name that must disappear."},
+                "optional":{"type":"boolean"}},"required":["do"]}}}), &["steps"]),
+        tool("computer_point", "Click, drag or hover at a position, for things without a name: drawings, games, icons, charts. First take computer_screenshot of the same window; coordinates are pixels in that picture.",
+            json!({"window":window,"action":{"type":"string","enum":["click","double_click","right_click","drag","hover"]},
+                "points":{"type":"array","items":{"type":"array"},"description":"[[x,y]] to click or hover; [[x,y],[x,y]] to click several one after another, or to drag from the first to the last. Several drags at once: [[[x,y],[x,y]],[[x,y],[x,y]]]."},"finish":finish}), &["window","action","points"]),
+        tool("computer_focus", "Bring a window to the front. Use maximize before working in a browser.",
+            json!({"window":window,"maximize":{"type":"boolean"}}), &["window"]),
+        tool("computer_open", "Open an installed app by short name, such as chrome, notepad or excel.", json!({"app":{"type":"string"}}), &["app"]),
+        tool("computer_screenshot", "Take a picture of a window, or of the main screen without one. Use it to check how something looks, not to find names.",
+            json!({"window":window}), &[]),
+        tool("computer_read_text", "Read text drawn inside controls that have no name, when computer_controls misses something.",
+            json!({"window":window}), &["window"]),
+    ]
+}
+
+fn say(message: impl Into<String>) -> Vec<Value> {
+    vec![json!({"type":"text","text":message.into()})]
+}
+
+fn announce(app: &AppHandle) {
+    let _ = app.emit(CHANGED, app.state::<Desk>().status());
+}
+
+pub async fn call(app: &AppHandle, panel: &str, name: &str, args: Value) -> Result<Vec<Value>, String> {
+    let desk = app.state::<Desk>();
+    if name == "computer_stop" {
+        let held = desk.release(|holder, _| holder == panel).await;
+        if held { announce(app); }
+        return Ok(say(if held { "The user has the computer back." } else { "This panel was not in control." }));
+    }
+    if !desk.available() {
+        return Err("Computer control is switched off in TesaWorks (Settings → Computer).".into());
+    }
+    let result = if name == "computer_start" {
+        start(app, &desk, panel, &args).await
+    } else {
+        let (tool, arguments) = translate(name, &args)?;
+        let mut result = desk.use_engine(panel, tool, arguments).await;
+        if let (Ok(content), Some((look, window))) = (&mut result, after(name, &args)) {
+            if !user_aborted(content) && !stopped(content) {
+                tokio::time::sleep(SETTLE).await;
+                // The action is done either way: a failed look must not read as a failed action.
+                if let Ok(view) = desk.use_engine(panel, look, window).await {
+                    if name == "computer_point" && needs_picture(&view) {
+                        if let Ok(picture) = desk.use_engine(panel, "screenshot", json!({"window":text(&args, "window")})).await { content.extend(picture); }
+                    } else if !stopped(&view) && !no_window(&view) { content.extend(view); }
+                }
+            }
+        }
+        if let Ok(content) = &mut result {
+            if flag(&args, "finish") && !stopped(content) && !user_aborted(content) {
+                if worked(name, content) {
+                    desk.release(|holder, _| holder == panel).await;
+                    content.extend(say("The user has the computer back. If the result above is wrong, call computer_start again."));
+                } else {
+                    content.extend(say("Not everything worked, so you still have the computer."));
+                }
+            }
+        }
+        result
+    };
+    // Starting, failing or Esc+Esc can all have changed who is in control.
+    announce(app);
+    result
+}
+
+async fn start(app: &AppHandle, desk: &Desk, panel: &str, args: &Value) -> Result<Vec<Value>, String> {
+    let purpose: String = required(args, "purpose")?.chars().take(300).collect();
+    let name = app.state::<crate::panelbus::PanelBus>().with_registry(|r| r.get(panel).map(|p| p.name.clone()))
+        .unwrap_or_else(|| "Agent".into());
+    if let Ask::Waiting(request) = desk.ask(panel, &name, &purpose)? {
+        announce(app);
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        }
+        match desk.decision(panel, request, APPROVAL_WAIT).await {
+            Some(true) => {}
+            Some(false) => return Err("The user did not allow it. Do not ask again unless they tell you to; continue without the computer.".into()),
+            None => return Ok(say("Still waiting for the user to allow this in TesaWorks. Tell them, then call computer_start once more. Do not use other computer_ tools yet.")),
+        }
+    }
+    let mut content = desk.use_engine(panel, "take_control", json!({})).await?;
+    content.extend(say(GUIDE));
+    // What the agent would ask for next anyway.
+    let window = text(args, "window");
+    if !window.is_empty() && !stopped(&content) {
+        let view = desk.use_engine(panel, "find_controls", json!({"window":window,"only_named":true,"filter":""})).await?;
+        if !no_window(&view) {
+            content.extend(view);
+            if let Ok(picture) = desk.use_engine(panel, "screenshot", json!({"window":window,"if_needed":true})).await { content.extend(picture); }
+            return Ok(content);
+        }
+    }
+    if !stopped(&content) { content.extend(desk.use_engine(panel, "list_windows", json!({})).await?); }
+    Ok(content)
+}
+
+pub async fn panels_changed(app: &AppHandle, open: &[String]) {
+    if app.state::<Desk>().keep(open).await { announce(app); }
+}
+
+#[tauri::command]
+pub fn computer_control_status(desk: tauri::State<'_, Desk>) -> Value {
+    desk.status()
+}
+
+#[tauri::command]
+pub async fn computer_control_answer(request: u64, allow: bool, app: AppHandle) -> Result<(), String> {
+    let granted = app.state::<Desk>().answer(request, allow)?;
+    announce(&app);
+    if let Some(id) = granted {
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                if app.state::<Desk>().expire(id, IDLE).await { announce(&app); break; }
+            }
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn computer_control_stop(app: AppHandle) {
+    app.state::<Desk>().release(|_, _| true).await;
+    announce(&app);
+}
+
+#[tauri::command]
+pub async fn computer_control_configure(enabled: bool, folder: String, app: AppHandle) -> Result<(), String> {
+    let desk = app.state::<Desk>();
+    let settings = Settings { enabled, folder: folder.trim().into() };
+    if enabled && locate(Path::new(&settings.folder)).is_none() {
+        return Err("Choose the desktop controller folder: it contains agent\\mcp_bridge.py and .venv.".into());
+    }
+    if let Some(parent) = desk.file.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+    std::fs::write(&desk.file, serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("Could not save the setting: {e}"))?;
+    {
+        let mut state = desk.lock();
+        state.settings = settings;
+        if !enabled { state.request = None; }
+    }
+    desk.changed.notify_waiters();
+    if !enabled { desk.release(|_, _| true).await; }
+    announce(&app);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desk() -> Desk {
+        Desk { state: Mutex::default(), changed: Notify::new(), file: PathBuf::new() }
+    }
+    fn grant(desk: &Desk, panel: &str) -> u64 {
+        let Ask::Waiting(id) = desk.ask(panel, panel, "test").unwrap() else { panic!("already granted") };
+        desk.answer(id, true).unwrap().unwrap()
+    }
+    async fn mock(desk: &Desk) {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/mock-computer-engine.mjs");
+        let mut command = tokio::process::Command::new("node");
+        command.arg(script);
+        let engine = Engine::spawn(command, "TesaWorks: test").await.unwrap();
+        let cell = desk.lock().holder.as_ref().unwrap().engine.clone();
+        assert!(cell.set(engine).is_ok());
+    }
+    fn words(content: &[Value]) -> String {
+        content.iter().filter_map(|b| b["text"].as_str()).collect()
+    }
+
+    #[test]
+    fn only_one_panel_can_hold_or_ask() {
+        let desk = desk();
+        assert!(desk.turn("a").is_err(), "nothing works before approval");
+        let Ask::Waiting(id) = desk.ask("a", "Alpha", "fill a form").unwrap() else { panic!() };
+        assert_eq!(desk.ask("a", "Alpha", "again").unwrap(), Ask::Waiting(id), "asking twice is one request");
+        assert!(desk.ask("b", "Beta", "x").unwrap_err().contains("Alpha"));
+        assert!(desk.answer(id + 1, true).is_err());
+        desk.answer(id, true).unwrap();
+        assert_eq!(desk.ask("a", "Alpha", "x").unwrap(), Ask::Granted);
+        assert!(desk.ask("b", "Beta", "x").unwrap_err().contains("fill a form"));
+        assert!(desk.turn("a").is_ok() && desk.turn("b").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_waiting_panel_hears_yes_no_and_no_answer() {
+        let desk = Arc::new(desk());
+        for allow in [true, false] {
+            let Ask::Waiting(id) = desk.ask("a", "a", "x").unwrap() else { panic!() };
+            let waiter = tokio::spawn({ let desk = desk.clone(); async move { desk.decision("a", id, Duration::from_secs(5)).await } });
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            desk.answer(id, allow).unwrap();
+            assert_eq!(waiter.await.unwrap(), Some(allow));
+            desk.release(|_, _| true).await;
+        }
+        let Ask::Waiting(id) = desk.ask("a", "a", "x").unwrap() else { panic!() };
+        assert_eq!(desk.decision("a", id, Duration::from_millis(30)).await, None);
+        // The request stays, so a later click still counts.
+        assert!(desk.answer(id, true).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn control_ends_when_quiet_closed_or_released_and_never_for_the_next_panel() {
+        let desk = desk();
+        let first = grant(&desk, "a");
+        let turn = desk.turn("a").unwrap();
+        assert!(!desk.expire(first, Duration::ZERO).await, "a running call is not idle");
+        drop(turn);
+        assert!(!desk.expire(first, Duration::from_secs(60)).await);
+        assert!(desk.expire(first, Duration::ZERO).await);
+        grant(&desk, "b");
+        assert!(desk.expire(first, Duration::ZERO).await && desk.turn("b").is_ok(), "an old timer must not end the next turn");
+        assert!(!desk.keep(&["b".into()]).await);
+        assert!(desk.keep(&["c".into()]).await && desk.turn("b").is_err());
+        desk.ask("d", "d", "x").unwrap();
+        assert!(desk.keep(&[]).await && desk.lock().request.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_engine_answers_passes_pictures_on_and_exits_after_use() {
+        let desk = desk();
+        grant(&desk, "a");
+        mock(&desk).await;
+        let cell = desk.lock().holder.as_ref().unwrap().engine.clone();
+        let content = desk.use_engine("a", "screenshot", json!({"window":"Türkçe"})).await.unwrap();
+        assert_eq!(content[0]["type"], "image");
+        assert!(words(&content).contains("Türkçe"));
+        assert!(words(&desk.use_engine("a", "owner", json!({})).await.unwrap()).contains("TesaWorks: test sticky=1"));
+        assert!(desk.use_engine("b", "screenshot", json!({})).await.is_err());
+        assert!(desk.release(|_, _| true).await);
+        assert!(cell.get().unwrap().exited().await, "nothing may stay in memory");
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_a_running_action_and_esc_esc_ends_control() {
+        let desk = Arc::new(desk());
+        grant(&desk, "a");
+        mock(&desk).await;
+        let cell = desk.lock().holder.as_ref().unwrap().engine.clone();
+        let slow = tokio::spawn({ let desk = desk.clone(); async move { desk.use_engine("a", "hang", json!({})).await } });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let began = Instant::now();
+        assert!(desk.release(|_, _| true).await);
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert!(slow.await.unwrap().unwrap_err().starts_with("STOP:"));
+        assert!(cell.get().unwrap().exited().await);
+        grant(&desk, "a");
+        mock(&desk).await;
+        assert!(words(&desk.use_engine("a", "abort", json!({})).await.unwrap()).contains("ESC+ESC"));
+        assert!(desk.turn("a").is_err());
+    }
+
+    #[test]
+    fn tools_are_complete_and_forgiving() {
+        let names: Vec<String> = tool_list().iter().map(|t| t["name"].as_str().unwrap().into()).collect();
+        assert_eq!(names, TOOLS);
+        for name in &TOOLS[2..] {
+            let args = json!({"points":[[1,2]],"window":"Notepad","name":"Save","text":"ığüşöç\n","keys":"ctrl+s","app":"notepad","steps":[{"do":"wait"}]});
+            assert!(translate(name, &args).is_ok(), "{name}");
+        }
+        let (tool, args) = translate("computer_type", &json!({"window":"Not \"x\"","text":"ığ\n"})).unwrap();
+        assert_eq!(tool, "do_steps");
+        let steps: Value = serde_json::from_str(args["steps"].as_str().unwrap()).unwrap();
+        assert_eq!((&steps[0]["do"], &steps[0]["title"], &steps[1]["text"]), (&json!("focus"), &json!("Not \"x\""), &json!("ığ\n")));
+        assert!(translate("computer_type", &json!({"text":"lost"})).unwrap_err().contains("window"));
+        // Numbers as text and steps as a JSON string, which some models send.
+        assert_eq!(translate("computer_click", &json!({"window":"w","name":"n","index":"2"})).unwrap().1["index"], 2);
+        assert!(translate("computer_steps", &json!({"steps":"[{\"do\":\"wait\"}]"})).is_ok());
+        assert!(translate("computer_steps", &json!({"steps":[]})).is_err());
+        // Positions: one for a click, two for a drag, and never outside a named window.
+        let point = |action: &str, points: Value| translate("computer_point", &json!({"window":"w","action":action,"points":points}));
+        assert_eq!(point("double_click", json!([[5, 6]])).unwrap().1["points"], "[[5.0,6.0],[5.0,6.0]]");
+        assert_eq!(point("right_click", json!("[[5,6]]")).unwrap().1["button"], "right");
+        assert_eq!(point("drag", json!([[1, 2], [3, 4]])).unwrap().1["action"], "drag");
+        assert_eq!(point("hover", json!([[1, 2]])).unwrap().1["action"], "move");
+        assert!(point("hover", json!([[1, 2], [3, 4]])).is_err() && point("click", json!([])).is_err());
+        assert_eq!(point("click", json!([[1, 2], [3, 4]])).unwrap().1["points"], "[[1.0,2.0],[3.0,4.0]]", "several clicks in one call");
+        assert_eq!(point("drag", json!([[[1, 2], [3, 4]], [[5, 6], [7, 8]]])).unwrap().1["points"], "[[[1.0,2.0],[3.0,4.0]],[[5.0,6.0],[7.0,8.0]]]");
+        assert!(point("click", json!([[[1, 2], [3, 4]]])).is_err());
+        // A named field is set directly; a newline at the end is the Enter key.
+        let (_, args) = translate("computer_type", &json!({"window":"w","name":"Ara","text":"kulaklık\n"})).unwrap();
+        let steps: Value = serde_json::from_str(args["steps"].as_str().unwrap()).unwrap();
+        assert_eq!(steps, json!([{"do":"set","name":"Ara","value":"kulaklık","enter":true}]));
+        assert!(point("drag", json!([[1, 2]])).is_err() && point("click", json!([])).is_err() && point("click", json!([1, 2])).is_err());
+        assert!(translate("computer_point", &json!({"points":[[1,2]]})).is_err());
+        // What an action shows afterwards.
+        assert_eq!(after("computer_click", &json!({"window":"w"})).unwrap().0, "find_controls");
+        // Words first: they are exact and cost a tenth of a picture.
+        assert_eq!(after("computer_point", &json!({"window":"w"})).unwrap().1["changes_only"], true);
+        let said = |t: &str| vec![json!({"type":"text","text":t})];
+        assert!(needs_picture(&said("UNKNOWN what changed.")) && needs_picture(&said("W — its 9 controls are as they were.")));
+        assert!(!needs_picture(&said("W — changed since you last saw its controls")));
+        // finish=true only gives the computer back when everything worked.
+        assert!(worked("computer_steps", &said("3/3 steps in 0.4s\n  ok 1.")) && !worked("computer_steps", &said("2/3 steps in 0.4s")));
+        assert!(worked("computer_click", &said("Clicked 'Save' via uia")) && !worked("computer_click", &said("Could not click 'Save'")));
+        assert!(!worked("computer_click", &said("Clicked 'Save' via uia, but NOTHING visibly changed.")));
+        assert!(worked("computer_point", &said("Dragged.")) && !worked("computer_point", &said("Failed: x")));
+        let asks = [said("Clicked 'Delete' via uia"), said("A window opened in front of it: 'Sure?'.")].concat();
+        assert!(!worked("computer_click", &asks), "a question is waiting: the job is not over");
+        assert!(after("computer_key", &json!({"keys":"alt+tab"})).is_none() && after("computer_windows", &json!({})).is_none());
+    }
+}

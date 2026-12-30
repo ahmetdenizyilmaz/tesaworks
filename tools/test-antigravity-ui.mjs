@@ -6,6 +6,8 @@ import { mkdir } from 'node:fs/promises';
 expect.configure({ timeout: 15000 });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 920 } });
+// Reads the screen from xterm's DOM rows; test-terminal-gpu.mjs covers the GPU.
+await page.addInitScript(() => localStorage.setItem('tessera-settings', JSON.stringify({ version: 2, state: { settings: { gpuTerminals: false } } })));
 const errors = [];
 page.on('pageerror', e => { if (e.message !== 'WebSocket closed without opened.') errors.push(e.message); });
 await page.route('**/antigravity-ui-test', r => r.fulfill({ contentType: 'text/html', body: `<div id="root"></div><script type="module">import RefreshRuntime from '/@react-refresh'; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/tools/antigravity-ui-fixture.jsx"></script>` }));

@@ -123,7 +123,7 @@ export function useAutoSave() {
   useEffect(() => {
     if (!autoSave) return;
 
-    const timer = setInterval(saveNow, AUTOSAVE_INTERVAL);
+    const timer = setInterval(() => saveNow(), AUTOSAVE_INTERVAL);
     return () => clearInterval(timer);
   }, [autoSave]);
 }

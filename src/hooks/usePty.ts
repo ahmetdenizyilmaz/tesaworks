@@ -9,6 +9,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { useInstanceStore } from '../store/instanceStore';
 import { buildRoutingEnv } from '../lib/routingEnv';
 import { isPanelSuspended } from '../store/panelHibernationStore';
+import { rejoinTerminal } from '../lib/rejoin';
 import { noteTerminalInput } from '../lib/panelActivityClock';
 
 type PtyState = 'spawning' | 'running' | 'killing';
@@ -104,7 +105,7 @@ export function usePty(instanceId: string) {
     if (instance.config.agentProvider === 'opencode') {
       try {
         await ensureOpenCode(instanceId);
-        await invoke('opencode_terminal_spawn', { id: instanceId, cols, rows });
+        if (!await rejoinTerminal(instanceId, cols, rows)) await invoke('opencode_terminal_spawn', { id: instanceId, cols, rows });
         spawnedPtys.set(instanceId, 'running');
         useInstanceStore.getState().setStatus(instanceId, 'running');
       } catch (err) {
@@ -118,7 +119,7 @@ export function usePty(instanceId: string) {
       try {
         await ensureAntigravity(instanceId);
         // The backend pins (or verifies) the conversation ID, then starts the native TUI on it.
-        await invoke('antigravity_terminal_spawn', { id: instanceId, cols, rows, initialPrompt: takeTerminalForkPrompt(instanceId) });
+        if (!await rejoinTerminal(instanceId, cols, rows)) await invoke('antigravity_terminal_spawn', { id: instanceId, cols, rows, initialPrompt: takeTerminalForkPrompt(instanceId) });
         spawnedPtys.set(instanceId, 'running');
         useInstanceStore.getState().setStatus(instanceId, 'running');
         await refreshAntigravity(instanceId, true).catch(() => {});
@@ -135,7 +136,7 @@ export function usePty(instanceId: string) {
     if (instance.config.agentProvider === 'codex') {
       try {
         await ensureCodex(instanceId);
-        await invoke('codex_terminal_spawn', { id: instanceId, cols, rows });
+        if (!await rejoinTerminal(instanceId, cols, rows)) await invoke('codex_terminal_spawn', { id: instanceId, cols, rows });
         spawnedPtys.set(instanceId, 'running');
         useInstanceStore.getState().setStatus(instanceId, 'running');
       } catch (err) {
@@ -161,6 +162,10 @@ export function usePty(instanceId: string) {
     try {
       // Listen before spawning: SessionStart can arrive before the first PTY byte.
       await trackClaudeSession(instanceId);
+      if (await rejoinTerminal(instanceId, cols, rows)) {
+        spawnedPtys.set(instanceId, 'running');
+        return;
+      }
       const env = await buildRoutingEnv(instance.config.routing, instance.config.cwd);
       await invoke('pty_spawn', {
         id: instanceId,

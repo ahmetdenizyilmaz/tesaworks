@@ -3,10 +3,10 @@
 use serde::{Deserialize, Serialize};
 use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilder};
 
-pub fn create_main(app: &tauri::App) -> tauri::Result<()> {
+pub fn create_main(app: &tauri::AppHandle) -> tauri::Result<()> {
     let config = &app.config().app.windows[0];
-    let handle = app.handle().clone();
-    WebviewWindowBuilder::from_config(app, config)?
+    let handle = app.clone();
+    let window = WebviewWindowBuilder::from_config(app, config)?
         .on_new_window(move |url, features| {
             let Some(main) = handle.get_webview("main") else { return NewWindowResponse::Deny; };
             let Ok(origin) = main.url() else { return NewWindowResponse::Deny; };
@@ -25,7 +25,129 @@ pub fn create_main(app: &tauri::App) -> tauri::Result<()> {
                     Err(error) => { eprintln!("[workspace-window] {error}"); NewWindowResponse::Deny }
                 }
         }).build()?;
+    #[cfg(windows)]
+    recovery::watch(&window)?;
+    // Failsafe: the main window starts hidden and the frontend shows it once
+    // painted. If the frontend fails before that, reveal the window anyway so
+    // the app isn't invisibly stuck.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        if !window.is_visible().unwrap_or(true) { let _ = window.show(); }
+    });
     Ok(())
+}
+
+/// WebView2 draws the window in processes of its own. When one dies (usually
+/// because Windows ran out of memory) the window stays black for good, while
+/// every agent keeps running in this process. Build the window again; the new
+/// page rejoins the running agents (see `live_panel_ids` and `pty_rejoin`).
+pub mod recovery {
+    use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
+    use std::time::{Duration, Instant};
+    use tauri::{AppHandle, Manager};
+
+    static REBUILDING: AtomicBool = AtomicBool::new(false);
+    static FAILED_AGAIN: AtomicBool = AtomicBool::new(false);
+    static CRASHES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+
+    /// The app briefly has no window: that must not count as closing it.
+    pub fn in_progress() -> bool { REBUILDING.load(Ordering::Acquire) }
+
+    /// Give a PC that is short of memory more time after every crash.
+    fn delay(recent: usize) -> Duration {
+        Duration::from_millis(match recent { 0 | 1 => 500, 2 => 3_000, 3 => 10_000, _ => 30_000 })
+    }
+
+    #[cfg(windows)]
+    pub fn watch(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+        use webview2_com::{Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED}, ProcessFailedEventHandler};
+        let app = window.app_handle().clone();
+        window.with_webview(move |platform| unsafe {
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = Default::default();
+                args.ProcessFailedKind(&mut kind)?;
+                // WebView2 replaces its other helpers (such as the GPU process) itself.
+                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                    rebuild(&app, kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED);
+                }
+                Ok(())
+            }));
+            let watching = platform.controller().CoreWebView2().and_then(|view| view.add_ProcessFailed(&handler, &mut 0));
+            if let Err(error) = watching { eprintln!("[window] cannot watch for display crashes: {error}"); }
+        })
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn rebuild(app: &AppHandle, page_only: bool) {
+        if REBUILDING.swap(true, Ordering::AcqRel) { FAILED_AGAIN.store(true, Ordering::Release); return; }
+        let app = app.clone();
+        // Never from the event itself: WebView2 is still inside its own callback.
+        std::thread::spawn(move || {
+            let mut page_only = page_only;
+            loop {
+                let recent = {
+                    let mut crashes = CRASHES.lock().unwrap_or_else(|e| e.into_inner());
+                    crashes.retain(|at| at.elapsed() < Duration::from_secs(300));
+                    crashes.push(Instant::now());
+                    crashes.len()
+                };
+                eprintln!("[window] the display process stopped; {} (attempt {recent})", if page_only { "loading the page again" } else { "opening the window again" });
+                std::thread::sleep(delay(recent));
+                let windows = app.windows();
+                // Detached windows first: they borrow the main page.
+                for (_, window) in windows.iter().filter(|(label, _)| label.starts_with("workspace-")) { let _ = window.destroy(); }
+                // Only the page died: the window, its place and its website views
+                // are fine. Not so if the whole browser went down since.
+                if std::mem::take(&mut page_only) && !FAILED_AGAIN.swap(false, Ordering::AcqRel) {
+                    match app.get_webview("main").map(|main| main.reload()) {
+                        Some(Ok(())) if !FAILED_AGAIN.load(Ordering::Acquire) => break,
+                        _ => {}
+                    }
+                }
+                if let Some(main) = windows.get("main") { let _ = main.destroy(); }
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while app.get_window("main").is_some() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(50)); }
+                // One crash is often reported twice; only later ones are news.
+                FAILED_AGAIN.store(false, Ordering::Release);
+                match super::create_main(&app) {
+                    Ok(()) if !FAILED_AGAIN.load(Ordering::Acquire) => break,
+                    Ok(()) => {}
+                    Err(error) => eprintln!("[window] could not open the window: {error}"),
+                }
+            }
+            REBUILDING.store(false, Ordering::Release);
+        });
+    }
+}
+
+/// The latest layout. WebView2 writes page storage to disk only now and then,
+/// so after a crash the saved one can be a minute old and miss new panels.
+static LATEST_WORKSPACE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+pub async fn workspace_keep(snapshot: String) {
+    *LATEST_WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot);
+}
+
+/// Nothing on an ordinary start: only a page of this same run can have kept one.
+#[tauri::command]
+pub async fn workspace_kept() -> Option<String> {
+    LATEST_WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Panels whose agent is owned by this process right now. Empty when the app
+/// starts; a page that replaces a crashed one keeps these panels' identities.
+#[tauri::command]
+pub async fn live_panel_ids(app: tauri::AppHandle) -> Vec<String> {
+    let mut ids = std::collections::BTreeSet::new();
+    if let Some(m) = app.try_state::<crate::pty::manager::PtyManager>() { ids.extend(m.panel_ids()); }
+    if let Some(m) = app.try_state::<crate::stream::manager::StreamJsonManager>() { ids.extend(m.panel_ids()); }
+    if let Some(m) = app.try_state::<crate::codex::CodexManager>() { ids.extend(m.panel_ids()); }
+    if let Some(m) = app.try_state::<crate::opencode::OpenCodeManager>() { ids.extend(m.panel_ids()); }
+    if let Some(m) = app.try_state::<crate::antigravity::AntigravityManager>() { ids.extend(m.panel_ids()); }
+    ids.into_iter().collect()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

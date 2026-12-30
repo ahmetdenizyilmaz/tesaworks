@@ -53,6 +53,7 @@ pub fn main_view_commands<R: tauri::Runtime>(
 }
 
 pub fn run() {
+    app_update::wait_for_previous_process();
     let database = Database::new().expect("Failed to initialize database");
     let lan_manager = lan::LanManager::new().expect("Failed to initialize LAN identity");
     // 0 = running, 1 = cleaning up, 2 = safe to exit. Keep the UI event loop
@@ -74,22 +75,11 @@ pub fn run() {
         .manage(lan_manager)
         .manage(lan::terminal::TerminalRequests::default())
         .setup(|app| {
-            workspace_windows::create_main(app)?;
+            use tauri::Manager;
+            workspace_windows::create_main(app.handle())?;
             // First launch: `cgui <dir>` passes the directory in our own argv.
             if let Some(dir) = launch::dir_from_argv(&std::env::args().collect::<Vec<_>>()) {
                 app.state::<launch::LaunchQueue>().push(dir);
-            }
-            // Failsafe: the main window starts hidden and the frontend shows
-            // it once painted. If the frontend crashes before that, reveal
-            // the window anyway so the app isn't invisibly stuck.
-            use tauri::Manager;
-            if let Some(window) = app.get_webview_window("main") {
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(3));
-                    if !window.is_visible().unwrap_or(true) {
-                        let _ = window.show();
-                    }
-                });
             }
 
             // Panel bus. Bind SYNCHRONOUSLY here: the port has to be known
@@ -146,6 +136,7 @@ pub fn run() {
         })
         .manage(PtyManager::new())
         .manage(system::processes::Processes::default())
+        .manage(computer::desk::Desk::load(app_paths::data_dir().join("computer-control.json")))
         .manage(RelayClient::new())
         .manage(StreamJsonManager::new())
         .manage(codex::CodexManager::default())
@@ -171,6 +162,7 @@ pub fn run() {
         .invoke_handler(main_view_commands(tauri::generate_handler![
             app_update::pending_app_update,
             app_update::download_app_update,
+            app_update::restart_when_closed,
             hibernation::panel_hibernate,
             hibernation::panel_wake,
             hibernation::panel_hibernation_restore,
@@ -236,6 +228,11 @@ pub fn run() {
             pty::manager::pty_kill,
             pty::manager::pty_get_buffer,
             pty::manager::pty_list_instances,
+            pty::manager::pty_rejoin,
+            workspace_windows::live_panel_ids,
+            workspace_windows::workspace_keep,
+            workspace_windows::workspace_kept,
+            stream::manager::stream_rejoin,
             pty::manager::pty_query_command,
             // Session commands
             sessions::scanner::session_scan_all,
@@ -293,6 +290,10 @@ pub fn run() {
             lan::lan_terminal_input,
             lan::terminal::lan_terminal_snapshot_result,
             // Computer commands
+            computer::desk::computer_control_status,
+            computer::desk::computer_control_answer,
+            computer::desk::computer_control_stop,
+            computer::desk::computer_control_configure,
             computer::computer_screenshot,
             computer::computer_mouse_move,
             computer::computer_mouse_click,
@@ -394,6 +395,7 @@ pub fn run() {
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
                 if shutdown.load(Ordering::Acquire) == 2 { return; }
                 api.prevent_exit();
+                if code.is_none() && workspace_windows::recovery::in_progress() { return; }
                 if shutdown.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
                     let app = app.clone();
                     let shutdown = shutdown.clone();
@@ -403,8 +405,9 @@ pub fn run() {
                         app.exit(code.unwrap_or(0));
                     });
                 }
-            } else if matches!(event, tauri::RunEvent::Exit) && shutdown.load(Ordering::Acquire) != 2 {
-                stop_panel_processes(app);
+            } else if matches!(event, tauri::RunEvent::Exit) {
+                if shutdown.load(Ordering::Acquire) != 2 { stop_panel_processes(app); }
+                app_update::reopen_if_asked(app);
             }
         });
 }
@@ -415,6 +418,7 @@ fn stop_panel_processes(app: &tauri::AppHandle) {
     // so final interrupted turns and disconnect events are recorded.
     std::thread::scope(|scope| {
         scope.spawn(|| app.state::<fastsh::Fastsh>().shutdown());
+        scope.spawn(|| app.state::<computer::desk::Desk>().shutdown());
         scope.spawn(|| app.state::<StreamJsonManager>().kill_all());
         scope.spawn(|| app.state::<codex::CodexManager>().kill_all());
         scope.spawn(|| app.state::<opencode::OpenCodeManager>().kill_all());

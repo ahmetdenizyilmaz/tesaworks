@@ -750,6 +750,7 @@ pub struct AntigravityManager {
     gate: tokio::sync::Mutex<()>,
 }
 impl AntigravityManager {
+    pub fn panel_ids(&self) -> Vec<String> { self.sessions.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect() }
     pub fn process_ids(&self) -> Vec<(u32, String)> {
         let sessions: Vec<_> = self.sessions.lock().unwrap().iter().map(|(id, s)| (id.clone(), s.clone())).collect();
         sessions.into_iter().filter_map(|(id, s)| Some((s.lock().proc.as_ref()?.child.id(), id))).collect()

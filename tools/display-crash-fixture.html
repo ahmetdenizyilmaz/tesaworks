@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>Display crash validation</title></head>
+  <body>
+    <main id="root" style="height: 95vh; display: flex"></main>
+    <script type="module">
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { invoke } from '@tauri-apps/api/core';
+      import { Terminal } from '@xterm/xterm';
+      import { findLivePanels } from '/src/lib/rejoin.ts';
+      import { initStreamBridge } from '/src/lib/streamBridge.ts';
+      import { restoreOnce, saveNow } from '/src/lib/workspaceSerializer.ts';
+      import { useInstanceStore } from '/src/store/instanceStore.ts';
+      import { useLayoutStore } from '/src/store/layoutStore.ts';
+      import { useChatStore } from '/src/store/chatStore.ts';
+      import { XTermView } from '/src/components/terminal/XTermView.tsx';
+      import ChatView from '/src/components/chat/ChatView.tsx';
+      import '/src/styles/global.css';
+      import '/src/styles/chat.css';
+      const open = Terminal.prototype.open;
+      Terminal.prototype.open = function (...args) { window.term = this; return open.apply(this, args); };
+      initStreamBridge();
+      const rejoined = await findLivePanels();
+      if (!rejoined) localStorage.removeItem('tessera-autosave');
+      window.addEventListener('error', e => { document.title = 'ERROR ' + e.message; });
+      restoreOnce();
+      const store = useInstanceStore.getState;
+      if (!rejoined) {
+        const cwd = await invoke('fixture_folder');
+        const config = { cwd, model: 'haiku', systemPrompt: '', permissionMode: 'default', dangerouslySkipPermissions: false, allowedTools: [], maxBudget: 0, agentMode: false };
+        for (const panelView of ['terminal', 'chat']) {
+          const id = store().addInstance({ ...config, panelView });
+          useLayoutStore.getState().addPanel(id, 'terminal');
+        }
+      }
+      const [terminal, chat] = ['terminal', 'chat'].map(view => [...store().instances.values()].find(i => i.config.panelView === view).id);
+      const text = () => { const b = window.term.buffer.active; return Array.from({ length: b.length }, (_, y) => b.getLine(y).translateToString(true)).join('\n'); };
+      window.fixture = { invoke, rejoined, terminal, chat, text, save: saveNow, chatState: () => { const s = useChatStore.getState().sessions.get(chat); return s && { streaming: s.isStreaming, requests: s.controlRequests.length, messages: JSON.stringify(s.messages) }; } };
+      const box = { style: { width: '50%', height: '100%', display: 'flex', flexDirection: 'column' } };
+      createRoot(document.querySelector('#root')).render(React.createElement(React.Fragment, null,
+        React.createElement('div', box, React.createElement(XTermView, { instanceId: terminal, isActive: true, isVisible: true })),
+        React.createElement('div', box, React.createElement(ChatView, { instanceId: chat, isVisible: true }))));
+    </script>
+  </body>
+</html>

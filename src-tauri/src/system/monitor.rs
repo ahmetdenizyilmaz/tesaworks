@@ -31,7 +31,9 @@ pub async fn system_monitor_start(app: AppHandle, interval_ms: Option<u64>) -> R
 
     // Use a tokio task since sysinfo is Send + we use sleep
     tokio::spawn(async move {
-        let mut sys = System::new_all();
+        // Only totals are shown. new_all() would also read every process on the
+        // computer, which takes about a second, and keep that list in memory.
+        let mut sys = System::new();
 
         // First refresh returns 0% for CPU - do it early and discard
         sys.refresh_cpu_all();

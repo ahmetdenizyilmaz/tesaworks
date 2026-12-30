@@ -14,6 +14,7 @@ import { LlmProviderSettings } from '../settings/LlmProviderSettings';
 import { NetworkSettings } from '../settings/NetworkSettings';
 import { OpenCodeSettings } from '../settings/OpenCodeSettings';
 import { AntigravitySettings } from '../settings/AntigravitySettings';
+import { ComputerSettings } from '../settings/ComputerSettings';
 
 interface SettingsDialogProps {
   isOpen: boolean;
@@ -28,6 +29,7 @@ const TABS = [
   { id: 'performance', label: 'Performance', icon: '⚡' },
   { id: 'appearance', label: 'Appearance', icon: '◐' },
   { id: 'board', label: 'Agent Board', icon: '▤' },
+  { id: 'computer', label: 'Computer', icon: '⌖' },
   { id: 'permissions', label: 'Permissions', icon: '🔒' },
   { id: 'environment', label: 'Environment', icon: '📦' },
   { id: 'advanced', label: 'Advanced', icon: '🔧' },
@@ -54,6 +56,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose 
       case 'performance': return <PerformanceSettings />;
       case 'appearance': return <AppearanceSettings />;
       case 'board': return <BoardSettings />;
+      case 'computer': return <ComputerSettings />;
       case 'permissions': return <PermissionsSettings />;
       case 'environment': return <EnvironmentSettings />;
       case 'advanced': return <AdvancedSettings />;

@@ -56,11 +56,14 @@ const BOARD_INSTRUCTIONS: &str = "For user-facing guides, actions needed from th
 Write a local Markdown, text or PDF file, then call post_to_board with its path and one current tag.";
 
 pub fn messaging_instructions(app: &tauri::AppHandle) -> String {
+    let mut text = MESSAGING_INSTRUCTIONS.to_owned();
     if crate::board::is_enabled(app) {
-        format!("{MESSAGING_INSTRUCTIONS} {BOARD_INSTRUCTIONS}")
-    } else {
-        MESSAGING_INSTRUCTIONS.to_owned()
+        text = format!("{text} {BOARD_INSTRUCTIONS}");
     }
+    if app.try_state::<crate::computer::desk::Desk>().is_some_and(|desk| desk.available()) {
+        text.push_str(" To use this computer's screen, mouse or keyboard for the user, call computer_start first; it asks the user and explains the other computer_ tools.");
+    }
+    text
 }
 
 pub struct PanelBus {
@@ -304,6 +307,8 @@ pub async fn panel_registry_sync(
         .collect();
     app.state::<crate::lan::LanManager>()
         .broadcast_registry(snapshot);
+    let open: Vec<String> = state.local_panels().into_iter().map(|p| p.id).collect();
+    crate::computer::desk::panels_changed(&app, &open).await;
     Ok(())
 }
 

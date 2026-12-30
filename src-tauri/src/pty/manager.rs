@@ -12,13 +12,60 @@ use super::claude_background;
 const BUFFER_MAX: usize = 1024 * 1024; // 1MB
 const BUFFER_KEEP: usize = 512 * 1024; // 512KB on drain
 
+/// Recent output of one terminal, enough to draw it again in a new window.
+#[derive(Default)]
+struct OutputBuffer {
+    bytes: Vec<u8>,
+    /// Bytes at the end that the page has not been sent yet.
+    unsent: usize,
+    /// Terminal modes (`ESC [ ? n h/l`) set in output that is no longer kept.
+    modes: std::collections::BTreeMap<u16, bool>,
+}
+
+impl OutputBuffer {
+    fn push(&mut self, text: &str) {
+        self.bytes.extend_from_slice(text.as_bytes());
+        self.unsent += text.len();
+        // Drain if exceeds 1MB - keep last 512KB, from the start of a line so
+        // that no escape sequence is cut in half.
+        if self.bytes.len() > BUFFER_MAX {
+            let from = self.bytes.len() - BUFFER_KEEP;
+            let end = self.bytes[from..].iter().take(64 * 1024).position(|b| *b == b'\n').map_or(from, |n| from + n + 1);
+            note_modes(&self.bytes[..end], &mut self.modes);
+            self.bytes.drain(..end);
+        }
+    }
+
+    /// Everything the page has been sent so far, as one self-contained text.
+    fn replay(&self) -> String {
+        let sent = self.bytes.len().saturating_sub(self.unsent);
+        let mut text: String = self.modes.iter().map(|(mode, on)| format!("\x1b[?{mode}{}", if *on { 'h' } else { 'l' })).collect();
+        text.push_str(&String::from_utf8_lossy(&self.bytes[..sent]));
+        text
+    }
+}
+
+fn note_modes(bytes: &[u8], modes: &mut std::collections::BTreeMap<u16, bool>) {
+    let mut at = 0;
+    while let Some(found) = bytes[at..].windows(3).position(|w| w == b"\x1b[?") {
+        let start = at + found + 3;
+        let len = bytes[start..].iter().take(64).take_while(|b| b.is_ascii_digit() || **b == b';').count();
+        if let Some(on) = match bytes.get(start + len) { Some(b'h') => Some(true), Some(b'l') => Some(false), _ => None } {
+            for mode in bytes[start..start + len].split(|b| *b == b';') {
+                if let Some(mode) = std::str::from_utf8(mode).ok().and_then(|m| m.parse().ok()) { modes.insert(mode, on); }
+            }
+        }
+        at = start + len;
+    }
+}
+
 pub struct PtyInstance {
     #[allow(dead_code)]
     master: Box<dyn MasterPty + Send>,
     /// Handle to the spawned claude process — required to actually kill it.
     child: Box<dyn portable_pty::Child + Send + Sync>,
     input: Arc<TerminalInput>,
-    output_buffer: Arc<Mutex<Vec<u8>>>,
+    output_buffer: Arc<Mutex<OutputBuffer>>,
     kill_flag: Arc<Mutex<bool>>,
     suppress_events: Arc<AtomicBool>,
     size: Option<PtySize>,
@@ -90,6 +137,7 @@ impl PtyManager {
     }
 
     /// The running process of every panel, for the background process list.
+    pub fn panel_ids(&self) -> Vec<String> { self.instances.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect() }
     pub fn process_ids(&self) -> Vec<(u32, String)> {
         self.instances.lock().map(|instances| instances.iter()
             .filter_map(|(id, i)| Some((i.child.process_id()?, id.clone()))).collect()).unwrap_or_default()
@@ -470,7 +518,7 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
         .try_clone_reader()
         .map_err(|e| format!("Failed to clone reader: {}", e))?;
 
-    let output_buffer: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let output_buffer: Arc<Mutex<OutputBuffer>> = Default::default();
     let kill_flag: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
     let suppress_events: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 
@@ -509,6 +557,7 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
         let emitter_id = id.clone();
         let emitter_app = app.clone();
         let emitter_suppress = suppress_events.clone();
+        let emitter_buffer = output_buffer.clone();
         std::thread::spawn(move || {
             const COALESCE_MS: u64 = 5;
             const BATCH_MAX_BYTES: usize = 64 * 1024;
@@ -530,6 +579,9 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
                         Err(_) => break,
                     }
                 }
+                // Held while sending, so a replay lands exactly between two batches.
+                let mut buffer = emitter_buffer.lock().unwrap_or_else(|e| e.into_inner());
+                buffer.unsent = buffer.unsent.saturating_sub(batch.len());
                 if !emitter_suppress.load(Ordering::Relaxed) {
                     let _ = emitter_app.emit(&format!("pty-data-{}", emitter_id), &batch);
                 }
@@ -595,12 +647,7 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
 
                     // Store in output buffer
                     if let Ok(mut buffer) = reader_buffer.lock() {
-                        buffer.extend_from_slice(text.as_bytes());
-                        // Drain if exceeds 1MB - keep last 512KB
-                        if buffer.len() > BUFFER_MAX {
-                            let drain_to = buffer.len() - BUFFER_KEEP;
-                            buffer.drain(..drain_to);
-                        }
+                        buffer.push(&text);
                     }
 
                     // Hand off to the coalescing emitter thread
@@ -617,7 +664,7 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
             let text = String::from_utf8_lossy(&utf8_remainder).into_owned();
             if !text.is_empty() {
                 if let Ok(mut buffer) = reader_buffer.lock() {
-                    buffer.extend_from_slice(text.as_bytes());
+                    buffer.push(&text);
                 }
                 let _ = tx.send(text);
             }
@@ -749,10 +796,27 @@ pub async fn pty_get_buffer(
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     if let Some(instance) = instances.get(&id) {
         let buffer = instance.output_buffer.lock().map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&buffer).into_owned())
+        Ok(String::from_utf8_lossy(&buffer.bytes).into_owned())
     } else {
         Err(format!("PTY instance '{}' not found", id))
     }
+}
+
+/// Connect a new page to a terminal that is still running. Its text arrives as
+/// one `pty-replay-<id>` event, in order with the `pty-data` that follows.
+/// False when there is nothing to rejoin and the panel must start normally.
+#[tauri::command]
+pub async fn pty_rejoin(id: String, cols: u16, rows: u16, app: AppHandle, state: tauri::State<'_, PtyManager>) -> Result<bool, String> {
+    {
+        let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
+        let Some(instance) = instances.get_mut(&id) else { return Ok(false) };
+        if !matches!(instance.child.try_wait(), Ok(None)) { return Ok(false); }
+        let buffer = instance.output_buffer.lock().map_err(|e| e.to_string())?;
+        app.emit(&format!("pty-replay-{id}"), buffer.replay()).map_err(|e| e.to_string())?;
+    }
+    // Only after the replay: the old text was laid out for the old size.
+    pty_resize(id, cols, rows, None, state).await?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -787,7 +851,7 @@ pub async fn pty_query_command(
     // 2. Record buffer length before command
     let start_len = {
         let buffer = buffer_arc.lock().map_err(|e| e.to_string())?;
-        buffer.len()
+        buffer.bytes.len()
     };
 
     // 3. Write command + \r to PTY
@@ -808,7 +872,7 @@ pub async fn pty_query_command(
 
         let current_len = {
             let buffer = buffer_arc.lock().map_err(|e| e.to_string())?;
-            buffer.len()
+            buffer.bytes.len()
         };
 
         if current_len != last_len {
@@ -832,13 +896,13 @@ pub async fn pty_query_command(
 
     // 6. Extract captured output (handle buffer drain shifting offsets)
     let captured = {
-        let buffer = buffer_arc.lock().map_err(|e| e.to_string())?;
+        let buffer = &buffer_arc.lock().map_err(|e| e.to_string())?.bytes;
         if buffer.len() > start_len {
             // Normal case: no drain occurred, extract new bytes
             String::from_utf8_lossy(&buffer[start_len..]).into_owned()
         } else if buffer.len() < start_len && !buffer.is_empty() {
             // Buffer was drained during query — offsets shifted, return full buffer content
-            String::from_utf8_lossy(&buffer).into_owned()
+            String::from_utf8_lossy(buffer).into_owned()
         } else {
             String::new()
         }
@@ -851,4 +915,33 @@ pub async fn pty_query_command(
     }
 
     Ok(captured)
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    #[test]
+    fn a_replay_holds_what_was_sent_and_nothing_that_is_still_on_its_way() {
+        let mut out = OutputBuffer::default();
+        out.push("sent ığü\r\n");
+        out.push("coming");
+        out.unsent = "coming".len();
+        assert_eq!(out.replay(), "sent ığü\r\n");
+        out.unsent = 0;
+        assert_eq!(out.replay(), "sent ığü\r\ncoming");
+    }
+
+    #[test]
+    fn old_output_is_dropped_by_whole_lines_but_its_terminal_modes_are_kept() {
+        let mut out = OutputBuffer::default();
+        out.push("\x1b[?2004h\x1b[?1049;1006h\x1b[?25l\x1b[?25h\x1b[?7$p start\r\n");
+        for n in 0..40_000 { out.push(&format!("\x1b[31mline {n} ığüşöç\x1b[0m\r\n")); }
+        out.unsent = 0;
+        assert!(out.bytes.len() <= BUFFER_MAX);
+        let text = out.replay();
+        assert!(text.starts_with("\x1b[?25h\x1b[?1006h\x1b[?1049h\x1b[?2004h\x1b[31mline "), "{:?}", &text[..80]);
+        assert!(text.ends_with("line 39999 ığüşöç\x1b[0m\r\n"));
+        assert!(!text.contains('\u{fffd}'));
+    }
 }

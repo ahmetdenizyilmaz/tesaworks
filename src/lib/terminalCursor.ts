@@ -22,8 +22,15 @@ export function installTerminalCursorGuard(
   let requestedVisible = true;
   let column = 2;
   let offset = 0;
+  const setGuarded = (guarded: boolean) => {
+    if (element.classList.contains("terminal-cursor-guarded") === guarded) return;
+    element.classList.toggle("terminal-cursor-guarded", guarded);
+    // The GPU renderer paints the cursor itself; repaint the row it is on.
+    const row = terminal.buffer.active.cursorY;
+    terminal.refresh(row, row);
+  };
   const reset = () => {
-    element.classList.remove("terminal-cursor-guarded");
+    setGuarded(false);
     caret.hidden = true;
   };
   const update = () => {
@@ -87,7 +94,7 @@ export function installTerminalCursorGuard(
     }
     const cellWidth = screen.clientWidth / terminal.cols;
     const cellHeight = screen.clientHeight / terminal.rows;
-    element.classList.add("terminal-cursor-guarded");
+    setGuarded(true);
     caret.style.left = `${Math.min(column, terminal.cols - 1) * cellWidth}px`;
     caret.style.top = `${Math.min(prompt + offset, end) * cellHeight}px`;
     caret.style.width = `${cellWidth}px`;

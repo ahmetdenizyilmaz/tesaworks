@@ -17,7 +17,7 @@ use std::io::{BufRead, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, Webview};
+use tauri::{AppHandle, Manager};
 
 use crate::util::claude_paths;
 
@@ -79,6 +79,8 @@ pub struct StreamInstance {
     /// User turns written but not yet terminated by a `result`. A watcher
     /// registered now must let this many results pass before claiming one.
     pending_turns: u32,
+    /// Questions the CLI is waiting on, for a page that replaces a crashed one.
+    open_requests: Vec<(String, String)>,
 }
 
 struct TurnWatcher {
@@ -92,6 +94,7 @@ pub struct StreamJsonManager {
 }
 
 impl StreamJsonManager {
+    pub fn panel_ids(&self) -> Vec<String> { self.instances.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect() }
     pub fn process_ids(&self) -> Vec<(u32, String)> {
         self.instances.lock().map(|instances| instances.iter()
             .filter_map(|(id, i)| Some((i.child.as_ref()?.id(), id.clone()))).collect()).unwrap_or_default()
@@ -130,6 +133,7 @@ fn teardown_process(instance: &mut StreamInstance, graceful: bool) {
         let _ = w.sender.send(TurnOutcome::ProcessDied);
     }
     instance.pending_turns = 0;
+    instance.open_requests.clear();
     let stdin = instance.stdin.take();
     let child = instance.child.take();
     drop(stdin); // closes the pipe → CLI sees EOF and exits cleanly
@@ -161,7 +165,12 @@ fn teardown_process(instance: &mut StreamInstance, graceful: bool) {
     }
 }
 
-fn eval_batch(window: &Webview, id: &str, batch: &[String]) {
+/// Always the current page: the window is rebuilt after a display crash.
+fn eval_main(app: &AppHandle, js: &str) -> tauri::Result<()> {
+    app.get_webview(MAIN_WINDOW_LABEL).map_or(Ok(()), |window| window.eval(js))
+}
+
+fn eval_batch(app: &AppHandle, id: &str, batch: &[String]) {
     if batch.is_empty() {
         return;
     }
@@ -171,7 +180,7 @@ fn eval_batch(window: &Webview, id: &str, batch: &[String]) {
         "window.__streamPushBatch && window.__streamPushBatch({}, {})",
         id_json, lines_json
     );
-    if let Err(e) = window.eval(&js) {
+    if let Err(e) = eval_main(app, &js) {
         eprintln!("[stream:{}] batch eval error: {}", id, e);
     }
 }
@@ -301,6 +310,7 @@ pub fn ensure_configured(
             request_counter: 0,
             turn_watchers: Vec::new(),
             pending_turns: 0,
+            open_requests: Vec::new(),
         },
     );
     Ok(())
@@ -328,10 +338,6 @@ fn ensure_process(
     crate::hibernation::ensure_awake(app, id)?;
     let claude_exe = claude_paths::find_claude_exe()
         .ok_or_else(|| "Could not find claude executable".to_string())?;
-    let window: Webview = app
-        .get_webview(MAIN_WINDOW_LABEL)
-        .ok_or_else(|| format!("No '{}' webview window found", MAIN_WINDOW_LABEL))?;
-
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances
         .get_mut(id)
@@ -515,7 +521,7 @@ fn ensure_process(
     // Emitter thread: batches lines into __streamPushBatch evals, then
     // signals __streamExit once the channel closes.
     {
-        let window = window.clone();
+        let app = app.clone();
         let emitter_id = id.to_string();
         let exit_code = exit_code.clone();
         std::thread::spawn(move || {
@@ -536,7 +542,7 @@ fn ensure_process(
                         Err(_) => break,
                     }
                 }
-                eval_batch(&window, &emitter_id, &batch);
+                eval_batch(&app, &emitter_id, &batch);
             }
             let code = exit_code.lock().ok().and_then(|g| *g);
             let id_json = serde_json::to_string(&emitter_id).unwrap_or_default();
@@ -548,7 +554,7 @@ fn ensure_process(
                 "window.__streamExit && window.__streamExit({}, {})",
                 id_json, code_json
             );
-            let _ = window.eval(&js);
+            let _ = eval_main(&app, &js);
         });
     }
 
@@ -622,17 +628,26 @@ fn ensure_process(
                         );
                     }
                 } else if text.contains("\"type\":\"control_request\"") {
-                    let is_ctrl = serde_json::from_str::<serde_json::Value>(&text)
+                    let request = serde_json::from_str::<serde_json::Value>(&text)
                         .ok()
-                        .map(|m| m["type"] == "control_request")
-                        .unwrap_or(false);
-                    if is_ctrl {
+                        .filter(|m| m["type"] == "control_request");
+                    if let Some(request) = request {
+                        if let (Some(rid), Ok(mut instances)) = (request["request_id"].as_str(), instances_arc.lock()) {
+                            if let Some(inst) = instances.get_mut(&reader_id).filter(|i| i.generation == my_gen) {
+                                inst.open_requests.push((rid.to_string(), text.clone()));
+                            }
+                        }
                         resolve_all_watchers(
                             &instances_arc,
                             &reader_id,
                             my_gen,
                             TurnOutcome::BlockedOnUser,
                         );
+                    }
+                } else if text.contains("\"type\":\"control_cancel_request\"") {
+                    if let Some(rid) = serde_json::from_str::<serde_json::Value>(&text).ok()
+                        .filter(|m| m["type"] == "control_cancel_request").and_then(|m| m["request_id"].as_str().map(String::from)) {
+                        close_request(&instances_arc, &reader_id, &rid);
                     }
                 }
 
@@ -688,6 +703,7 @@ fn ensure_process(
     // classifies fatal vs warning).
     if let Some(stderr_stream) = stderr {
         let stderr_id = id.to_string();
+        let app = app.clone();
         std::thread::spawn(move || {
             let reader = std::io::BufReader::new(stderr_stream);
             for line in reader.lines() {
@@ -701,7 +717,7 @@ fn ensure_process(
                                 "window.__streamError && window.__streamError({}, {})",
                                 id_json, err_json
                             );
-                            let _ = window.eval(&js);
+                            let _ = eval_main(&app, &js);
                         }
                     }
                     Err(_) => break,
@@ -767,6 +783,7 @@ pub async fn stream_configure(
                 request_counter: 0,
                 turn_watchers: Vec::new(),
                 pending_turns: 0,
+                open_requests: Vec::new(),
             },
         );
     }
@@ -889,7 +906,33 @@ pub async fn stream_control_response(
         }
     });
     let stdin = get_stdin(&state, &id)?;
-    write_line(&stdin, &envelope)
+    write_line(&stdin, &envelope)?;
+    close_request(&state.instances, &id, &request_id);
+    Ok(())
+}
+
+fn close_request(instances: &Mutex<HashMap<String, StreamInstance>>, id: &str, request_id: &str) {
+    if let Ok(mut instances) = instances.lock() {
+        if let Some(instance) = instances.get_mut(id) { instance.open_requests.retain(|(rid, _)| rid != request_id); }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct Rejoined {
+    /// A turn is still running.
+    busy: bool,
+    /// Unanswered questions, as the CLI sent them.
+    requests: Vec<String>,
+}
+
+/// What a page that replaces a crashed one cannot know about a running chat.
+#[tauri::command]
+pub async fn stream_rejoin(id: String, state: tauri::State<'_, StreamJsonManager>) -> Result<Option<Rejoined>, String> {
+    let instances = state.instances.lock().map_err(|e| e.to_string())?;
+    Ok(instances.get(&id).filter(|i| i.child.is_some()).map(|i| Rejoined {
+        busy: i.pending_turns > 0,
+        requests: i.open_requests.iter().map(|(_, line)| line.clone()).collect(),
+    }))
 }
 
 /// Send an app-initiated control request (interrupt, set_model,

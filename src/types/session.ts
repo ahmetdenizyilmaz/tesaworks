@@ -90,6 +90,7 @@ export interface AppSettings {
   forkOpeningMessage: string;
   fontSize: number;
   fontFamily: string;
+  gpuTerminals: boolean;
   autoSave: boolean;
   autoUpdateClis: boolean;
   /** Zero disables automatic panel hibernation. Counts only TesaWorks running time. */

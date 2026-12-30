@@ -24,7 +24,7 @@ pub fn panel_server_name() -> &'static str {
 
 /// Headless agy auto-denies an MCP call unless this exact `mcp(server/tool)` rule exists.
 pub fn panel_rules() -> Vec<String> {
-    PANEL_TOOLS.iter().map(|tool| format!("mcp({}/{tool})", panel_server_name())).collect()
+    PANEL_TOOLS.iter().chain(&crate::computer::desk::TOOLS).map(|tool| format!("mcp({}/{tool})", panel_server_name())).collect()
 }
 
 fn gemini_dir() -> Result<PathBuf, String> {
@@ -236,7 +236,7 @@ mod tests {
         assert_eq!(rules[1], format!("mcp({}/send_to_panel)", panel_server_name()));
         let mine = json!({"model":"Gemini 3.8 Flash (High)","permissions":{"allow":["command(git status)"],"deny":["command(rm)"]},"trustedWorkspaces":["C:\\Users\\me"]});
         let allowed = with_rules(mine.clone(), &rules, true);
-        assert_eq!(allowed["permissions"]["allow"].as_array().unwrap().len(), 1 + PANEL_TOOLS.len());
+        assert_eq!(allowed["permissions"]["allow"].as_array().unwrap().len(), 1 + rules.len());
         assert_eq!(allowed["permissions"]["allow"][0], "command(git status)");
         assert_eq!(allowed["permissions"]["deny"], mine["permissions"]["deny"]);
         assert_eq!(allowed["trustedWorkspaces"], mine["trustedWorkspaces"]);
@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(with_rules(allowed.clone(), &rules, true), allowed);
         assert_eq!(with_rules(allowed, &rules, false), mine);
         // A missing or empty settings file gains only what is needed, and nothing when removing.
-        assert_eq!(with_rules(Value::Null, &rules, true)["permissions"]["allow"].as_array().unwrap().len(), PANEL_TOOLS.len());
+        assert_eq!(with_rules(Value::Null, &rules, true)["permissions"]["allow"].as_array().unwrap().len(), rules.len());
         assert_eq!(with_rules(json!({"model":"m"}), &rules, false), json!({"model":"m"}));
     }
 }

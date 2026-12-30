@@ -22,6 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => true) }));
 import { useLlmChatStore } from '../store/llmChatStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { restoreOnce, saveNow, scheduleSave } from './workspaceSerializer';
+import { findLivePanels } from './rejoin';
 import { useStorageStatus } from '../store/storageStatus';
 
 const config: InstanceConfig = {
@@ -580,6 +581,9 @@ it('protects a corrupt startup snapshot, cancels queued saves and reports failed
     setItem.mockClear();
     vi.advanceTimersByTime(500);
     expect(setItem).not.toHaveBeenCalled();
+    // A restart brings the same panels back, so it saves regardless.
+    saveNow(true);
+    expect(setItem).toHaveBeenCalledWith('tessera-autosave', expect.any(String));
     settings.updateSettings({ autoSave: true });
     setItem.mockImplementationOnce(() => { throw new Error('quota exceeded'); });
     saveNow();
@@ -591,4 +595,22 @@ it('protects a corrupt startup snapshot, cancels queued saves and reports failed
     log.mockRestore();
     vi.useRealTimers();
   }
+});
+
+it('keeps the id of a panel whose agent outlived a crashed page, and only that one', async () => {
+  const add = () => { const id = useInstanceStore.getState().addInstance({ ...config, panelView: 'terminal' }); useLayoutStore.getState().addPanel(id, 'terminal'); return id; };
+  const running = add(), ended = add();
+  const snapshot = serializeWorkspace();
+  vi.mocked(invoke).mockResolvedValueOnce([running] as never).mockResolvedValueOnce(null as never);
+  await findLivePanels();
+  useInstanceStore.setState({ instances: new Map() });
+  deserializeWorkspace(snapshot);
+  const ids = [...useInstanceStore.getState().instances.keys()];
+  expect(ids).toHaveLength(2);
+  expect(ids).toContain(running);
+  expect(ids).not.toContain(ended);
+  expect(useLayoutStore.getState().tabOrder).toEqual(ids);
+  // Loading the same workspace over the open one must not reuse a panel that is being closed.
+  deserializeWorkspace(snapshot);
+  expect([...useInstanceStore.getState().instances.keys()]).not.toContain(running);
 });

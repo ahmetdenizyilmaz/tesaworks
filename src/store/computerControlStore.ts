@@ -1,0 +1,30 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { create } from 'zustand';
+
+interface Panel { panel: string; name: string; purpose: string }
+export interface ComputerControlStatus {
+  enabled: boolean;
+  folder: string;
+  /** Whether that folder really holds the desktop controller. */
+  found: boolean;
+  holder: Panel | null;
+  request: (Panel & { id: number }) | null;
+}
+
+export const useComputerControl = create<{ status: ComputerControlStatus | null }>(() => ({ status: null }));
+
+/** Follow the native state for as long as the app shell is mounted. */
+export function watchComputerControl() {
+  let stopped = false;
+  let heard = false;
+  const unlisten = listen<ComputerControlStatus>('computer-control-changed', event => {
+    heard = true;
+    if (!stopped) useComputerControl.setState({ status: event.payload });
+  });
+  // Listen first: an event during the first read is newer than its answer.
+  void unlisten.then(() => invoke<ComputerControlStatus>('computer_control_status'))
+    .then(status => { if (!stopped && !heard && status) useComputerControl.setState({ status }); })
+    .catch(() => {});
+  return () => { stopped = true; void unlisten.then(stop => stop()); };
+}

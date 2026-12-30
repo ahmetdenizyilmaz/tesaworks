@@ -3,6 +3,8 @@
 import { chromium, expect } from "@playwright/test";
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+// Reads the screen from xterm's DOM rows; test-terminal-gpu.mjs covers the GPU.
+await page.addInitScript(() => localStorage.setItem('tessera-settings', JSON.stringify({ version: 2, state: { settings: { gpuTerminals: false } } })));
 const errors = [];
 page.on("pageerror", (error) => {
   if (!error.message.includes("WebSocket closed without opened"))

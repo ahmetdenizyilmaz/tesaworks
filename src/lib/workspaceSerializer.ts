@@ -1,4 +1,5 @@
 import { validateWorkspace } from './validateWorkspace';
+import { isLivePanel, keptWorkspace } from './rejoin';
 import { useSettingsStore } from '../store/settingsStore';
 import { reportStorageError } from '../store/storageStatus';
 import { invoke } from '@tauri-apps/api/core';
@@ -375,7 +376,8 @@ function installWorkspace(snapshot: NormalizedSnapshot) {
   const seenSessionIds = new Set<string>();
 
   for (const inst of liveInstances) {
-    const newId = crypto.randomUUID();
+    // Its agent is still running under this id: keep it, so the panel can rejoin.
+    const newId = isLivePanel(inst.id) && !useInstanceStore.getState().instances.has(inst.id) ? inst.id : crypto.randomUUID();
     const restored: ClaudeInstance = {
       id: newId, config: inst.config, name: inst.name,
       color: inst.color || INSTANCE_COLORS[instances.size % INSTANCE_COLORS.length],
@@ -609,7 +611,7 @@ export function restoreOnce(): void {
   restored = true;
 
   try {
-    const raw = localStorage.getItem(AUTOSAVE_KEY);
+    const raw = keptWorkspace() ?? localStorage.getItem(AUTOSAVE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw);
     deserializeWorkspace(parsed);
@@ -632,12 +634,17 @@ export function cancelScheduledSave(): void {
   }
 }
 
-/** Synchronously write the current workspace to localStorage. */
-export function saveNow(): void {
+/** Synchronously write the current workspace to localStorage. A restart saves it
+ *  even with autosave off: the same panels are expected back a moment later. */
+export function saveNow(forRestart = false): void {
   cancelScheduledSave();
-  if (!restored || restoreBlocked || !useSettingsStore.getState().settings.autoSave) return;
+  if (!restored || restoreBlocked) return;
   try {
-    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(serializeWorkspace()));
+    const snapshot = JSON.stringify(serializeWorkspace());
+    // Survives a display crash, also when nothing may be saved to disk.
+    void invoke('workspace_keep', { snapshot }).catch(() => {});
+    if (!forRestart && !useSettingsStore.getState().settings.autoSave) return;
+    localStorage.setItem(AUTOSAVE_KEY, snapshot);
     reportStorageError('workspace');
   } catch (err) {
     reportStorageError('workspace', 'Workspace autosave failed. Save a copy before closing TesaWorks.');
@@ -648,7 +655,7 @@ export function saveNow(): void {
 /** Debounced save (300ms trailing) — call on every store mutation. */
 export function scheduleSave(): void {
   cancelScheduledSave();
-  if (restoreBlocked || !useSettingsStore.getState().settings.autoSave) return;
+  if (restoreBlocked) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
     saveNow();

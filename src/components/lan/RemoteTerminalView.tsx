@@ -9,6 +9,7 @@ import { activateTerminalLink, TERMINAL_URL_REGEX } from '../../lib/terminalLink
 import type { TerminalSnapshot, TerminalViewport } from '../../lib/terminalSharing';
 import { RemoteTerminalStream } from '../../lib/remoteTerminalStream';
 import { panelTerminalTheme, watchTerminalBackground } from '../../lib/terminalTheme';
+import { installTerminalRenderer } from '../../lib/terminalRenderer';
 import { remotePanelId } from '../../store/lanStore';
 import { onTerminalUserData, RemoteTerminalInput } from '../../lib/remoteTerminalInput';
 
@@ -68,11 +69,12 @@ export function RemoteTerminalView({ deviceId, panelId, connected, inputSupporte
     measureSize.current = measure;
     const observer = new ResizeObserver(measure);
     if (viewport.current) observer.observe(viewport.current);
+    const renderer = installTerminalRenderer(term, measure);
     measure();
     previous.current = '';
     setLoaded(false);
     setError(null);
-    return () => { observer.disconnect(); measureSize.current = null; unwatchBackground(); terminal.current = null; term.dispose(); };
+    return () => { observer.disconnect(); measureSize.current = null; unwatchBackground(); renderer.dispose(); terminal.current = null; term.dispose(); };
   }, [deviceId, panelId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

@@ -14,6 +14,7 @@ import { watchTerminalModel, withTerminalModel } from '../../lib/terminalModel';
 import { installTerminalCursorGuard } from '../../lib/terminalCursor';
 import { installTerminalScrollGuard, type TerminalScrollState } from '../../lib/terminalScroll';
 import { terminalPlatform } from '../../lib/terminalPlatform';
+import { installTerminalRenderer } from '../../lib/terminalRenderer';
 import { createTerminalResize } from '../../lib/terminalResize';
 import { installTerminalPathLinks, localTerminalLinkHandler, terminalSelectionForCopy } from '../../lib/terminalPaths';
 import { TERMINAL_URL_REGEX } from '../../lib/terminalLinks';
@@ -38,15 +39,19 @@ let terminalCopyRequest = 0;
 // Keep one native subscription across moves. Replacing a listener per React
 // mount creates a gap where the running TUI can emit an unrecoverable frame.
 const outputStreams = new Map<string, { receive: (data: string) => void; ready: Promise<void>; stop: () => void }>();
-function routeOutput(instanceId: string, receive: (data: string) => void): Promise<void> {
+function routeOutput(instanceId: string, receive: (data: string, replay?: boolean) => void): Promise<void> {
   const existing = outputStreams.get(instanceId);
   if (existing) { existing.receive = receive; return existing.ready; }
   let stopped = false;
-  let unlisten: (() => void) | undefined;
-  const stream = { receive, ready: Promise.resolve(), stop: () => { stopped = true; unlisten?.(); } };
-  stream.ready = listen<string>(`pty-data-${instanceId}`, event => {
-    if (!stopped) { if (event.payload) touchPanel(instanceId); stream.receive(event.payload); }
-  }).then(fn => { if (stopped) fn(); else unlisten = fn; });
+  const unlisten: (() => void)[] = [];
+  const stream = { receive, ready: Promise.resolve(), stop: () => { stopped = true; unlisten.forEach(fn => fn()); } };
+  stream.ready = Promise.all([
+    listen<string>(`pty-data-${instanceId}`, event => {
+      if (!stopped) { if (event.payload) touchPanel(instanceId); stream.receive(event.payload); }
+    }),
+    // Sent once when this page joins a terminal that was already running.
+    listen<string>(`pty-replay-${instanceId}`, event => { if (!stopped) stream.receive(event.payload, true); }),
+  ]).then(fns => { if (stopped) fns.forEach(fn => fn()); else unlisten.push(...fns); });
   outputStreams.set(instanceId, stream);
   return stream.ready;
 }
@@ -243,6 +248,7 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
     const resizeCoordinator = createTerminalResize(terminal, fitAddon, resize, () => mounted && activeRef.current);
     resizeCoordinator.pauseForRestore();
     resizeCoordinatorRef.current = resizeCoordinator;
+    const renderer = installTerminalRenderer(terminal, () => resizeCoordinator.requestFit());
     const unshare = registerSharedTerminal(instanceId, terminal, snapshotter, resizeCoordinator);
     reclaimLocalRef.current = unshare.reclaimLocal;
     container.addEventListener('pointerdown', unshare.reclaimLocal);
@@ -347,10 +353,11 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
     // conversation's scrollback (the old view's unmount re-saved it after
     // restartPty ran). Clear it and start clean.
     const pendingWrites: { data: string }[] = [];
-    const writeOutput = (data: string) => {
+    const writeOutput = (data: string, done?: () => void) => {
       const pending = { data };
       pendingWrites.push(pending);
       terminal.write(data, () => {
+        done?.();
         const index = pendingWrites.indexOf(pending);
         if (index >= 0) pendingWrites.splice(index, 1);
       });
@@ -387,18 +394,24 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
         store.updateInstance(instanceId, { config: withTerminalModel(config, model) });
       }
     });
+    // Old output can contain questions that the terminal answers by itself. The
+    // CLI got those answers long ago; a second one would arrive as typed text.
+    let replaying = false;
     const dataDisposable = terminal.onData((data) => {
-      write(data);
+      if (!replaying) write(data);
     });
 
     // The mount-local flag also rejects callbacks from a disposed view when
     // React immediately mounts a replacement for the same panel.
-    const listening = routeOutput(instanceId, (data) => {
+    const listening = routeOutput(instanceId, (data, replay) => {
         // Keep the actual parser alive while hidden: serializing in the
         // middle of a split escape sequence loses parser state.
         if (disposed) return;
+        // A replay is the whole story: clear whatever was shown before it.
+        if (replay) data = '\x1bc' + data;
         if (!mounted) bufferBackgroundOutput(instanceId, data);
-        writeOutput(data);
+        if (replay) { replaying = true; writeOutput(data, () => { replaying = false; }); }
+        else writeOutput(data);
     });
 
     const startTerminal = async (cols: number, rows: number) => {
@@ -563,6 +576,7 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
       unwatchBackground();
       cursorGuard.dispose();
       scrollGuard.dispose();
+      renderer.dispose();
       if (useInstanceStore.getState().instances.has(instanceId) && !useInstanceStore.getState().instances.get(instanceId)?.hibernation?.sleeping) {
         startBackgroundBuffering(instanceId, release, () => ({ cols: terminal.cols, rows: terminal.rows,
           data: snapshotter.serialize() + pendingWrites.map(p => p.data).join('') }));

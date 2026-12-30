@@ -31,6 +31,7 @@ import { NewLlmDialog } from './components/dialogs/NewLlmDialog';
 import { SessionHistoryDialog } from './components/dialogs/SessionHistoryDialog';
 import { ClaudeMdDialog } from './components/dialogs/ClaudeMdDialog';
 import { LanPairRequestDialog } from './components/lan/LanPairRequestDialog';
+import { ComputerControlDialog } from './components/computer/ComputerControlDialog';
 import { useInstanceStore } from './store/instanceStore';
 import { useLayoutStore, canAddPanel, notifyPanelLimit } from './store/layoutStore';
 import { Toasts } from './lib/toast';
@@ -355,6 +356,7 @@ export default function App() {
           onClose={() => setShowClaudeMd(false)}
         />
         <LanPairRequestDialog />
+        <ComputerControlDialog />
         <Toasts />
       </div>
     </ErrorBoundary>

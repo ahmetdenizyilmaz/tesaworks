@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, ExternalLink, Keyboard, Search, X } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, Keyboard, RotateCw, Search, X } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-shell';
 import { BUILD_LABEL, BUILD_LOCAL_EDITS, BUILD_REVISION, buildDateLabel } from '../../lib/buildInfo';
 import { githubRepository, hasBuildRevision, updateMessage, useMainUpdates } from '../../lib/mainUpdates';
@@ -30,7 +30,7 @@ const SHORTCUTS: { key: string; label: string }[] = [
 
 export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => {
   const ref = useRef<HTMLDivElement>(null), [search,setSearch] = useState(''), [linkError,setLinkError] = useState('');
-  const { result, checking, progress, error, check, download } = useMainUpdates();
+  const { result, checking, progress, error, restartHeld, restarting, check, download, restart, cancelRestart } = useMainUpdates();
   const downloading = progress !== null;
   const ready = result?.kind === 'ready';
   useEffect(() => {
@@ -52,17 +52,30 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => 
         <div className="about-update">
           <div role="status">
             {ready && <CheckCircle2 size={15} aria-hidden="true" />}
-            {checking ? 'Checking GitHub main…' : downloading
+            {restarting ? 'Restarting TesaWorks…' : checking ? 'Checking GitHub main…' : downloading
               ? progress === 100 ? 'Verifying and preparing update…' : `Downloading update… ${progress}%`
               : error || updateMessage(result)}
           </div>
           {downloading && <progress aria-label="Update download" value={progress} max={100} />}
           {result?.kind === 'available' && !error && !checking && <small>
-            {downloading ? 'You can close this dialog and keep working.' : 'Your workspace stays open. The update takes effect on your next launch.'}
+            {downloading ? 'You can close this dialog and keep working.' : 'Update & Restart reopens TesaWorks with your panels. Download & Update waits for your next launch.'}
           </small>}
+          {restartHeld && <div className="about-restart-held" role="alert">
+            <span>{restartHeld}</span>
+            <button type="button" className="btn btn-primary" onClick={() => void restart(true)}>Restart anyway</button>
+            <button type="button" className="btn btn-secondary" onClick={cancelRestart}>Not now</button>
+          </div>}
           <div className="about-update-actions">
-            {result?.kind === 'available' && !downloading && <button type="button" className="btn btn-primary" disabled={checking} onClick={() => void download()}>
-              <Download size={13} aria-hidden="true" /> Download &amp; Update
+            {result?.kind === 'available' && !downloading && <>
+              <button type="button" className="btn btn-primary" disabled={checking || restarting} onClick={() => void download(true)}>
+                <RotateCw size={13} aria-hidden="true" /> Update &amp; Restart
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={checking || restarting} onClick={() => void download()}>
+                <Download size={13} aria-hidden="true" /> Download &amp; Update
+              </button>
+            </>}
+            {result?.kind !== 'available' && !restartHeld && <button type="button" className={`btn ${ready ? 'btn-primary' : 'btn-secondary'}`} disabled={checking || restarting} onClick={() => void restart()}>
+              <RotateCw size={13} aria-hidden="true" /> {ready ? 'Restart now' : 'Restart'}
             </button>}
             {!ready && !downloading && <button type="button" className="btn btn-secondary" disabled={checking || !hasBuildRevision} onClick={() => void check()}>
               Check for updates

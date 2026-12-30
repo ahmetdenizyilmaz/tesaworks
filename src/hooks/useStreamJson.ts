@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react';
 import { markForkConsumed, peekForkContext } from '../lib/forkActions';
 import { invoke } from '@tauri-apps/api/core';
 import { cliStartup } from '../lib/cliUpdates';
+import { rejoinChat } from '../lib/rejoin';
 import { useChatStore } from '../store/chatStore';
 import type {
   ChatMessage,
@@ -76,7 +77,21 @@ export function useStreamJson(instanceId: string): UseStreamJsonReturn {
       dangerouslySkipPermissions: options?.dangerouslySkipPermissions ?? false,
       env: options?.env ?? null,
     });
-  }, [instanceId, initSession]);
+    const running = await rejoinChat(instanceId);
+    if (running?.busy) {
+      // Joined in the middle of a turn. History only loads into an idle chat,
+      // so put it back before showing the turn as running.
+      const history = options?.sessionId
+        ? await invoke<Array<{ role: string; content: string; timestamp?: string | null }>>('session_load_history',
+          { sessionId: options.sessionId, projectPath: cwd }).catch(() => []) : [];
+      if (history?.length) {
+        initSession(instanceId);
+        useChatStore.getState().seedHistory(instanceId, history);
+      }
+      setStreaming(instanceId, true);
+    }
+    if (running?.requests.length) window.__streamPushBatch?.(instanceId, running.requests);
+  }, [instanceId, initSession, setStreaming]);
 
   const send = useCallback(async (message: string, images?: string[]) => {
     if (sendingRef.current) {

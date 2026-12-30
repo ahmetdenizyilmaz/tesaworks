@@ -24,7 +24,7 @@ try {
     call.command === 'plugin:shell|open' && call.args.path === url), expected)).toBe(true);
   const download = about.getByRole('button', {name:'Download & Update'});
   await expect(download).toBeVisible();
-  await expect(about).toContainText('Your workspace stays open');
+  await expect(about).toContainText('waits for your next launch');
   expect(await page.evaluate(() => window.calls.some(c => c.command === 'download_app_update'))).toBe(false);
   const intercept = async () => page.evaluate(() => {
     const api = window.__TAURI_INTERNALS__;
@@ -65,7 +65,8 @@ try {
   await page.evaluate(() => window.completeUpdate());
   await expect(about.getByRole('status')).toContainText('next time you launch');
   await expect(download).toHaveCount(0);
-  await expect(about.getByRole('button', {name:/restart/i})).toHaveCount(0);
+  const restart = about.getByRole('button', {name:'Restart now'});
+  await expect(restart).toBeEnabled();
   await about.getByRole('button', {name:'Done'}).click();
   await page.getByRole('button', {name:'Update ready'}).click();
   await expect(about.getByRole('status')).toContainText(tip.slice(0, 7));
@@ -80,7 +81,46 @@ try {
   await page.getByRole('button', {name:'Update ready'}).click();
   await expect(about.getByRole('status')).toContainText(tip.slice(0, 7));
   await expect(download).toHaveCount(0);
-  console.log('PASS main notice, comparison, offline retry, manual update, progress across dialog close, next-launch readiness without restart');
+  // Restart: ordinary close after the flag, never before a busy panel is accepted.
+  const watchCommands = () => page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const normal = api.invoke;
+    window.commands = [];
+    api.invoke = async (cmd, args) => {
+      window.commands.push(cmd);
+      if (cmd === 'restart_when_closed' || cmd === 'plugin:window|close') return null;
+      if (cmd === 'download_app_update') return null;
+      return normal(cmd, args);
+    };
+  });
+  const closing = () => page.evaluate(() => window.commands.filter(c => /restart|window.close|download/.test(c)));
+  await watchCommands();
+  await restart.click();
+  await expect(about.getByRole('status')).toContainText('Restarting TesaWorks');
+  await expect.poll(closing).toEqual(['restart_when_closed', 'plugin:window|close']);
+
+  // One click updates and restarts; unsent text makes it ask first.
+  await page.reload();
+  await watchCommands();
+  await page.getByRole('button', { name: 'View changes on GitHub main' }).click();
+  await page.evaluate(async () => {
+    const { useInstanceStore } = await import('/src/store/instanceStore.ts');
+    const { setPanelDraftProtection } = await import('/src/hooks/usePanelDraft.ts');
+    window.draftPanel = 'restart-draft';
+    useInstanceStore.setState({ instances: new Map([['restart-draft', { id: 'restart-draft', name: 'Notes', status: 'idle', config: { cwd: 'C:/fixture', panelView: 'chat' } }]]) });
+    window.draft = pending => setPanelDraftProtection(window.draftPanel, pending);
+    window.draft(true);
+  });
+  await about.getByRole('button', { name: 'Update & Restart' }).click();
+  await expect(about.getByRole('alert')).toContainText('Unsent text would be lost in: Notes');
+  expect(await closing()).toEqual(['download_app_update']);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await about.getByRole('button', { name: 'Not now' }).click();
+  await expect(about.getByRole('alert')).toHaveCount(0);
+  await restart.click();
+  await about.getByRole('button', { name: 'Restart anyway' }).click();
+  await expect.poll(closing).toEqual(['download_app_update', 'restart_when_closed', 'plugin:window|close']);
+  console.log('PASS main notice, comparison, offline retry, manual update, progress across dialog close, next-launch readiness, restart after a warning');
 } finally {
   await browser.close();
 }

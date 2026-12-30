@@ -12,6 +12,7 @@ import App from './App';
 import { officeReady } from './lib/officeStorage';
 import { initStreamBridge } from './lib/streamBridge';
 import { startCliUpdates } from './lib/cliUpdates';
+import { findLivePanels } from './lib/rejoin';
 import { useSettingsStore } from './store/settingsStore';
 import { initPanelBus } from './lib/panelBus';
 import { initOfficeTalk } from './lib/officeTalk';
@@ -26,7 +27,6 @@ import './styles/chat.css';
 import './styles/mosaic.css';
 
 // Register global callbacks for Rust → JS stream data delivery
-startCliUpdates(useSettingsStore.getState().settings.autoUpdateClis);
 initStreamBridge();
 initPanelBus();
 initOfficeTalk();
@@ -38,8 +38,14 @@ initThemeManager();
 void initLanBridge();
 void initTerminalSharing();
 
+// Agents that outlived a crashed page must be known before panels are restored,
+// and their CLIs must not be replaced while they run.
+const live = findLivePanels().then(running => {
+  if (!running) startCliUpdates(useSettingsStore.getState().settings.autoUpdateClis);
+});
+
 // Workspace restore remaps Office profiles. Wait for the local game first.
-void officeReady.then(() => ReactDOM.createRoot(document.getElementById('root')!).render(
+void Promise.all([officeReady, live]).then(() => ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <AuthGate>
       <App />

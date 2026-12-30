@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { BUILD_REVISION } from './buildInfo';
+import { restartApp, restartWarning } from './restartApp';
 
 const repository = 'ahmetdenizyilmaz/tesaworks';
 const api = `https://api.github.com/repos/${repository}`;
@@ -48,12 +49,17 @@ interface UpdateState {
   checking: boolean;
   progress: number | null;
   error: string | null;
+  /** Why a requested restart waits for a second yes. */
+  restartHeld: string | null;
+  restarting: boolean;
   check: () => Promise<void>;
-  download: () => Promise<void>;
+  download: (thenRestart?: boolean) => Promise<void>;
+  restart: (anyway?: boolean) => Promise<void>;
+  cancelRestart: () => void;
 }
 
 export const useMainUpdates = create<UpdateState>((set, get) => ({
-  result: null, checking: false, progress: null, error: null,
+  result: null, checking: false, progress: null, error: null, restartHeld: null, restarting: false,
   check: async () => {
     if (get().checking || get().progress !== null || get().result?.kind === 'ready') return;
     set({ checking: true, error: null });
@@ -73,7 +79,7 @@ export const useMainUpdates = create<UpdateState>((set, get) => ({
       set({ checking: false });
     }
   },
-  download: async () => {
+  download: async (thenRestart = false) => {
     const { result, checking, progress } = get();
     if (result?.kind !== 'available' || checking || progress !== null) return;
     const tip = result.tip;
@@ -87,8 +93,24 @@ export const useMainUpdates = create<UpdateState>((set, get) => ({
       set({ result: { kind: 'ready', tip }, progress: null });
     } catch (error) {
       set({ progress: null, error: typeof error === 'string' ? error : 'Update failed. Please try again.' });
+      return;
+    }
+    // Agents may have started working while the download ran, so look only now.
+    if (thenRestart) await get().restart();
+  },
+  restart: async (anyway = false) => {
+    if (get().restarting || get().progress !== null) return;
+    const held = anyway ? null : restartWarning();
+    set({ restartHeld: held, error: null });
+    if (held) return;
+    set({ restarting: true });
+    try {
+      await restartApp();
+    } catch {
+      set({ restarting: false, error: 'TesaWorks could not restart itself. Close it and open it again.' });
     }
   },
+  cancelRestart: () => set({ restartHeld: null }),
 }));
 
 export function updateMessage(result: MainUpdate | null): string {

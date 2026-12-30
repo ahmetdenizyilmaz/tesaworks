@@ -181,3 +181,21 @@ fn running_process_survives_and_next_manual_launch_runs_the_download() {
         .success());
     assert_eq!(fs::read(folder.0.join("was-launched")).unwrap(), b"new");
 }
+
+#[cfg(windows)]
+#[test]
+fn a_reopened_app_waits_until_the_previous_one_is_gone() {
+    use std::{process::Command, time::Instant};
+    let mut previous = Command::new("ping").args(["-n", "3", "127.0.0.1"])
+        .stdout(std::process::Stdio::null()).spawn().unwrap();
+    std::env::set_var(PREVIOUS_PROCESS, previous.id().to_string());
+    wait_for_previous_process();
+    assert!(previous.try_wait().unwrap().is_some());
+    assert!(std::env::var(PREVIOUS_PROCESS).is_err());
+    // An ordinary start, or a process that is gone or stuck, never holds it up.
+    let started = Instant::now();
+    wait_for_previous_process();
+    wait_for_exit(previous.id(), Duration::from_secs(15));
+    wait_for_exit(std::process::id(), Duration::from_millis(100));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

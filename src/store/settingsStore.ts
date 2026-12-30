@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   forkOpeningMessage: '',
   fontSize: 14,
   fontFamily: "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace",
+  gpuTerminals: true,
   autoSave: true,
   autoUpdateClis: true,
   panelHibernationMinutes: 60,

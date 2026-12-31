@@ -14,6 +14,7 @@ export interface BoardEntry {
   unread: boolean;
   tagId: number;
   sessionKey: string;
+  panelId: string;
   sessionName: string;
   provider: string;
   title: string;

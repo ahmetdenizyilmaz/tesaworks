@@ -162,6 +162,22 @@ try {
   await expect(page.getByRole('region', { name: 'Agent Board', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Read the guide', exact: true })).toBeVisible();
   await expect(badge()).toHaveCount(0);
+  // Who posted: plain text while its panel is closed, otherwise a way there.
+  await expect(page.locator('.board-row-side .board-source')).toHaveText('Project alpha · codex');
+  await expect(page.getByRole('button', { name: /^Go to panel/ })).toHaveCount(0);
+  const alphaPanel = await page.evaluate(() => window.boardFixture.openAlpha());
+  const goTo = page.getByRole('button', { name: 'Go to panel Codex · renamed alpha' });
+  await expect(goTo).toHaveText('Codex · renamed alpha');
+  const done = await page.getByRole('button', { name: 'Mark done Read the guide' }).boundingBox();
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, scale: 'css' });
+  await dragDivider(170);
+  const wideDone = await page.getByRole('button', { name: 'Mark done Read the guide' }).boundingBox();
+  expect((await goTo.boundingBox()).y).toBeGreaterThanOrEqual(wideDone.y + wideDone.height);
+  expect(done.height).toBeGreaterThan(0);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-wide.png'), scale: 'css' });
+  await goTo.click();
+  await expect.poll(() => page.evaluate(() => window.boardFixture.where())).toEqual({ panel: alphaPanel, inFolder: true });
+  await page.evaluate(() => window.boardFixture.leaveFolder());
   await checkDrawerResize();
   await sidebar().click();
   await expect(page.locator('.agent-board')).toHaveCount(0);

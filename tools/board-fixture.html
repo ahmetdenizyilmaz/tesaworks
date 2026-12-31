@@ -16,6 +16,7 @@
       import { MenuBar } from '/src/components/menubar/MenuBar.tsx';
       import { ensurePanelAtLevel, useGroupStore } from '/src/store/groupStore.ts';
       import { useLayoutStore } from '/src/store/layoutStore.ts';
+      import { useInstanceStore } from '/src/store/instanceStore.ts';
       import { BoardSettings } from '/src/components/board/BoardTags.tsx';
       import '/src/styles/global.css';
       import '/src/styles/chat.css';
@@ -26,6 +27,14 @@
       window.boardFixture = { invoke, enterFolder() {
         groups().enterGroup(folder);
         groups().commitEnterGroup();
+      }, openAlpha() {
+        // The panel of the alpha conversation, under a new id as after a restart.
+        const id = useInstanceStore.getState().addInstance({ agentProvider: 'codex', cwd: 'C:/fixture', panelView: 'chat', allowedTools: [] }, 'Codex · renamed alpha');
+        useInstanceStore.getState().updateInstance(id, { codexThreadId: 'thread-alpha' });
+        ensurePanelAtLevel(id, folder, 'terminal');
+        return id;
+      }, leaveFolder() { groups().jumpToLevel(null); }, where() {
+        return { panel: layout().focusedId, inFolder: groups().getCurrentGroupId() === folder };
       }, focusOther() { layout().setFocused(folder); } };
       const el = React.createElement;
       function Fixture() {

@@ -11,10 +11,13 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
+  PanelTop,
   Plus,
 } from 'lucide-react';
 import { TagEditor } from './BoardTags';
 import { OPEN_UNREAD, useBoard, type BoardEntry } from './useBoard';
+import { useBoardPanels } from './useBoardPanels';
+import { goToPanel } from '../../lib/goToPanel';
 import './board.css';
 
 function Preview({ entry, close, open }: { entry: BoardEntry; close: () => void; open: () => void }) {
@@ -86,6 +89,29 @@ function Preview({ entry, close, open }: { entry: BoardEntry; close: () => void;
   );
 }
 
+function PostedBy({ entry, panel, onLost }: {
+  entry: BoardEntry; panel?: { id: string; name: string }; onLost: (message: string) => void;
+}) {
+  // The panel may have been renamed since it posted.
+  const name = panel?.name ?? entry.sessionName;
+  const label = name.toLowerCase().includes(entry.provider.toLowerCase()) ? name : name + ' · ' + entry.provider;
+  if (!panel) return (
+    <small className="board-source" title={label + ' (this panel is closed)'}><span>{label}</span></small>
+  );
+  return (
+    <button
+      className="board-source"
+      aria-label={'Go to panel ' + name}
+      title={'Go to ' + label}
+      onClick={(event) => {
+        if (!goToPanel(panel.id, event.currentTarget.ownerDocument)) onLost('This panel is no longer open.');
+      }}
+    >
+      <PanelTop size={12} /><span>{label}</span>
+    </button>
+  );
+}
+
 export default function BoardView({ active = true }: { active?: boolean }) {
   const { board, error, refresh } = useBoard();
   const [tagId, setTagId] = useState<number | null>(null),
@@ -96,6 +122,7 @@ export default function BoardView({ active = true }: { active?: boolean }) {
     [actionError, setActionError] = useState('');
   const [pending, setPending] = useState<number[]>([]);
   const rows = useRef<HTMLDivElement>(null);
+  const panelOf = useBoardPanels();
   const [revealId, setRevealId] = useState<number | null>(null);
   const unreadByTag = useMemo(() => {
     const counts = new Map<number, number>();
@@ -326,9 +353,6 @@ export default function BoardView({ active = true }: { active?: boolean }) {
                     <span>{entry.title}</span>
                     <small className="board-path">{entry.path}</small>
                   </button>
-                  <small className="board-source">
-                    {entry.sessionName} · {entry.provider}
-                  </small>
                   {/\.(md|markdown)$/i.test(entry.path) && (
                     <button
                       className="board-read"
@@ -341,16 +365,19 @@ export default function BoardView({ active = true }: { active?: boolean }) {
                     </button>
                   )}
                 </div>
-                <button
-                  className="board-done"
-                  aria-label={(entry.done ? 'Reopen ' : 'Mark done ') + entry.title}
-                  aria-pressed={entry.done}
-                  disabled={pending.includes(entry.id)}
-                  onClick={() => void toggle(entry)}
-                >
-                  <Check size={14} />
-                  {entry.done ? 'Done' : 'Mark done'}
-                </button>
+                <div className="board-row-side">
+                  <button
+                    className="board-done"
+                    aria-label={(entry.done ? 'Reopen ' : 'Mark done ') + entry.title}
+                    aria-pressed={entry.done}
+                    disabled={pending.includes(entry.id)}
+                    onClick={() => void toggle(entry)}
+                  >
+                    <Check size={14} />
+                    {entry.done ? 'Done' : 'Mark done'}
+                  </button>
+                  <PostedBy entry={entry} panel={panelOf(entry)} onLost={setActionError} />
+                </div>
               </article>
             ))}
             {!visible.length && !error && (

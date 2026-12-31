@@ -211,6 +211,41 @@
   color: var(--text-secondary);
   font-size: 11px;
 }
+.board-row-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  flex: none;
+  max-width: 42%;
+}
+.board-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  font-family: inherit;
+}
+.board-source svg {
+  flex: none;
+}
+.board-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.board-source {
+  color: var(--accent);
+}
+button.board-source:hover {
+  text-decoration: underline;
+}
+small.board-source {
+  opacity: 0.75;
+}
 .board-path {
   display: block;
   font-weight: normal;
@@ -342,8 +377,12 @@
     gap: 6px;
     flex-wrap: wrap;
   }
-  .board-done {
-    margin-left: auto;
+  .board-row-side {
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    max-width: none;
   }
   .board-file-icon {
     display: none;

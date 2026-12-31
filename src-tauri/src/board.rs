@@ -59,6 +59,7 @@ pub struct Entry {
     unread: bool,
     tag_id: i64,
     session_key: String,
+    panel_id: String,
     session_name: String,
     provider: String,
     path: String,
@@ -117,7 +118,7 @@ fn snapshot(db: &Connection) -> rusqlite::Result<Board> {
     }
     let mut q = db.prepare(
         "SELECT id,tag_id,session_key,session_name,provider,path,title,done,created_at,
-            EXISTS(SELECT 1 FROM board_unread WHERE entry_id=board_entries.id)
+            EXISTS(SELECT 1 FROM board_unread WHERE entry_id=board_entries.id),panel_id
         FROM board_entries ORDER BY done,created_at DESC,id DESC",
     )?;
     let entries = q
@@ -133,6 +134,7 @@ fn snapshot(db: &Connection) -> rusqlite::Result<Board> {
                 done: r.get(7)?,
                 created_at: r.get(8)?,
                 unread: r.get(9)?,
+                panel_id: r.get(10)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -443,6 +445,8 @@ mod tests {
             .iter()
             .all(|e| e.session_key == "claude:existing-thread"));
         assert!(items.iter().any(|e| e.title == "guide.md" && e.done));
+        // The board jumps to the panel that posted last.
+        assert!(items.iter().all(|e| e.panel_id == "restored-panel"));
     }
 }
 #[tauri::command]

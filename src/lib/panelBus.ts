@@ -24,6 +24,7 @@ import { useInstanceStore } from '../store/instanceStore';
 import { useLayoutStore } from '../store/layoutStore';
 import { captureGroupSnapshot, useGroupStore } from '../store/groupStore';
 import { useChatStore } from '../store/chatStore';
+import { conversationId } from './conversationId';
 
 declare global {
   interface Window {
@@ -89,7 +90,7 @@ export function snapshot(): PanelInfoPayload[] {
       busy: antigravity ? antigravity.busy : opencode ? opencode.status.type !== 'idle' : codex?.busy ?? session?.isStreaming ?? false,
       awaiting_user: opencode ? opencode.permissions.length + opencode.questions.length > 0 : (codex?.requests.length ?? session?.controlRequests?.length ?? 0) > 0,
       model: inst.config.model || null,
-      session_id: (inst.config.agentProvider === 'antigravity' ? inst.antigravityConversationId : inst.config.agentProvider === 'opencode' ? inst.opencodeSessionId : inst.config.agentProvider === 'codex' ? inst.codexThreadId : inst.claudeSessionId) || null,
+      session_id: conversationId(inst),
     });
   }
   return out;

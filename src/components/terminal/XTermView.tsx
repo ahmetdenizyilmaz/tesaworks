@@ -5,6 +5,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
+import { HeldMessages } from './HeldMessages';
 import { usePty, isPtySpawned, consumeFreshMount } from '../../hooks/usePty';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useInstanceStore } from '../../store/instanceStore';
@@ -599,10 +600,12 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
         width: '100%',
         height: '100%',
         overflow: 'hidden',
+        position: 'relative',
         isolation: 'isolate',
       }}
     >
       {platformError && <div role="alert">Cannot initialize terminal: {platformError}</div>}
+      <HeldMessages instanceId={instanceId} />
     </div>
   );
 }

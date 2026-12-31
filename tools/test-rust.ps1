@@ -1,6 +1,6 @@
 # Tauri embeds its Windows manifest in app binaries only. Unit-test executables
 # also need common-controls v6 and WebView2Loader.dll before they can start.
-param([switch]$Live, [switch]$Permissions, [switch]$Stable, [switch]$OpenCode, [switch]$CodexStartup, [switch]$Antigravity, [switch]$AntigravityTerminal, [switch]$AntigravityModelRecovery, [switch]$ClaudeSession, [switch]$Fastsh, [switch]$AppUpdate)
+param([switch]$Live, [switch]$Permissions, [switch]$Stable, [switch]$OpenCode, [switch]$CodexStartup, [switch]$Antigravity, [switch]$AntigravityTerminal, [switch]$AntigravityModelRecovery, [switch]$ClaudeSession, [switch]$ClaudeInput, [switch]$Fastsh, [switch]$AppUpdate)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Push-Location $repo
@@ -52,6 +52,7 @@ public static class TesseraTestResource {
         if ($AppUpdate) { & $artifact 'app_update::' '--nocapture' }
         elseif ($CodexStartup) { & $artifact 'live_codex_' '--ignored' '--nocapture' '--test-threads=1' }
         elseif ($ClaudeSession) { & $artifact 'live_claude_tracks_resume_and_clear' '--ignored' '--nocapture' }
+        elseif ($ClaudeInput) { & $artifact 'live_claude_messages_wait' '--ignored' '--nocapture' }
         elseif ($Antigravity -or $AntigravityModelRecovery) {
             if ($Antigravity) {
                 & $artifact 'live_antigravity_turns_resume_cancel_and_isolation' '--ignored' '--nocapture'

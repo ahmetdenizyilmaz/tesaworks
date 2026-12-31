@@ -15,6 +15,7 @@ import { startCliUpdates } from './lib/cliUpdates';
 import { findLivePanels } from './lib/rejoin';
 import { useSettingsStore } from './store/settingsStore';
 import { initPanelBus } from './lib/panelBus';
+import { initHeldMessages } from './lib/heldMessages';
 import { initOfficeTalk } from './lib/officeTalk';
 import { initLaunchBridge } from './lib/launchBridge';
 import { initThemeManager } from './lib/themeManager';
@@ -29,6 +30,7 @@ import './styles/mosaic.css';
 // Register global callbacks for Rust → JS stream data delivery
 initStreamBridge();
 initPanelBus();
+initHeldMessages();
 initOfficeTalk();
 void initCodexBridge();
 initOpenCodeBridge();

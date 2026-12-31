@@ -223,6 +223,8 @@ pub fn run() {
             pty::manager::pty_capabilities,
             pty::manager::pty_spawn,
             pty::manager::pty_write,
+            pty::manager::pty_held,
+            pty::manager::pty_deliver_now,
             pty::manager::pty_submit,
             pty::manager::pty_resize,
             pty::manager::pty_kill,

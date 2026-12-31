@@ -256,9 +256,9 @@ export function takeForkOpeningMessage(instanceId: string): string | null {
 
 /**
  * Terminal panels: paste the opening message once the CLI has had time to
- * start. Exactly one attempt: the paste helper reports a failure when other
- * input interleaves before its Enter, but the text is already in the CLI's
- * input line by then, so resending would submit it twice.
+ * start. Exactly one attempt: the paste helper waits while the person is
+ * typing, and after a failure the text may already be in the CLI's input
+ * line, so resending could submit it twice.
  */
 export function submitForkOpeningToTerminal(instanceId: string, delayMs = 4000): void {
   const text = takeForkOpeningMessage(instanceId);

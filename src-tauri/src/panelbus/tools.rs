@@ -15,6 +15,8 @@ use crate::stream::manager::{StreamJsonManager, TurnOutcome};
 
 const DEFAULT_WAIT_SECS: u64 = 60;
 const MAX_WAIT_SECS: u64 = 300;
+/// How long a sender waits for a terminal to be free before hearing "queued".
+const TERMINAL_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub fn definitions(app: &AppHandle) -> Vec<Value> {
     let mut definitions = vec![
@@ -40,7 +42,7 @@ pub fn definitions(app: &AppHandle) -> Vec<Value> {
         session and is submitted automatically. Reply to a panel-message with this tool, not only in \
         your own conversation. Continue the authorized discussion without asking the user to relay replies. \
         Use wait_for_reply=false for back-and-forth exchanges. Busy Codex recipients queue messages for \
-        automatic delivery; a queued response means accepted, so do not resend. Stop when the task is \
+        automatic delivery, and so do terminals where the person is writing; a queued response means accepted, so do not resend. Stop when the task is \
         resolved, avoiding acknowledgement loops. Set wait_for_reply for an isolated request needing its answer. \
         Sending a message does not approve permissions or bypass a pending prompt. \
         For an allowed HTML app destination, delivery is to its asynchronous inbox; wait_for_reply is ignored. \
@@ -153,6 +155,8 @@ fn list_panels(app: &AppHandle, caller_id: &str) -> Result<Value, String> {
                     "awaiting_user_input": p.awaiting_user,
                     "queued_messages": if p.remote_device_id.is_none() && p.provider.as_deref() == Some("codex") {
                         crate::codex::pending_panel_messages(app, &p.id)
+                    } else if p.remote_device_id.is_none() && p.kind == "terminal" {
+                        crate::pty::manager::held_messages(&app.state::<PtyManager>(), &p.id)
                     } else { 0 },
                     "reachable": p.reachable(),
                     "is_self": p.id == caller_id,
@@ -340,7 +344,7 @@ async fn send_to_panel_traced(app: &AppHandle, caller_id: &str, args: Value, tra
     }
 
     if target.kind == "terminal" {
-        let result = deliver_to_terminal(app, &target, &wrapped, wait).await?;
+        let result = deliver_to_terminal(app, &target, &wrapped, wait, Some(trace)).await?;
         bus.record_inbound_hop(&target.id, hop);
         return Ok(result);
     }
@@ -434,12 +438,31 @@ async fn deliver_to_terminal(
     target: &super::registry::PanelInfo,
     text: &str,
     wait: bool,
+    trace: Option<&str>,
 ) -> Result<Value, String> {
-    let pty = app.state::<PtyManager>();
     if target.awaiting_user {
         return Err("That panel is waiting for a permission response or question; a message cannot answer that prompt.".into());
     }
-    crate::pty::manager::submit_to_instance(&pty, &target.id, text).await?;
+    let sending = {
+        let (app, id, text) = (app.clone(), target.id.clone(), text.to_owned());
+        async move { crate::pty::manager::submit_to_instance(&app, &id, &text).await }
+    };
+    let mut sending = tokio::spawn(sending);
+    let stopped = |e: tokio::task::JoinError| format!("Panel message delivery stopped: {e}");
+    let Ok(result) = tokio::time::timeout(TERMINAL_HOLD, &mut sending).await else {
+        let (app, trace, name) = (app.clone(), trace.map(str::to_owned), target.name.clone());
+        tokio::spawn(async move {
+            let result = sending.await.map_err(stopped).and_then(|r| r);
+            if let Err(error) = &result { eprintln!("[panelbus] held message for {name}: {error}"); }
+            if let Some(trace) = trace {
+                crate::activity::finish_handoff(&app, &trace, &result.map(|_| json!({"delivered": true})));
+            }
+        });
+        return Ok(json!({"accepted": true, "delivered": false, "status": "queued", "panel": target.name,
+            "note": "The person is writing in that terminal, or has a question open there. The message is queued and \
+    goes in by itself once they finish. Do not resend. Continue your work."}));
+    };
+    result.map_err(stopped)??;
     Ok(json!({
         "delivered": true,
         "panel": target.name,
@@ -504,7 +527,7 @@ pub async fn deliver_inbound(
         return crate::codex::deliver(app, &target.id, wrapped, false, DEFAULT_WAIT_SECS).await;
     }
     if target.kind == "terminal" {
-        return deliver_to_terminal(app, &target, wrapped, false).await;
+        return deliver_to_terminal(app, &target, wrapped, false, None).await;
     }
     let stream_state = app.state::<StreamJsonManager>();
     crate::stream::manager::ensure_configured(

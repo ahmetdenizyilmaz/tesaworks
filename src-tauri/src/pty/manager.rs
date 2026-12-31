@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::util::claude_paths;
 use super::input::TerminalInput;
+use super::prompt_box::PromptBox;
 use super::claude_background;
 
 const BUFFER_MAX: usize = 1024 * 1024; // 1MB
@@ -213,6 +214,38 @@ mod background_tests {
         assert!(resumed.windows(2).any(|a| a == ["--resume", "saved-session"]));
         assert!(resumed.contains(&"--dangerously-skip-permissions".into()));
         assert!(resumed.contains(&"--mcp-config".into()));
+    }
+
+    #[test]
+    fn the_input_box_is_read_from_the_terminal_that_a_message_is_for() {
+        let size = PtySize { rows: 10, cols: 40, pixel_width: 0, pixel_height: 0 };
+        let pair = native_pty_system().openpty(size).unwrap();
+        #[cfg(windows)]
+        let mut cmd = { let mut cmd = CommandBuilder::new("cmd.exe"); cmd.args(["/d", "/c", "exit 0"]); cmd };
+        #[cfg(not(windows))]
+        let mut cmd = CommandBuilder::new("true");
+        cmd.env("TESSERA_TEST", "1");
+        let child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+        let input = Arc::new(TerminalInput::new(pair.master.take_writer().unwrap()));
+        let output: Arc<Mutex<OutputBuffer>> = Default::default();
+        let manager = PtyManager::new();
+        manager.instances.lock().unwrap().insert("panel".into(), PtyInstance {
+            master: pair.master, child, input: input.clone(), output_buffer: output.clone(),
+            kill_flag: Default::default(), suppress_events: Default::default(), size: Some(size),
+            _claude_session: None, claude_background: None,
+        });
+        assert_eq!(prompt_box_of(&manager, "panel", &input), PromptBox::Unknown);
+        let rule = "─".repeat(40);
+        output.lock().unwrap().push(&format!("\x1b[1;1H{rule}\x1b[2;1H❯ draft\x1b[3;1H{rule}"));
+        assert_eq!(prompt_box_of(&manager, "panel", &input), PromptBox::Text);
+        output.lock().unwrap().push("\x1b[2;1H❯\x1b[K");
+        assert_eq!(prompt_box_of(&manager, "panel", &input), PromptBox::Empty);
+        // A restarted terminal is another process: never read for the old one.
+        let old = Arc::new(TerminalInput::new(Box::new(std::io::sink())));
+        assert_eq!(prompt_box_of(&manager, "panel", &old), PromptBox::Unknown);
+        assert_eq!(prompt_box_of(&manager, "closed", &input), PromptBox::Unknown);
+        manager.stop_panel("panel").unwrap();
     }
 
     #[cfg(windows)]
@@ -716,8 +749,42 @@ pub fn write_to_session(state: &PtyManager, id: &str, session: &str, data: &str)
     input_for_instance(state, id)?.write_for_session(session, data)
 }
 
-pub async fn submit_to_instance(state: &PtyManager, id: &str, text: &str) -> Result<(), String> {
-    input_for_instance(state, id)?.submit(text).await
+/// Paste a message and press Enter. Waits while the person has unsent text in
+/// that terminal or a question is open there, so this can take a long time.
+pub async fn submit_to_instance(app: &AppHandle, id: &str, text: &str) -> Result<(), String> {
+    let input = input_for_instance(&app.state::<PtyManager>(), id)?;
+    input.submit(text, || prompt_box_of(&app.state::<PtyManager>(), id, &input), |count| {
+        let _ = app.emit("pty-held", serde_json::json!({ "id": id, "count": count }));
+    }).await
+}
+
+fn prompt_box_of(state: &PtyManager, id: &str, input: &Arc<TerminalInput>) -> PromptBox {
+    let Some((size, output)) = state.instances.lock().ok().and_then(|instances| {
+        let instance = instances.get(id).filter(|instance| Arc::ptr_eq(&instance.input, input))?;
+        Some((instance.size?, instance.output_buffer.clone()))
+    }) else { return PromptBox::Unknown };
+    let Ok(output) = output.lock().map(|buffer| buffer.bytes.clone()) else { return PromptBox::Unknown };
+    let mut terminal = vt100::Parser::new(size.rows, size.cols, 0);
+    terminal.process(&output);
+    super::prompt_box::read(terminal.screen())
+}
+
+/// Messages a terminal has not received yet.
+pub fn held_messages(state: &PtyManager, id: &str) -> usize {
+    input_for_instance(state, id).map_or(0, |input| input.waiting())
+}
+
+#[tauri::command]
+pub fn pty_held(state: tauri::State<'_, PtyManager>) -> Result<HashMap<String, usize>, String> {
+    let instances = state.instances.lock().map_err(|e| e.to_string())?;
+    Ok(instances.iter().map(|(id, instance)| (id.clone(), instance.input.waiting())).filter(|(_, count)| *count > 0).collect())
+}
+
+/// The person chose not to wait for their unsent text to be sent.
+#[tauri::command]
+pub fn pty_deliver_now(id: String, state: tauri::State<'_, PtyManager>) -> Result<(), String> {
+    input_for_instance(&state, &id)?.deliver_now();
+    Ok(())
 }
 
 /// Paste `text` into a running terminal panel and press Enter, the same way
@@ -726,9 +793,9 @@ pub async fn submit_to_instance(state: &PtyManager, id: &str, text: &str) -> Res
 pub async fn pty_submit(
     id: String,
     text: String,
-    state: tauri::State<'_, PtyManager>,
+    app: AppHandle,
 ) -> Result<(), String> {
-    submit_to_instance(&state, &id, &text).await
+    submit_to_instance(&app, &id, &text).await
 }
 
 #[tauri::command]

@@ -1,0 +1,7 @@
+/* A short pause at the end of typing is normal: only show a real wait. */
+.held-messages { position: absolute; top: 6px; right: 18px; z-index: 12; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 36px); padding: 4px 5px 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font: 12px/1.4 var(--font-ui, system-ui, sans-serif); animation: held-messages-in .15s ease-out .5s backwards; }
+.held-messages span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.held-messages button { flex: none; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.held-messages button:hover { background: var(--border); }
+@keyframes held-messages-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
+@media (prefers-reduced-motion: reduce) { .held-messages { animation-duration: 1ms; } }

@@ -1,4 +1,5 @@
 import { useInstanceStore } from '../store/instanceStore';
+import { heldMessages, setHeldMessages } from './heldMessages';
 
 // Monotonic activity counters avoid store updates on every terminal byte.
 // Both user input and fresh output invalidate an in-progress idle check.
@@ -14,7 +15,8 @@ export function noteTerminalInput(id: string, data: string) {
   else if (/^\x1b\[[AB]$/.test(data)) terminalDrafts.add(id);
   else if (data.replace(/\x1b\[[0-9;?]*[a-zA-Z~]/g, '').length) terminalDrafts.add(id);
 }
-export function hasTerminalDraft(id: string) { return terminalDrafts.has(id); }
+/** Unsent text, or a message from another panel that waits for it. */
+export function hasTerminalDraft(id: string) { return terminalDrafts.has(id) || heldMessages(id) > 0; }
 export function touchPanel(id: string) {
   revisions.set(id, (revisions.get(id) ?? 0) + 1);
   const inst = useInstanceStore.getState().instances.get(id);
@@ -32,4 +34,4 @@ export function setPanelViewed(id: string, viewed: boolean, source = 'panel') {
   if (sources.size) focused.set(id, sources); else focused.delete(id);
 }
 export function isPanelViewed(id: string) { return focused.has(id); }
-export function forgetPanelActivity(id: string) { revisions.delete(id); focused.delete(id); terminalDrafts.delete(id); }
+export function forgetPanelActivity(id: string) { revisions.delete(id); focused.delete(id); terminalDrafts.delete(id); setHeldMessages(id, 0); }

@@ -27,3 +27,6 @@ Thumbs.db
 /screenshot_*.txt
 
 .tmp/
+
+# The built-in desktop controller, made by tools/build-computer-engine.py
+src-tauri/resources/computer-engine/

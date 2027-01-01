@@ -46,7 +46,7 @@ export default defineConfig({
     target: 'esnext',
     minify: 'esbuild',
     rollupOptions: {
-      input: { main: path.resolve(__dirname, 'index.html'), detached: path.resolve(__dirname, 'detached.html') },
+      input: { main: path.resolve(__dirname, 'index.html'), detached: path.resolve(__dirname, 'detached.html'), ask: path.resolve(__dirname, 'ask.html') },
       output: {
         manualChunks: {
           pixi: ['pixi.js'],

@@ -5,9 +5,12 @@ import { create } from 'zustand';
 interface Panel { panel: string; name: string; purpose: string }
 export interface ComputerControlStatus {
   enabled: boolean;
+  /** The user's own copy of the controller; empty for the built-in one. */
   folder: string;
   /** Whether that folder really holds the desktop controller. */
   found: boolean;
+  /** Development builds may come without the controller. */
+  builtIn: boolean;
   holder: Panel | null;
   request: (Panel & { id: number }) | null;
 }

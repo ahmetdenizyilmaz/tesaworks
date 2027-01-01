@@ -4,10 +4,10 @@
 //! computer approves it, and only then is the desktop engine started. It is
 //! stopped again when the panel finishes, closes or goes quiet, so nothing is
 //! kept in memory between uses.
-use super::engine::{locate, Engine};
+use super::{bundle, engine::{locate, Engine}, popup};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -19,9 +19,9 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 const APPROVAL_WAIT: Duration = Duration::from_secs(45);
 const REQUEST_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
-pub const TOOLS: [&str; 13] = [
+pub const TOOLS: [&str; 14] = [
     "computer_start", "computer_stop", "computer_windows", "computer_controls", "computer_click", "computer_type",
-    "computer_key", "computer_steps", "computer_point", "computer_focus", "computer_open", "computer_screenshot", "computer_read_text",
+    "computer_key", "computer_steps", "computer_point", "computer_focus", "computer_open", "computer_screenshot", "computer_read_text", "computer_ask",
 ];
 
 /// Time for a program to redraw before its window is read again.
@@ -42,13 +42,23 @@ Steps wait for their own target to appear, so add no waits between them.\n\
 6. For things without a name (drawings, games, icons) take computer_screenshot, then computer_point at positions in that picture: click, drag, hover. Do several clicks or drags in one call; the reply shows the result.\n\
 7. A reply starting with STOP means the user took the computer back: stop at once and tell them what is done and what is left.\n\
 8. Ask the user before anything that sends, buys, deletes or submits.\n\
-9. Close a popup inside a web page with the escape key, not with a control called Close. When the action you are about to send completes the job, give it finish=true: it returns the computer to the user as soon as the action has worked, and its reply still shows the result. Otherwise call computer_stop when done.";
+9. When you need something only the user knows or can do (a code from their phone, a password, a captcha, a choice), call computer_ask instead of giving up or ending the job. \
+For a code or password give window and field: it is typed in for you and not shown to you. Never ask for one in the chat.\n\
+10. Close a popup inside a web page with the escape key, not with a control called Close. When the action you are about to send completes the job, give it finish=true: it returns the computer to the user as soon as the action has worked, and its reply still shows the result. Otherwise call computer_stop when done.";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
     enabled: bool,
     folder: String,
+}
+
+impl Settings {
+    /// The user's own copy of the controller. One that is gone is ignored: the
+    /// built-in controller then does the work.
+    fn own(&self) -> Option<PathBuf> {
+        Some(PathBuf::from(&self.folder)).filter(|folder| !self.folder.is_empty() && locate(folder).is_some())
+    }
 }
 
 struct Holder {
@@ -59,6 +69,8 @@ struct Holder {
     used: Instant,
     active: usize,
     engine: Arc<OnceCell<Engine>>,
+    /// Answers the agent was not shown. Left out of what it reads afterwards.
+    private: Vec<String>,
 }
 
 struct Request {
@@ -69,11 +81,43 @@ struct Request {
     asked: Instant,
 }
 
+/// Something the panel in control needs from the person at the computer.
+struct Question {
+    id: u64,
+    panel: String,
+    name: String,
+    wanted: Wanted,
+    asked: Instant,
+    reply: Option<Reply>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Wanted {
+    text: String,
+    choices: Vec<String>,
+    /// The window to return to, and the field TesaWorks types the answer into.
+    window: String,
+    field: String,
+    /// One key after another: a code split over several boxes.
+    keys: bool,
+    secret: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "text")]
+pub enum Reply {
+    Text(String),
+    /// The person did it in the app.
+    Done,
+    Skipped,
+}
+
 #[derive(Default)]
 struct State {
     settings: Settings,
     holder: Option<Holder>,
     request: Option<Request>,
+    question: Option<Question>,
     next: u64,
 }
 
@@ -107,12 +151,8 @@ enum Ask {
 
 impl Desk {
     pub fn load(file: PathBuf) -> Self {
-        let mut settings: Settings = std::fs::read(&file).ok()
+        let settings: Settings = std::fs::read(&file).ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-        if settings.folder.is_empty() {
-            settings.folder = dirs::home_dir().and_then(|home| find_folder(&home.join("Desktop")))
-                .map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        }
         Self { state: Mutex::new(State { settings, ..Default::default() }), changed: Notify::new(), file }
     }
 
@@ -122,7 +162,7 @@ impl Desk {
 
     pub fn available(&self) -> bool {
         let settings = self.lock().settings.clone();
-        settings.enabled && locate(Path::new(&settings.folder)).is_some()
+        settings.enabled && (settings.own().is_some() || bundle::included())
     }
 
     fn ask(&self, panel: &str, name: &str, purpose: &str) -> Result<Ask, String> {
@@ -152,7 +192,7 @@ impl Desk {
         let request = state.request.take().unwrap();
         let holder = allow.then(|| Holder {
             id: request.id, panel: request.panel, name: request.name, purpose: request.purpose,
-            used: Instant::now(), active: 0, engine: Arc::default(),
+            used: Instant::now(), active: 0, engine: Arc::default(), private: vec![],
         });
         let id = holder.as_ref().map(|h| h.id);
         state.holder = holder;
@@ -199,6 +239,7 @@ impl Desk {
         let holder = {
             let mut state = self.lock();
             if !state.holder.as_ref().is_some_and(|h| matches(&h.panel, h.id)) { return false; }
+            state.question = None;
             state.holder.take().unwrap()
         };
         self.changed.notify_waiters();
@@ -208,9 +249,9 @@ impl Desk {
 
     async fn use_engine(&self, panel: &str, tool: &str, arguments: Value) -> Result<Vec<Value>, String> {
         let turn = self.turn(panel)?;
-        let folder = self.lock().settings.folder.clone();
+        let folder = self.lock().settings.own();
         let started = turn.engine.get_or_try_init(|| async {
-            Engine::start(Path::new(&folder), &format!("TesaWorks: {}", turn.name)).await
+            Engine::start(folder.as_deref(), &format!("TesaWorks: {}", turn.name)).await
         }).await;
         let engine = match started {
             Ok(engine) => engine,
@@ -231,14 +272,80 @@ impl Desk {
         if result.as_ref().is_ok_and(|content| user_aborted(content)) {
             self.release(|_, id| id == turn.id).await;
         }
-        result
+        let private = self.lock().holder.as_ref().map(|h| h.private.clone()).unwrap_or_default();
+        match result {
+            Ok(mut content) => { content.iter_mut().for_each(|block| hide(block, &private)); Ok(content) }
+            Err(error) => Err(hidden(&error, &private)),
+        }
+    }
+
+    /// One question at a time. Asking the same again continues to wait for it.
+    fn question(&self, panel: &str, wanted: Wanted) -> Result<u64, String> {
+        let mut state = self.lock();
+        let name = match &state.holder {
+            Some(holder) if holder.panel == panel => holder.name.clone(),
+            _ => return Err("This panel does not control the computer. Call computer_start first.".into()),
+        };
+        if let Some(question) = state.question.as_ref().filter(|q| q.wanted == wanted) { return Ok(question.id); }
+        state.next += 1;
+        let id = state.next;
+        state.question = Some(Question { id, panel: panel.into(), name, wanted, asked: Instant::now(), reply: None });
+        drop(state);
+        self.changed.notify_waiters();
+        Ok(id)
+    }
+
+    pub(super) fn reply(&self, question: u64, reply: Reply) -> Result<(), String> {
+        let mut state = self.lock();
+        if matches!(&reply, Reply::Text(text) if text.trim().is_empty() || text.chars().count() > 4000) { return Err("Enter an answer.".into()); }
+        let waiting = state.question.as_mut().filter(|q| q.id == question && q.reply.is_none()).ok_or("That question is no longer waiting.")?;
+        waiting.reply = Some(reply);
+        drop(state);
+        self.changed.notify_waiters();
+        Ok(())
+    }
+
+    /// `Ok(None)` when there is no answer yet; an error when control ended meanwhile.
+    async fn replied(&self, question: u64, limit: Duration) -> Result<Option<Reply>, String> {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            {
+                let mut state = self.lock();
+                let waiting = state.question.as_ref().filter(|q| q.id == question)
+                    .ok_or("STOP: the user took the computer back. Do not continue; tell them what is done and what is left.")?;
+                if let Some(reply) = waiting.reply.clone() {
+                    state.question = None;
+                    return Ok(Some(reply));
+                }
+            }
+            if tokio::time::timeout_at(deadline, changed).await.is_err() { return Ok(None); }
+        }
+    }
+
+    /// What a small window over the other apps should show now, and its key.
+    fn popup(&self) -> Option<(String, Value)> {
+        let state = self.lock();
+        if let Some(q) = state.question.as_ref().filter(|q| q.reply.is_none()) {
+            return Some((format!("question-{}", q.id), json!({"kind":"question","id":q.id,"panel":q.panel,"name":q.name,"text":q.wanted.text,
+                "choices":q.wanted.choices,"window":q.wanted.window,"field":q.wanted.field,"secret":q.wanted.secret})));
+        }
+        state.request.as_ref().map(|r| (format!("request-{}", r.id),
+            json!({"kind":"request","id":r.id,"panel":r.panel,"name":r.name,"text":r.purpose})))
     }
 
     /// True once this holder is gone, by going quiet or otherwise.
     async fn expire(&self, id: u64, idle: Duration) -> bool {
-        let quiet = match &self.lock().holder {
-            Some(h) if h.id == id => h.active == 0 && h.used.elapsed() >= idle,
-            _ => return true,
+        let quiet = {
+            let state = self.lock();
+            // Somebody may be looking for their phone.
+            let asking = state.question.as_ref().is_some_and(|q| q.asked.elapsed() < REQUEST_LIFETIME);
+            match &state.holder {
+                Some(h) if h.id == id => h.active == 0 && h.used.elapsed() >= idle && !asking,
+                _ => return true,
+            }
         };
         quiet && self.release(|_, holder| holder == id).await
     }
@@ -260,7 +367,8 @@ impl Desk {
         json!({
             "enabled": state.settings.enabled,
             "folder": state.settings.folder,
-            "found": locate(Path::new(&state.settings.folder)).is_some(),
+            "found": state.settings.own().is_some(),
+            "builtIn": bundle::included(),
             "holder": state.holder.as_ref().map(|h| json!({"panel":h.panel,"name":h.name,"purpose":h.purpose})),
             "request": state.request.as_ref().map(|r| json!({"id":r.id,"panel":r.panel,"name":r.name,"purpose":r.purpose})),
         })
@@ -271,13 +379,33 @@ impl Desk {
     }
 }
 
-/// `<Desktop>/desktop controller`, or one folder deeper.
-fn find_folder(desktop: &Path) -> Option<PathBuf> {
-    let inside = std::fs::read_dir(desktop).ok()?.flatten().map(|e| e.path());
-    std::iter::once(desktop.to_path_buf()).chain(inside).map(|p| p.join("desktop controller")).find(|p| locate(p).is_some())
+const HIDDEN: &str = "(hidden)";
+
+/// Take the answers out of a text, also where the engine cut a long one short
+/// or escaped it. One or two characters are left alone: they are everywhere.
+fn hidden(text: &str, private: &[String]) -> String {
+    let forms: Vec<Vec<char>> = private.iter().filter(|p| p.chars().count() > 2)
+        .flat_map(|p| [p.clone(), p.replace('\\', "\\\\"), p.replace('\\', "\\\\").replace('\'', "\\'"), p.replace('\\', "\\\\").replace('"', "\\\"")])
+        .map(|p| p.chars().collect()).collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut shown, mut at) = (String::new(), 0);
+    while at < text.len() {
+        // The longest form wins: a shorter one would leave the rest readable.
+        let same = forms.iter().filter_map(|form| {
+            let same = form.iter().zip(&text[at..]).take_while(|(a, b)| a == b).count();
+            (same == form.len() || same >= 8).then_some(same)
+        }).max();
+        match same {
+            Some(same) => { shown.push_str(HIDDEN); at += same; }
+            None => { shown.push(text[at]); at += 1; }
+        }
+    }
+    shown
+}
+fn hide(block: &mut Value, private: &[String]) {
+    if let Some(text) = block["text"].as_str().filter(|_| !private.is_empty()) { block["text"] = hidden(text, private).into(); }
 }
 
-/// Esc+Esc ends control for good: continuing needs a new approval.
 fn starts(content: &[Value], with: &str) -> bool {
     content.first().and_then(|c| c["text"].as_str()).is_some_and(|t| t.starts_with(with))
 }
@@ -285,6 +413,7 @@ fn stopped(content: &[Value]) -> bool { starts(content, "STOP") }
 /// The action closed the window or changed its title.
 fn no_window(content: &[Value]) -> bool { starts(content, "No window matching") }
 
+/// Esc+Esc ends control for good: continuing needs a new approval.
 fn user_aborted(content: &[Value]) -> bool {
     content.iter().filter_map(|b| b["text"].as_str())
         .any(|t| (t.starts_with("STOP:") || t.starts_with("DENIED")) && t.contains("ESC+ESC"))
@@ -460,7 +589,73 @@ fn tool_list() -> Vec<Value> {
             json!({"window":window}), &[]),
         tool("computer_read_text", "Read text drawn inside controls that have no name, when computer_controls misses something.",
             json!({"window":window}), &["window"]),
+        tool("computer_ask", "Ask the person at the computer for something only they know or can do: a code sent to their phone, a password, a captcha, a choice. \
+            A small window appears over the app and your job goes on with their answer. Not for things you can find out yourself.",
+            json!({"question":{"type":"string","description":"One or two short sentences: what you need and for which app or site."},
+                "choices":{"type":"array","items":{"type":"string"},"description":"Up to 6 answers to pick from, if there are only a few."},
+                "window":{"type":"string","description":"Part of the title of the window you are working in."},
+                "field":{"type":"string","description":"For a code or password: the name of the field in that window. The answer is typed into it and you are not told what it was. Needs window."},
+                "key_by_key":{"type":"boolean","description":"true when the code is split over several boxes: give the first box as field."},
+                "secret":{"type":"boolean","description":"true for a password: dots are shown while the user types."}}), &["question"]),
     ]
+}
+
+fn wanted(args: &Value) -> Result<Wanted, String> {
+    let short = |text: String, limit: usize| text.chars().take(limit).collect::<String>();
+    let given = match &args["choices"] {
+        Value::String(raw) => serde_json::from_str(raw).unwrap_or(Value::Null),
+        other => other.clone(),
+    };
+    let wanted = Wanted {
+        text: short(required(args, "question")?, 600),
+        choices: given.as_array().into_iter().flatten().filter_map(|c| c.as_str()).map(|c| short(c.trim().into(), 120)).filter(|c| !c.is_empty()).take(6).collect(),
+        window: text(args, "window"), field: text(args, "field"), secret: flag(args, "secret"),
+        // Single keys are named in the engine's on-screen status; a password is set in one go.
+        keys: flag(args, "key_by_key") && !flag(args, "secret"),
+    };
+    if !wanted.field.is_empty() && wanted.window.is_empty() { return Err("`field` needs `window`".into()); }
+    if wanted.secret && wanted.field.is_empty() { return Err("A password needs `window` and `field`, so that it can be typed in without being shown to you.".into()); }
+    Ok(wanted)
+}
+
+/// Ask, wait, go back to the app and, for a field, type the answer there.
+async fn ask(app: &AppHandle, desk: &Desk, panel: &str, args: &Value) -> Result<Vec<Value>, String> {
+    let wanted = wanted(args)?;
+    let id = desk.question(panel, wanted.clone())?;
+    announce(app);
+    let waiting = desk.popup().is_some_and(|(key, _)| key == format!("question-{id}"));
+    if waiting && !popup::open() {
+        let _ = desk.reply(id, Reply::Skipped);
+        let _ = desk.replied(id, Duration::ZERO).await;
+        return Err("The question could not be shown. Ask the user in your conversation instead.".into());
+    }
+    let Some(reply) = desk.replied(id, APPROVAL_WAIT).await? else {
+        return Ok(say("Still waiting for the user's answer. Call computer_ask once more with exactly the same arguments to keep waiting."));
+    };
+    announce(app);
+    enter(desk, panel, &wanted, reply).await
+}
+
+async fn enter(desk: &Desk, panel: &str, wanted: &Wanted, reply: Reply) -> Result<Vec<Value>, String> {
+    let Reply::Text(answer) = reply else {
+        desk.use_engine(panel, "user_answered", json!({"window":wanted.window})).await?;
+        return Ok(say(if reply == Reply::Done { "The user did it themselves in the app. Look at the window and go on." }
+            else { "The user closed the question without an answer. Do not ask the same again; go on without it, or stop and tell them what is missing." }));
+    };
+    let typed = !wanted.field.is_empty();
+    if typed {
+        if let Some(holder) = desk.lock().holder.as_mut().filter(|h| h.panel == panel) { holder.private.push(answer.clone()); }
+    }
+    // The answer was typing and clicking too: tell the engine it was invited.
+    let back = desk.use_engine(panel, "user_answered", json!({"window":wanted.window})).await?;
+    if stopped(&back) { return Ok(back); }
+    if !typed { return Ok(say(format!("The user answered: {answer}"))); }
+    let steps = if wanted.keys { json!([{"do":"click","name":wanted.field},{"do":"type","text":answer}]) }
+        else { json!([{"do":"set","name":wanted.field,"value":answer}]) };
+    let mut content = say(format!("The user answered; TesaWorks typed it into \"{}\". You are not told what it was.", wanted.field));
+    content.extend(desk.use_engine(panel, "do_steps", json!({"steps":steps.to_string(),"window":wanted.window,"stop_on_error":true})).await?);
+    content.extend(desk.use_engine(panel, "find_controls", json!({"window":wanted.window,"only_named":true,"filter":"","follow":true})).await?);
+    Ok(content)
 }
 
 fn say(message: impl Into<String>) -> Vec<Value> {
@@ -468,7 +663,9 @@ fn say(message: impl Into<String>) -> Vec<Value> {
 }
 
 fn announce(app: &AppHandle) {
-    let _ = app.emit(CHANGED, app.state::<Desk>().status());
+    let desk = app.state::<Desk>();
+    let _ = app.emit(CHANGED, desk.status());
+    popup::show(app, desk.popup());
 }
 
 pub async fn call(app: &AppHandle, panel: &str, name: &str, args: Value) -> Result<Vec<Value>, String> {
@@ -483,6 +680,8 @@ pub async fn call(app: &AppHandle, panel: &str, name: &str, args: Value) -> Resu
     }
     let result = if name == "computer_start" {
         start(app, &desk, panel, &args).await
+    } else if name == "computer_ask" {
+        ask(app, &desk, panel, &args).await
     } else {
         let (tool, arguments) = translate(name, &args)?;
         let mut result = desk.use_engine(panel, tool, arguments).await;
@@ -569,6 +768,14 @@ pub async fn computer_control_answer(request: u64, allow: bool, app: AppHandle) 
     Ok(())
 }
 
+/// Only from the small window, see `popup`.
+#[tauri::command]
+pub async fn computer_question_answer(question: u64, reply: Reply, app: AppHandle) -> Result<(), String> {
+    app.state::<Desk>().reply(question, reply)?;
+    announce(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn computer_control_stop(app: AppHandle) {
     app.state::<Desk>().release(|_, _| true).await;
@@ -579,8 +786,11 @@ pub async fn computer_control_stop(app: AppHandle) {
 pub async fn computer_control_configure(enabled: bool, folder: String, app: AppHandle) -> Result<(), String> {
     let desk = app.state::<Desk>();
     let settings = Settings { enabled, folder: folder.trim().into() };
-    if enabled && locate(Path::new(&settings.folder)).is_none() {
-        return Err("Choose the desktop controller folder: it contains agent\\mcp_bridge.py and .venv.".into());
+    if !settings.folder.is_empty() && settings.own().is_none() {
+        return Err("That folder is not a desktop controller: it should contain agent\\mcp_bridge.py and .venv.".into());
+    }
+    if enabled && settings.folder.is_empty() && !bundle::included() {
+        return Err("This build comes without the desktop controller. Choose your own copy.".into());
     }
     if let Some(parent) = desk.file.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
     std::fs::write(&desk.file, serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?)
@@ -599,6 +809,7 @@ pub async fn computer_control_configure(enabled: bool, folder: String, app: AppH
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn desk() -> Desk {
         Desk { state: Mutex::default(), changed: Notify::new(), file: PathBuf::new() }
@@ -701,11 +912,151 @@ mod tests {
         assert!(desk.turn("a").is_err());
     }
 
+    #[tokio::test]
+    async fn a_question_waits_for_its_answer_and_keeps_control() {
+        let desk = Arc::new(desk());
+        let code = Wanted { text: "The code?".into(), ..Default::default() };
+        assert!(desk.question("a", code.clone()).is_err(), "only the panel in control may ask");
+        let turn = grant(&desk, "a");
+        let id = desk.question("a", code.clone()).unwrap();
+        assert!(desk.question("b", code.clone()).is_err());
+        let (key, shown) = desk.popup().unwrap();
+        assert_eq!((key, &shown["text"], &shown["name"]), (format!("question-{id}"), &json!("The code?"), &json!("a")));
+        assert!(!desk.expire(turn, Duration::ZERO).await, "somebody may be looking for their phone");
+
+        // The model is told to call again before its own time limit.
+        assert_eq!(desk.replied(id, Duration::from_millis(30)).await, Ok(None));
+        assert_eq!(desk.question("a", code.clone()).unwrap(), id, "the same question, not a second window");
+        assert!(desk.reply(id, Reply::Text("  ".into())).is_err() && desk.reply(id + 1, Reply::Done).is_err());
+        let waiter = tokio::spawn({ let desk = desk.clone(); async move { desk.replied(id, Duration::from_secs(5)).await } });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        desk.reply(id, Reply::Text("123456".into())).unwrap();
+        assert!(desk.reply(id, Reply::Done).is_err(), "one answer");
+        assert_eq!(waiter.await.unwrap(), Ok(Some(Reply::Text("123456".into()))));
+        assert!(desk.popup().is_none());
+
+        // Answered between two calls: the next one gets it at once.
+        let id = desk.question("a", code.clone()).unwrap();
+        desk.reply(id, Reply::Skipped).unwrap();
+        assert!(desk.popup().is_none());
+        assert_eq!(desk.replied(desk.question("a", code.clone()).unwrap(), Duration::ZERO).await, Ok(Some(Reply::Skipped)));
+
+        // Stop also ends the question.
+        let id = desk.question("a", code.clone()).unwrap();
+        let waiter = tokio::spawn({ let desk = desk.clone(); async move { desk.replied(id, Duration::from_secs(5)).await } });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        desk.release(|_, _| true).await;
+        assert!(waiter.await.unwrap().unwrap_err().starts_with("STOP:") && desk.popup().is_none());
+    }
+
+    #[tokio::test]
+    async fn answers_for_a_field_are_typed_in_and_never_shown_to_the_agent() {
+        let desk = desk();
+        grant(&desk, "a");
+        mock(&desk).await;
+        let secret = "correct horse's battery";
+        let field = Wanted { text: "Password?".into(), window: "Bank".into(), field: "Password".into(), secret: true, ..Default::default() };
+        let said = words(&enter(&desk, "a", &field, Reply::Text(secret.into())).await.unwrap());
+        // The stand-in engine repeats what it was asked to do.
+        assert!(said.contains("do_steps") && said.contains("Password") && said.contains("Bank") && said.contains(HIDDEN), "{said}");
+        assert!(!said.contains("horse"), "{said}");
+        let later = words(&desk.use_engine("a", "echo", json!({"seen":format!("x {secret} y")})).await.unwrap());
+        assert!(!later.contains("horse") && later.contains(" y"), "{later}");
+        let cut = hidden("Edit = 'correct horse\\'s ba…' (23 characters)", &[secret.into()]);
+        assert_eq!(cut, "Edit = '(hidden)…' (23 characters)");
+        assert_eq!(hidden("42 ab abc ABCDEFGH", &["ab".into(), "abc".into()]), "42 ab (hidden) ABCDEFGH");
+
+        let plain = Wanted { text: "Which size?".into(), ..Default::default() };
+        assert!(words(&enter(&desk, "a", &plain, Reply::Text("Large".into())).await.unwrap()).contains("Large"));
+        assert!(words(&enter(&desk, "a", &plain, Reply::Done).await.unwrap()).contains("themselves"));
+        assert!(words(&enter(&desk, "a", &plain, Reply::Skipped).await.unwrap()).contains("without an answer"));
+        desk.release(|_, _| true).await;
+    }
+
+    /// The built-in controller on a real screen, without any Python on the PC.
+    /// Run by GitHub before a build is published: `tools/test-rust.ps1 -ComputerEngine`.
+    #[tokio::test]
+    #[ignore = "uses the screen, mouse and keyboard"]
+    async fn live_built_in_controller() {
+        const WINDOW: &str = "TesaWorks controller test";
+        let home = std::env::temp_dir().join(format!("tesaworks-live-{}", uuid::Uuid::new_v4()));
+        // Nothing but Windows itself may be needed.
+        std::env::set_var("PATH", r"C:\Windows\System32;C:\Windows\System32\WindowsPowerShell\v1.0");
+        assert!(bundle::included(), "run tools/build-computer-engine.py first");
+        let folder = bundle::folder_in(&home).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/computer-test-window.ps1");
+        let mut window = tokio::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script)
+            .creation_flags(0x0800_0000).kill_on_drop(true).spawn().unwrap();
+
+        let desk = desk();
+        grant(&desk, "a");
+        let cell = desk.lock().holder.as_ref().unwrap().engine.clone();
+        let began = Instant::now();
+        let engine = Engine::start_in(&folder, Some(&home.join("data")), "TesaWorks: live test").await.unwrap();
+        eprintln!("started in {:?}", began.elapsed());
+        assert!(cell.set(engine).is_ok());
+        let run = |tool: &'static str, args: Value| {
+            let desk = &desk;
+            async move {
+                let (name, args) = translate(tool, &args).unwrap();
+                let began = Instant::now();
+                let content = desk.use_engine("a", name, args).await.unwrap_or_else(|e| panic!("{tool}: {e}"));
+                eprintln!("{tool} in {:?}: {}", began.elapsed(), words(&content));
+                content
+            }
+        };
+        let taken = desk.use_engine("a", "take_control", json!({})).await.unwrap();
+        assert!(!stopped(&taken), "{}", words(&taken));
+        let mut seen = String::new();
+        for _ in 0..30 {
+            seen = words(&run("computer_controls", json!({"window":WINDOW})).await);
+            if seen.contains("Send") { break; }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        assert!(seen.contains("Send") && seen.contains("Code"), "{seen}");
+
+        // Typing into a field, a click, and the words that follow from them.
+        run("computer_type", json!({"window":WINDOW,"name":"Code","text":"ığü 42"})).await;
+        run("computer_click", json!({"window":WINDOW,"name":"Send"})).await;
+        assert!(words(&run("computer_controls", json!({"window":WINDOW,"all":true})).await).contains("Received 6 characters"));
+        // Real keys and a real mouse click, which take another road.
+        let typed = run("computer_steps", json!({"window":WINDOW,"steps":[{"do":"click","name":"Code"},{"do":"key","keys":"ctrl+a"},{"do":"type","text":"123456789"}]})).await;
+        assert!(worked("computer_steps", &typed), "{}", words(&typed));
+        let pictures = run("computer_screenshot", json!({"window":WINDOW})).await;
+        assert!(pictures.iter().any(|b| b["type"] == "image" && b["data"].as_str().is_some_and(|d| d.len() > 1000)));
+
+        // An answer from the person, entered without telling the agent.
+        let field = Wanted { text: "Code?".into(), window: WINDOW.into(), field: "Code".into(), ..Default::default() };
+        let said = words(&enter(&desk, "a", &field, Reply::Text("7351 9024 66".into())).await.unwrap());
+        eprintln!("computer_ask: {said}");
+        assert!(!said.contains("7351") && !said.contains("STOP"), "{said}");
+        run("computer_click", json!({"window":WINDOW,"name":"Send"})).await;
+        assert!(words(&run("computer_controls", json!({"window":WINDOW,"all":true})).await).contains("Received 12 characters"));
+
+        assert!(desk.release(|_, _| true).await);
+        assert!(cell.get().unwrap().exited().await, "nothing may stay in memory");
+        let _ = window.kill().await;
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn questions_are_checked_before_anything_is_shown() {
+        assert!(wanted(&json!({})).is_err() && wanted(&json!({"question":"x","field":"Code"})).is_err());
+        assert!(wanted(&json!({"question":"Your password?","secret":true})).is_err(), "a password is never told to the agent");
+        let asked = wanted(&json!({"question":" Which? ","choices":"[\"A\",\" \",\"B\"]","window":"w","field":"f","key_by_key":"true"})).unwrap();
+        assert_eq!((asked.text.as_str(), asked.choices, asked.keys), ("Which?", vec!["A".to_string(), "B".into()], true));
+        // What the small window sends.
+        assert_eq!(serde_json::from_value::<Reply>(json!({"kind":"text","text":"1"})).unwrap(), Reply::Text("1".into()));
+        assert_eq!(serde_json::from_value::<Reply>(json!({"kind":"done"})).unwrap(), Reply::Done);
+        assert_eq!(serde_json::from_value::<Reply>(json!({"kind":"skipped"})).unwrap(), Reply::Skipped);
+    }
+
     #[test]
     fn tools_are_complete_and_forgiving() {
         let names: Vec<String> = tool_list().iter().map(|t| t["name"].as_str().unwrap().into()).collect();
         assert_eq!(names, TOOLS);
-        for name in &TOOLS[2..] {
+        for name in TOOLS[2..].iter().filter(|name| **name != "computer_ask") {
             let args = json!({"points":[[1,2]],"window":"Notepad","name":"Save","text":"ığüşöç\n","keys":"ctrl+s","app":"notepad","steps":[{"do":"wait"}]});
             assert!(translate(name, &args).is_ok(), "{name}");
         }

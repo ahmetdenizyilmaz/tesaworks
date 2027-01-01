@@ -1,5 +1,7 @@
+mod bundle;
 pub mod desk;
 mod engine;
+pub mod popup;
 
 use base64::Engine;
 use serde::Serialize;

@@ -98,9 +98,9 @@ agents, credentials, model discovery, permissions, and session storage.
 - **Chat _and_ terminal panels** — use Claude Code and Codex in rich chat or native xterm terminal
   panels, with image attachments. Direct LLM panels offer streaming chat with markdown and syntax highlighting.
 - **Computer control (Windows, off by default)** — one panel at a time can ask to see the screen, click
-  and type through a local [desktop controller](https://github.com/ahmetdenizyilmaz/desktop-control-mcp).
-  You approve every request; Stop in the status bar or Esc twice takes the computer back. The
-  controller runs only while it is in use. Turn it on in Settings → Computer.
+  and type through the built-in [desktop controller](https://github.com/ahmetdenizyilmaz/desktop-control-mcp).
+  You approve every request; Stop in the status bar or Esc twice takes the computer back. If it needs a code or
+  a choice from you, a small window asks. The controller runs only while it is in use. Turn it on in Settings → Computer.
 - **Display crash recovery (Windows)** — if WebView2 crashes, the window comes back by itself and rejoins the
   agents that kept running.
 - **GPU terminal drawing** — up to 10 visible terminals are drawn with WebGL, with automatic
@@ -289,6 +289,9 @@ Build output and the NSIS installer land under `src-tauri/target/release/`.
 history-rendering fix, prepare the renderer with
 `tools/build-codex-terminal.ps1` before building TesaWorks. The release workflow
 does this automatically. See [renderer build instructions](patches/codex-terminal/README.md).
+
+Run `python tools/build-computer-engine.py` once before building to include the desktop controller; without it the app works,
+but computer control needs your own copy.
 
 Use `npm run build:preview` to build **TesaWorks Preview**, which has its own app identity and state
 directory. See [Preview build and installation](docs/codex-provider.md) for details.

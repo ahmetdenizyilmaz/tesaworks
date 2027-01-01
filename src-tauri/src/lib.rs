@@ -44,7 +44,8 @@ pub fn main_view_commands<R: tauri::Runtime>(
     move |invoke| {
         // App commands are unrestricted by Tauri's plugin ACL by default.
         // Website views must never reach filesystem, agent, or account commands.
-        if invoke.message.webview().label() != "main" && invoke.message.command() != "html_plugin_call" {
+        let (view, command) = (invoke.message.webview(), invoke.message.command());
+        if view.label() != "main" && command != "html_plugin_call" && !computer::popup::may_call(view.label(), command) {
             invoke.resolver.reject("Website panels cannot call TesaWorks commands");
             return true;
         }
@@ -299,6 +300,7 @@ pub fn run() {
             computer::desk::computer_control_status,
             computer::desk::computer_control_answer,
             computer::desk::computer_control_stop,
+            computer::desk::computer_question_answer,
             computer::desk::computer_control_configure,
             computer::computer_screenshot,
             computer::computer_mouse_move,
@@ -411,6 +413,9 @@ pub fn run() {
                         app.exit(code.unwrap_or(0));
                     });
                 }
+            } else if matches!(&event, tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main") {
+                // Also after a display crash: the next wait for the answer opens it again.
+                computer::popup::close(app);
             } else if matches!(event, tauri::RunEvent::Exit) {
                 if shutdown.load(Ordering::Acquire) != 2 { stop_panel_processes(app); }
                 app_update::reopen_if_asked(app);

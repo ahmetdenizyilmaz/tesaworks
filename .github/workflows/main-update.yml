@@ -17,6 +17,8 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main' && github.repository == 'ahmetdenizyilmaz/tesaworks'
     runs-on: windows-latest
+    env:
+      TESAWORKS_REQUIRE_ENGINE: 1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,9 +30,22 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - name: Cache the built-in desktop controller
+        id: computer-engine
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/computer-engine
+          key: computer-engine-${{ hashFiles('tools/build-computer-engine.py', 'tools/computer-engine-requirements.txt') }}
+      - name: Pack the built-in desktop controller
+        if: steps.computer-engine.outputs.cache-hit != 'true'
+        run: python tools/build-computer-engine.py
       - run: npm run build:stable -- --no-bundle
       - name: Check updater tests
         run: ./tools/test-rust.ps1 -Stable -AppUpdate
+      # This machine is like a PC where nothing was set up by hand.
+      - name: Check the built-in desktop controller on a real screen
+        timeout-minutes: 5
+        run: ./tools/test-rust.ps1 -Stable -ComputerEngine
       - uses: actions/upload-artifact@v4
         with:
           name: main-windows

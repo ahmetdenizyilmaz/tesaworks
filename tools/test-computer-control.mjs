@@ -65,13 +65,24 @@ try {
   const call = async (id, name, args = {}) => { const r = await rpc(id, 'tools/call', { name, arguments: args }); return { error: r.isError, text: r.content.map(c => c.text ?? `[${c.type}]`).join('\n') }; };
   const toolNames = async id => (await rpc(id, 'tools/list')).tools.map(t => t.name).filter(n => n.startsWith('computer_'));
   const dialog = page.getByRole('dialog', { name: 'Computer control request' });
+  // The small window above other apps is a page of its own.
+  const popups = () => browser.contexts().flatMap(c => c.pages()).filter(p => p.url().includes('ask.html'));
+  const popup = async text => {
+    let found;
+    await expect.poll(async () => {
+      for (const p of popups()) if (await p.getByText(text).first().isVisible().catch(() => false)) found = p;
+      return !!found;
+    }, { timeout: 15000 }).toBe(true);
+    return found;
+  };
+  const noPopup = () => expect.poll(() => popups().length, { timeout: 5000 }).toBe(0);
 
   expect(await toolNames('claude')).toEqual([]);
   expect((await call('claude', 'computer_start', { purpose: 'x' })).text).toContain('switched off');
   // The box follows the saved setting, so it changes a moment after the click.
   await page.getByRole('checkbox').click();
   await expect(page.getByRole('checkbox')).toBeChecked();
-  await expect.poll(() => toolNames('claude')).toHaveLength(13);
+  await expect.poll(() => toolNames('claude')).toHaveLength(14);
   console.log('PASS the tools appear only after the setting is switched on');
 
   let asked = call('claude', 'computer_start', { purpose: 'Fill the test form' });
@@ -79,14 +90,17 @@ try {
   await expect(dialog).toContainText('Fill the test form');
   await expect(dialog.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
   await page.screenshot({ path: join(shots, 'request.png') });
+  // TesaWorks is not in front here, so the request is also shown above the other apps.
+  await (await popup('Let Project claude use your computer?')).screenshot({ path: join(shots, 'popup-request.png') });
   expect((await call('codex', 'computer_start', { purpose: 'me too' })).text).toContain('already waiting');
   await page.keyboard.press('Escape');
   expect(await asked).toMatchObject({ error: true, text: expect.stringContaining('did not allow') });
   expect(events()).toEqual([]);
+  await noPopup();
   console.log('PASS declining starts nothing');
 
   asked = call('claude', 'computer_start', { purpose: 'Fill the test form' });
-  await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
+  await (await popup('Fill the test form')).getByRole('button', { name: 'Allow', exact: true }).click();
   expect((await asked).text).toContain('computer_controls');
   await expect(page.getByRole('status').filter({ hasText: 'controls the computer' })).toContainText('Project claude');
   await page.screenshot({ path: join(shots, 'in-use.png') });
@@ -95,7 +109,50 @@ try {
   expect((await call('claude', 'computer_screenshot')).text).toContain('[image]');
   expect((await call('claude', 'computer_type', { window: 'Test window', text: 'ığüşöç' })).error).toBe(false);
   expect(events().filter(e => e.event === 'start')).toHaveLength(1);
+  await expect(dialog).toHaveCount(0);
+  await noPopup();
+
+  // A code: typed into the field by TesaWorks, and the agent never reads it.
+  clearLog();
+  asked = call('claude', 'computer_ask', { question: 'The code sent to your phone for Test window', window: 'Test window', field: 'Kod' });
+  let small = await popup('The code sent to your phone');
+  await expect(small.getByText('The agent is not told what you entered')).toBeVisible();
+  await expect(small.getByRole('button', { name: 'Enter it' })).toBeDisabled();
+  await small.getByRole('textbox').fill('482913');
+  await small.screenshot({ path: join(shots, 'popup-code.png') });
+  await small.getByRole('textbox').press('Enter');
+  let said = await asked;
+  expect(said.error).toBe(false);
+  expect(said.text).not.toContain('482913');
+  expect(events().map(e => e.tool)).toEqual(['user_answered', 'do_steps', 'find_controls']);
+  expect(JSON.parse(events()[1].args.steps)).toEqual([{ do: 'set', name: 'Kod', value: '482913' }]);
+  await noPopup();
+
+  asked = call('claude', 'computer_ask', { question: 'Which address should it go to?', choices: ['Home', 'Office'] });
+  small = await popup('Which address');
+  await small.screenshot({ path: join(shots, 'popup-choices.png') });
+  // The window may answer and nothing else, and no other page may answer for it.
+  const forbidden = await small.evaluate(async () => Promise.all(['computer_control_configure', 'computer_control_status', 'computer_control_stop', 'fixture_peer']
+    .map(c => window.__TAURI_INTERNALS__.invoke(c, { enabled: true, folder: '', id: 'claude' }).then(() => 'allowed', e => String(e)))));
+  expect(forbidden.every(r => r.includes('cannot call'))).toBe(true);
+  await small.getByRole('button', { name: 'Office' }).click();
+  expect((await asked).text).toContain('Office');
+  asked = call('claude', 'computer_ask', { question: 'Please solve the picture puzzle', window: 'Test window' });
+  await (await popup('picture puzzle')).getByRole('button', { name: 'I did it in the app' }).click();
+  expect((await asked).text).toContain('did it themselves');
+  asked = call('claude', 'computer_ask', { question: 'Anything else?' });
+  await (await popup('Anything else?')).keyboard.press('Escape');
+  expect((await asked).text).toContain('without an answer');
+  expect(await call('codex', 'computer_ask', { question: 'Me too?' })).toMatchObject({ error: true });
+  await noPopup();
+  // Stop while a question is open.
+  asked = call('claude', 'computer_ask', { question: 'Still there?' });
+  await popup('Still there?');
+  console.log('PASS questions: a code goes into its field unseen, choices, done by hand, skipped');
+
   await page.getByRole('button', { name: 'Stop' }).click();
+  expect((await asked).text).toContain('STOP');
+  await noPopup();
   await expect.poll(() => events().at(-1).event).toBe('exit');
   expect((await call('claude', 'computer_windows')).text).toContain('computer_start first');
   console.log('PASS one panel at a time; Stop ends the engine and the access');

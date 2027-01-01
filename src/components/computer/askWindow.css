@@ -1,0 +1,15 @@
+.ask-window { box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; height: 100vh; padding: 16px 18px; overflow-y: auto; background: var(--bg-surface); color: var(--text-primary); font: 13px/1.5 var(--font-ui, system-ui, sans-serif); }
+.ask-window h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; }
+.ask-window h1 svg { flex: none; color: var(--accent); }
+.ask-window h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-text { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-note { margin: 0; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.ask-error { margin: 0; color: var(--error, #ff6b6b); font-size: 12px; }
+.ask-window form { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
+.ask-choices { display: flex; flex-direction: column; gap: 6px; }
+.ask-choices .btn { justify-content: flex-start; text-align: left; white-space: normal; }
+.ask-window input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-primary); color: inherit; font: inherit; font-size: 15px; }
+.ask-buttons { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.ask-window > .ask-buttons { margin-top: auto; }
+.ask-skip { margin-right: auto; padding: 6px 4px; border: 0; background: none; color: var(--text-secondary); font: inherit; cursor: pointer; }
+.ask-skip:hover { color: var(--text-primary); text-decoration: underline; }

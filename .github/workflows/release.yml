@@ -37,6 +37,16 @@ jobs:
 
       - run: npm ci
 
+      - name: Cache the built-in desktop controller
+        id: computer-engine
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/computer-engine
+          key: computer-engine-${{ hashFiles('tools/build-computer-engine.py', 'tools/computer-engine-requirements.txt') }}
+      - name: Pack the built-in desktop controller
+        if: steps.computer-engine.outputs.cache-hit != 'true'
+        run: python tools/build-computer-engine.py
+
       - name: Cache Codex terminal renderer
         id: codex-renderer-cache
         uses: actions/cache@v4
@@ -62,6 +72,7 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TESAWORKS_REQUIRE_ENGINE: 1
         with:
           args: --config src-tauri/tauri.stable.conf.json
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}

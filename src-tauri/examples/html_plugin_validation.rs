@@ -76,7 +76,7 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("tessera-plugin",|ctx,req,res|html_plugins::serve(ctx.app_handle().clone(),ctx.webview_label().to_string(),req,res))
         .invoke_handler(move |invoke| {if invoke.message.command()=="validation_report" {report(invoke)} else {handler(invoke)}})
         .setup(|app| {
-            workspace_windows::create_main(app)?;
+            workspace_windows::create_main(app.handle())?;
             let handle=app.handle().clone();std::thread::spawn(move||{std::thread::sleep(std::time::Duration::from_secs(240));handle.exit(0);});Ok(())
         }).run(context).expect("HTML plugin validation");
 }

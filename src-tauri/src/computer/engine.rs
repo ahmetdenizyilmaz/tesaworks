@@ -28,22 +28,30 @@ pub struct Engine {
     stopping: AtomicBool,
 }
 
-/// The Python program and script inside a desktop controller folder.
+/// The Python program and script of a desktop controller: a copy of its
+/// project with a `.venv`, or the built-in one (see `bundle`).
 pub fn locate(folder: &Path) -> Option<(PathBuf, PathBuf)> {
-    let script = folder.join("agent").join("mcp_bridge.py");
-    let python = [".venv/Scripts/python.exe", ".venv/bin/python"]
+    [(".venv/Scripts/python.exe", "agent/mcp_bridge.py"), (".venv/bin/python", "agent/mcp_bridge.py"),
+        ("python/python.exe", "app/agent/mcp_bridge.py")]
         .iter()
-        .map(|p| folder.join(p))
-        .find(|p| p.is_file())?;
-    script.is_file().then_some((python, script))
+        .map(|(python, script)| (folder.join(python), folder.join(script)))
+        .find(|(python, script)| python.is_file() && script.is_file())
 }
 
 impl Engine {
-    pub async fn start(folder: &Path, owner: &str) -> Result<Self, String> {
-        let (python, script) = locate(folder)
-            .ok_or("The desktop controller folder set in Settings → Computer was not found.")?;
+    /// `folder` is the user's own copy; without one the built-in controller is used.
+    pub async fn start(folder: Option<&Path>, owner: &str) -> Result<Self, String> {
+        if let Some(folder) = folder { return Self::start_in(folder, None, owner).await; }
+        let folder = tokio::task::spawn_blocking(super::bundle::folder).await.map_err(|e| e.to_string())??;
+        Self::start_in(&folder, Some(&super::bundle::data_dir()), owner).await
+    }
+
+    /// `data`: where it keeps what it learns, if not in its own usual place.
+    pub(super) async fn start_in(folder: &Path, data: Option<&Path>, owner: &str) -> Result<Self, String> {
+        let (python, script) = locate(folder).ok_or("The desktop controller set in Settings → Computer was not found.")?;
         let mut command = Command::new(python);
-        command.arg(script).current_dir(folder);
+        command.arg(&script).current_dir(script.parent().and_then(Path::parent).unwrap_or(folder));
+        if let Some(data) = data { command.env("DESKTOP_AGENT_DATA", data); }
         Self::spawn(command, owner).await
     }
 

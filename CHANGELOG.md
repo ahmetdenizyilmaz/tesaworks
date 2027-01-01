@@ -2,6 +2,12 @@
 
 What changed in TesaWorks, newest first. The app shows this after an update and in **Help → About TesaWorks**.
 
+## 0.6.0 - 2027-01-01
+
+- **Computer control needs no setup.** The desktop controller now comes with TesaWorks. Turn it on in **Settings → Computer**; your own copy still works too.
+- **Agents can ask you for a code.** When a job needs something only you know, such as an SMS code or a choice, a small window asks for it and the job goes on. TesaWorks types codes and passwords in itself and does not tell the agent.
+- **Permission requests come to you.** If another app is in front, the request to use your computer appears above it.
+
 ## 0.5.3 - 2027-01-01
 
 - **What's new after an update.** TesaWorks shows this list once after each update. You can turn that off, and read it any time in About.

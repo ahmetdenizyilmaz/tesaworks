@@ -27,6 +27,7 @@ fn fixture_exit(app: AppHandle) {
 
 fn main() {
     let folder = PathBuf::from(std::env::args_os().nth(1).expect("fixture folder"));
+    tesaworks_lib::computer::popup::VISIBLE.store(std::env::var_os("SHOW_POPUP").is_some(), std::sync::atomic::Ordering::Relaxed);
     let conn = rusqlite::Connection::open(folder.join("board.db")).unwrap();
     board::create_tables(&conn).unwrap();
     let mut ctx = tauri::generate_context!();
@@ -45,6 +46,7 @@ fn main() {
             desk::computer_control_status,
             desk::computer_control_answer,
             desk::computer_control_stop,
+            desk::computer_question_answer,
             desk::computer_control_configure,
             fixture_peer,
             fixture_exit

@@ -61,6 +61,8 @@ export interface PluginInstance {
   accentColor: string | null;    // Plugin's default color
   userColor: string | null;      // User override color (highest priority)
   browserUrl?: string;
+  /** Named by the user: the page must not change it. */
+  renamed?: boolean;
   /** Preview panel: the next preview must not replace this one. */
   kept?: boolean;
 }

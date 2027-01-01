@@ -88,6 +88,36 @@ try {
   await expect(tile(restored['Build terminal'])).toBeVisible();
   console.log('PASS group preview multiselect and workspace save/restore');
 
+  // Ctrl+number can interrupt the animation of a folder that is just opening.
+  await page.evaluate(() => { while (window.groups.getState().groupStack.length) window.groups.getState().exitGroup(); });
+  await page.waitForTimeout(700);
+  const loose = await page.evaluate(() => window.layout.getState().addWidgetPanel('board'));
+  await page.evaluate(async id => {
+    const { focusShortcutPanel } = await import('/src/lib/panelShortcuts.ts');
+    const s = window.layout.getState();
+    window.groups.getState().enterGroup(s.tabOrder.find(tab => s.panelTypes[tab] === 'group'));
+    await new Promise(resolve => setTimeout(resolve, 120));
+    focusShortcutPanel(id);
+  }, loose);
+  await page.waitForTimeout(600);
+  await expect(tile(loose)).toHaveCSS('opacity', '1');
+  console.log('PASS jumping to a panel while a folder opens does not leave the workspace blank');
+
+  // A tool dragged to the side bar from inside a folder leaves the folder too.
+  await enter(research);
+  const tool = await page.evaluate(loose => {
+    window.layout.getState().removePanel(loose);
+    return window.layout.getState().addWidgetPanel('board') || Object.keys(window.layout.getState().widgetKinds)[0];
+  }, loose);
+  await expect(tile(tool)).toBeVisible();
+  const grip = await tile(tool).locator('.terminal-toolbar').first().boundingBox();
+  await page.mouse.move(grip.x + 60, grip.y + 10); await page.mouse.down();
+  await page.mouse.move(200, 400, { steps: 6 }); await page.mouse.move(20, 400, { steps: 4 }); await page.mouse.up();
+  await expect(tile(tool)).toHaveCount(0);
+  expect(await page.evaluate(id => [...window.groups.getState().groups.values()].some(g => g.childIds.includes(id)), tool)).toBe(false);
+  expect(await page.evaluate(() => Object.keys(window.layout.getState().widgetKinds))).toEqual([]);
+  console.log('PASS a tool dragged from a folder to the side bar is gone from the folder');
+
   // A narrow panel still exposes the new control; Escape cancels without moving.
   await page.setViewportSize({ width: 700, height: 600 });
   await tile(restored['Planning chat']).getByRole('button', { name: 'Move to group', exact: true }).click();

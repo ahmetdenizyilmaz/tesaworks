@@ -2,9 +2,10 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { ensurePanelAtLevel, removePanelsFromWorkspace, useGroupStore } from './groupStore';
-import { computeRects, getDefaultConfig, useLayoutStore } from './layoutStore';
+import { captureGroupSnapshot, ensurePanelAtLevel, removePanelsFromWorkspace, updateLevelLayout, useGroupStore, type GroupState } from './groupStore';
+import { inBackground, computeRects, getDefaultConfig, useLayoutStore, type PanelType } from './layoutStore';
 import { focusShortcutPanel } from '../lib/panelShortcuts';
+import { visibleFolders, type SharedFolders } from '../lib/sharedFolders';
 
 export interface RemotePanelInfo {
   id: string;
@@ -27,6 +28,8 @@ export interface LanPeerState {
   address: string;
   connected: boolean;
   panels: RemotePanelInfo[];
+  /** Missing when that computer's version does not send its folders. */
+  folders?: SharedFolders | null;
   /** False until the first authoritative roster arrives on this connection. */
   registryReady?: boolean;
 }
@@ -73,7 +76,7 @@ interface LanStoreState {
   found: LanIdentity | null;
   /** Address of an outgoing connection request still waiting for approval. */
   outgoing: string | null;
-  /** Viewer-only preferences. Never sent to the owning computer. */
+  /** Viewer-only preferences: panels and folders closed here. Never sent to the owning computer. */
   hiddenPanelIds: string[];
   hiddenPeerIds: string[];
   setStatus: (status: LanStatus) => void;
@@ -88,6 +91,7 @@ interface LanStoreState {
   respondPairRequest: (requestId: string, accept: boolean) => Promise<void>;
 }
 
+/** The id of a panel or folder of another computer. */
 export const remotePanelId = (deviceId: string, panelId: string) => `lan:${deviceId}:${panelId}`;
 
 export function splitRemotePanelId(id: string): { deviceId: string; panelId: string } | null {
@@ -124,7 +128,7 @@ export const useLanStore = create<LanStoreState>()(
           const cached = previous.find((p) => p.deviceId === peer.deviceId);
           const awaitingRoster = peer.registryReady === false;
           return peer.panels.length === 0 && (!peer.connected || awaitingRoster)
-            ? { ...peer, panels: cached?.panels ?? [] } : peer;
+            ? { ...peer, panels: cached?.panels ?? [], folders: cached?.folders } : peer;
         });
         const status = { ...incoming, peers };
         // The same answer again must not draw every tab and write it to disk.
@@ -216,9 +220,15 @@ function flushWorkspaceSync() {
   syncRemoteGroups();
 }
 
-/** Close this viewer's tile only: no session cleanup or network command. */
+/** The group that stands for a whole computer, not for a folder in it. */
+const isComputer = (group: GroupState, deviceId: string) => group.remotePeerId === deviceId && !splitRemotePanelId(group.id);
+const computerGroup = (deviceId: string) => [...useGroupStore.getState().groups.values()].find(group => isComputer(group, deviceId));
+
+/** Close this viewer's tile or folder only: no session cleanup or network command. */
 export function closeRemotePanel(id: string) {
   if (!splitRemotePanelId(id)) return;
+  const store = useGroupStore.getState();
+  if (store.groupStack.includes(id)) store.jumpToLevel(store.groups.get(id)?.parentId ?? null);
   useLanStore.setState((state) => state.hiddenPanelIds.includes(id) ? state
     : { hiddenPanelIds: [...state.hiddenPanelIds, id] });
   removePanelsFromWorkspace([id]);
@@ -243,8 +253,8 @@ export function closeRemoteGroup(deviceId: string) {
 function removeRemoteGroup(deviceId: string) {
   const store = useGroupStore.getState();
   const groups = [...store.groups.values()].filter(group => group.remotePeerId === deviceId);
-  const open = groups.find(group => store.groupStack.includes(group.id));
-  if (open) store.jumpToLevel(open.parentId);
+  const open = groups.find(group => isComputer(group, deviceId));
+  if (open && store.groupStack.includes(open.id)) store.jumpToLevel(open.parentId);
   const ids = new Set(groups.flatMap(group => [group.id, ...group.childIds]));
   for (const id of Object.keys(useLayoutStore.getState().panelTypes)) {
     if (splitRemotePanelId(id)?.deviceId === deviceId) ids.add(id);
@@ -260,85 +270,119 @@ export function revealRemoteGroup(deviceId: string) {
   // A successful reconnect may still have a debounced roster update pending.
   // Rebuild before navigating, while preserving individually closed panels.
   flushWorkspaceSync();
-  const group = [...useGroupStore.getState().groups.values()].find((g) => g.remotePeerId === deviceId);
+  const group = computerGroup(deviceId);
   return group ? focusShortcutPanel(group.id) : false;
+}
+
+/** What to show of a computer: each group by its id here. */
+function wantedGroups(peer: LanPeerState, computer: GroupState, hidden: Set<string>) {
+  const here = (id: string) => remotePanelId(peer.deviceId, id);
+  const { root, folders } = visibleFolders(peer.panels.map(panel => panel.id), peer.folders, id => hidden.has(here(id)));
+  const wanted = new Map<string, Pick<GroupState, 'name' | 'color' | 'parentId' | 'childIds'>>([
+    [computer.id, { name: peer.name, color: computer.color, parentId: computer.parentId, childIds: root.map(here) }],
+  ]);
+  for (const [id, folder] of folders) wanted.set(here(id), { name: folder.name, color: folder.color,
+    parentId: folder.parent === null ? computer.id : here(folder.parent), childIds: folder.children.map(here) });
+  return wanted;
+}
+
+/** Another computer's groups cannot hold panels of this one. Whatever was
+ * opened there moves next to that computer, and the person goes along. */
+function bringHome(deviceId: string, computer: GroupState) {
+  const strays = [...captureGroupSnapshot().groups.values()].filter(group => group.remotePeerId === deviceId)
+    .flatMap(group => group.childIds).filter(id => splitRemotePanelId(id)?.deviceId !== deviceId);
+  for (const id of strays) useGroupStore.getState().movePanelToLevel(id, computer.parentId);
+  const last = strays.at(-1);
+  if (last) focusShortcutPanel(last);
+}
+
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
+
+/** Make one level of a computer show exactly `childIds`, also while it is open. */
+function syncLevel(groupId: string, childIds: string[]) {
+  const shown = captureGroupSnapshot().groups.get(groupId);
+  if (!shown || same(shown.childIds, childIds)) return;
+  const first = childIds[0] ?? null;
+  const focusedId = childIds.includes(shown.focusedChildId ?? '') ? shown.focusedChildId : first;
+  const activeTabId = childIds.includes(shown.activeChildId ?? '') ? shown.activeChildId : first;
+  // Panels that stay keep their place and the dividers keep their size.
+  const config = shown.layoutConfig && { ...shown.layoutConfig, slotRects: undefined,
+    panelOrder: shown.layoutConfig.panelOrder.filter(id => childIds.includes(id)) };
+  const layoutConfig = childIds.length ? getDefaultConfig(childIds, focusedId, config) : null;
+  const layout = useLayoutStore.getState();
+  if (useGroupStore.getState().getCurrentGroupId() !== groupId) {
+    updateLevelLayout(groupId, { tabOrder: childIds, activeTabId, focusedId, layoutConfig, panelRects: new Map() });
+    return;
+  }
+  const { maximizedId } = layout;
+  layout.restoreLayout(childIds, activeTabId, focusedId, layoutConfig,
+    layoutConfig ? computeRects(layoutConfig, focusedId, layout.stealFraction, layout.sidebarSlotFractions) : new Map(),
+    layout.stealFraction, layout.panelTypes, layout.widgetKinds, layout.sidebarSlotFractions);
+  // A new panel over there must not end the large view of this one.
+  if (maximizedId && childIds.includes(maximizedId)) useLayoutStore.setState({ maximizedId });
+  useGroupStore.setState({ groups: captureGroupSnapshot().groups });
+}
+
+function syncComputer(peer: LanPeerState, computer: GroupState, hidden: Set<string>) {
+  bringHome(peer.deviceId, computer);
+  const wanted = wantedGroups(peer, computer, hidden);
+
+  // Leave a folder that is gone, or that now stands somewhere else.
+  const stack = useGroupStore.getState().groupStack;
+  const lost = stack.findIndex((id, i) => useGroupStore.getState().groups.get(id)?.remotePeerId === peer.deviceId
+    && (!wanted.has(id) || wanted.get(id)!.parentId !== (stack[i - 1] ?? null)));
+  if (lost >= 0) useGroupStore.getState().jumpToLevel(stack[lost - 1] ?? null);
+
+  // The kind of a panel first: a level must never show one it does not know.
+  const types = new Map<string, PanelType>();
+  for (const { childIds } of wanted.values()) for (const id of childIds) types.set(id, wanted.has(id) ? 'group' : 'remote');
+  useLayoutStore.setState(state => {
+    const ours = Object.keys(state.panelTypes).filter(id => splitRemotePanelId(id)?.deviceId === peer.deviceId);
+    if (ours.length === types.size && ours.every(id => state.panelTypes[id] === types.get(id))) return state;
+    const panelTypes = { ...state.panelTypes };
+    for (const id of ours) delete panelTypes[id];
+    return { panelTypes: { ...panelTypes, ...Object.fromEntries(types) } };
+  });
+
+  useGroupStore.setState(state => {
+    const groups = new Map(state.groups);
+    let changed = false;
+    for (const [id, group] of state.groups) {
+      if (group.remotePeerId === peer.deviceId && !wanted.has(id)) changed = groups.delete(id) || changed;
+    }
+    for (const [id, { name, color, parentId }] of wanted) {
+      const group = groups.get(id);
+      if (group && group.name === name && group.color === color && group.parentId === parentId) continue;
+      changed = true;
+      groups.set(id, { childIds: [], layoutConfig: null, panelRects: new Map(), focusedChildId: null, activeChildId: null,
+        stealFraction: { x: 0.5, y: 0.5 }, ...group, id, name, color, parentId, remotePeerId: peer.deviceId });
+    }
+    return changed ? { groups } : state;
+  });
+  for (const [id, { childIds }] of wanted) syncLevel(id, childIds);
 }
 
 export function syncRemoteGroups() {
   const { status, hiddenPanelIds, hiddenPeerIds } = useLanStore.getState();
   if (!status) return;
-  const groupStore = useGroupStore.getState();
+  const hidden = new Set(hiddenPanelIds);
 
   for (const peer of status.peers) {
     if (hiddenPeerIds.includes(peer.deviceId)) {
       removeRemoteGroup(peer.deviceId);
       continue;
     }
-    let group = [...groupStore.groups.values()].find((g) => g.remotePeerId === peer.deviceId);
+    let group = computerGroup(peer.deviceId);
     if (!group) {
-      const groupId = groupStore.createGroup(null, peer.name);
-      useGroupStore.setState((state) => {
-        const groups = new Map(state.groups);
-        const created = groups.get(groupId);
-        if (created) groups.set(groupId, { ...created, remotePeerId: peer.deviceId, color: '#51cf66' });
-        return { groups };
-      });
-      group = useGroupStore.getState().groups.get(groupId);
+      const groupId = useGroupStore.getState().createGroup(null, peer.name);
+      group = { ...useGroupStore.getState().groups.get(groupId)!, remotePeerId: peer.deviceId, color: '#51cf66' };
+      useGroupStore.setState((state) => ({ groups: new Map(state.groups).set(groupId, group!) }));
     }
-    if (!group) continue;
     // Restore can replace tabOrder after a peer's group was first created.
     // Repair its attachment even when the roster itself did not change.
-    ensurePanelAtLevel(group.id, group.parentId, 'group');
-
-    const childIds = peer.panels.map((panel) => remotePanelId(peer.deviceId, panel.id))
-      .filter(id => !hiddenPanelIds.includes(id));
-    const childrenChanged = group.childIds.join('\0') !== childIds.join('\0');
-    const changed = group.name !== peer.name || childrenChanged;
-    if (changed) {
-      useGroupStore.setState((state) => {
-        const groups = new Map(state.groups);
-        const current = groups.get(group!.id);
-        if (current) {
-          groups.set(group!.id, {
-            ...current,
-            name: peer.name,
-            childIds,
-            layoutConfig: childrenChanged ? null : current.layoutConfig,
-            panelRects: childrenChanged ? new Map() : current.panelRects,
-            focusedChildId: childIds.includes(current.focusedChildId ?? '') ? current.focusedChildId : (childIds[0] ?? null),
-            activeChildId: childIds.includes(current.activeChildId ?? '') ? current.activeChildId : (childIds[0] ?? null),
-          });
-        }
-        return { groups };
-      });
-    }
-
-    useLayoutStore.setState((state) => {
-      const panelTypes = { ...state.panelTypes };
-      let typesChanged = false;
-      for (const id of Object.keys(panelTypes)) {
-        if (splitRemotePanelId(id)?.deviceId === peer.deviceId && !childIds.includes(id)) {
-          delete panelTypes[id];
-          typesChanged = true;
-        }
-      }
-      for (const id of childIds) if (panelTypes[id] !== 'remote') typesChanged = true;
-      for (const id of childIds) panelTypes[id] = 'remote';
-      return typesChanged ? { panelTypes } : state;
-    });
-
-    const openGroupId = useGroupStore.getState().getCurrentGroupId();
-    if (openGroupId === group.id && useLayoutStore.getState().tabOrder.join('\0') !== childIds.join('\0')) {
-      const currentLayout = useLayoutStore.getState();
-      const focused = childIds.includes(currentLayout.focusedId ?? '') ? currentLayout.focusedId : (childIds[0] ?? null);
-      const config = childIds.length ? getDefaultConfig(childIds, focused) : null;
-      const rects = config ? computeRects(config, focused, currentLayout.stealFraction, currentLayout.sidebarSlotFractions) : new Map();
-      currentLayout.restoreLayout(
-        childIds, childIds.includes(currentLayout.activeTabId ?? '') ? currentLayout.activeTabId : focused,
-        focused, config, rects, currentLayout.stealFraction,
-        currentLayout.panelTypes, currentLayout.widgetKinds, currentLayout.sidebarSlotFractions,
-      );
-    }
+    // It comes in the background, so it must not take the focus or the large view.
+    inBackground(() => ensurePanelAtLevel(group.id, group.parentId, 'group'));
+    syncComputer(peer, group, hidden);
   }
 }
 

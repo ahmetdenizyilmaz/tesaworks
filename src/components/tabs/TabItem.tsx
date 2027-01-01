@@ -15,7 +15,7 @@ import openaiIcon from '../../assets/openai-icon.png';
 import geminiIcon from '../../assets/gemini-icon.png';
 import ollamaIcon from '../../assets/ollama-icon.svg';
 import lmstudioIcon from '../../assets/lmstudio-icon.png';
-import { remotePanelByCompositeId, useLanStore } from '../../store/lanStore';
+import { remotePanelByCompositeId, useLanStore, splitRemotePanelId } from '../../store/lanStore';
 import { PanelShortcutBadge } from '../layout/PanelShortcutBadge';
 
 const PROVIDER_ICONS: Record<string, string> = {
@@ -71,7 +71,7 @@ export function TabItem({ id, onContextMenu, isDropTarget }: TabItemProps) {
     transform,
     transition,
     isDragging,
-  } = useSortable({ id, disabled: { draggable: isRenaming || panelType === 'remote' } });
+  } = useSortable({ id, disabled: { draggable: isRenaming || !!splitRemotePanelId(id) } });
 
   const isGroup = panelType === 'group';
   const isWidget = panelType === 'widget';
@@ -106,7 +106,7 @@ export function TabItem({ id, onContextMenu, isDropTarget }: TabItemProps) {
     setIsRenaming(false);
     if (!v || v === tabName) return;
     if (isPlugin) {
-      usePluginStore.getState().setInstanceTitle(id, v);
+      usePluginStore.getState().renameInstance(id, v);
     } else {
       useInstanceStore.getState().setName(id, v);
     }

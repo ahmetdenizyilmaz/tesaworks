@@ -140,3 +140,20 @@ describe('stacked layout divider', () => {
     expect(layout().panelRects.get('b')?.w).toBe(75);
   });
 });
+
+describe('a new panel while another one is maximized', () => {
+  it('takes over the large view instead of opening behind it', () => {
+    layout().toggleMaximized('b');
+    layout().addPanel('new');
+    expect(layout()).toMatchObject({ focusedId: 'new', maximizedId: 'new' });
+    const tool = layout().addWidgetPanel('notes');
+    expect(layout()).toMatchObject({ focusedId: tool, maximizedId: tool });
+    const placed = layout().addWidgetPanel('tasks', 'right');
+    expect(layout()).toMatchObject({ focusedId: placed, maximizedId: null });
+  });
+
+  it('leaves the normal view as it is', () => {
+    layout().addPanel('new');
+    expect(layout()).toMatchObject({ focusedId: 'new', maximizedId: null });
+  });
+});

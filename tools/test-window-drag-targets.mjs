@@ -72,6 +72,27 @@ try {
   await child.mouse.up();
   await expect(page.locator('.tab-item:has-text("Lichess")')).toBeVisible();
   expect(await page.evaluate(() => window.calls.some(c => c.command === 'browser_panel_close' && c.args.id === window.lichess))).toBe(false);
+  // The path bar beside the tabs is a place to drop on, not a pull away from them.
+  await page.evaluate(() => {
+    const groups = window.groups.getState(), id = groups.createGroup(null, 'Folder');
+    groups.movePanelToLevel(window.lichess, id);
+    groups.enterGroup(id);
+    groups.commitEnterGroup();
+  });
+  await expect(page.locator('.tab-item')).toHaveCount(1);
+  const main = await page.locator('.group-breadcrumb').getByRole('button', { name: 'Main', exact: true }).boundingBox();
+  const drop = { x: main.x + main.width / 2, y: main.y + main.height / 2 };
+  await page.evaluate(at => { window.dropTarget = { label: 'main', x: 100, y: 100, clientX: at.x, clientY: at.y }; }, drop);
+  const before = await page.evaluate(() => window.workspaces.getState().windows.length);
+  await dragStart(page, '.tab-item', drop);
+  await page.waitForTimeout(150);
+  await expect(page.locator('.window-drag-hint')).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.locator('.tab-item')).toHaveCount(0);
+  await page.locator('.group-breadcrumb').getByRole('button', { name: 'Main', exact: true }).click();
+  await expect(page.locator('.tab-item:has-text("Lichess")')).toBeVisible();
+  expect(await page.evaluate(() => window.workspaces.getState().windows.length)).toBe(before);
   expect(errors).toEqual([]);
+  console.log('PASS a tab dropped on the path bar moves there instead of opening a window');
   console.log('PASS tear-off threshold, Escape, no distant group target, insertion marker/order, child reorder, nested-group destination, detached header transfer');
 } finally { await browser.close(); }

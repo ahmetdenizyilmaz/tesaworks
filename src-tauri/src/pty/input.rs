@@ -14,8 +14,6 @@ const RESUME_DIALOG_SETTLE: Duration = Duration::from_millis(500);
 
 struct Writer {
     stream: Option<Box<dyn Write + Send>>,
-    resume_prompt: Option<super::resume_prompt::ResumePrompt>,
-    dismiss_pending: bool,
     typed: Typed,
     /// Keys pressed while a message is being pasted and submitted. They follow
     /// it, so neither the message nor the person's text is broken up.
@@ -23,12 +21,26 @@ struct Writer {
 }
 
 impl Writer {
+    fn close(&mut self) {
+        self.stream = None;
+        self.deferred = None;
+    }
+
     fn send(&mut self, data: &str) -> Result<(), String> {
         let stream = self.stream.as_mut()
             .ok_or("That panel's terminal is no longer accepting input")?;
         stream.write_all(data.as_bytes()).map_err(|e| format!("Write failed: {e}"))?;
         stream.flush().map_err(|e| format!("Flush failed: {e}"))
     }
+}
+
+/// Codex's question at startup. Has a lock of its own, because the thread that
+/// reads a terminal's output uses it: a large paste only gets through while the
+/// output is being read. Where both locks are needed, `writer` comes first.
+#[derive(Default)]
+struct Question {
+    prompt: Option<super::resume_prompt::ResumePrompt>,
+    dismiss_pending: bool,
 }
 
 /// What the keystrokes say about unsent text. Only an estimate: the screen
@@ -64,7 +76,11 @@ impl Typed {
 /// process, and simultaneous panel messages cannot interleave their input.
 pub(crate) struct TerminalInput {
     session: String,
+    /// Apart from `writer`, which a large paste can hold for a while: closing
+    /// or resizing a terminal must not wait for it.
+    closed: AtomicBool,
     writer: Mutex<Writer>,
+    question: Mutex<Question>,
     messages: tokio::sync::Mutex<()>,
     /// Messages that have not been pasted yet, and the person's "Deliver now".
     waiting: AtomicUsize,
@@ -83,8 +99,9 @@ impl TerminalInput {
     fn with_prompt(stream: Box<dyn Write + Send>, resume_prompt: Option<super::resume_prompt::ResumePrompt>) -> Self {
         Self {
             session: uuid::Uuid::new_v4().to_string(),
-            writer: Mutex::new(Writer { stream: Some(stream),
-                resume_prompt, dismiss_pending: false, typed: Typed::default(), deferred: None }),
+            closed: AtomicBool::new(false),
+            writer: Mutex::new(Writer { stream: Some(stream), typed: Typed::default(), deferred: None }),
+            question: Mutex::new(Question { prompt: resume_prompt, dismiss_pending: false }),
             messages: tokio::sync::Mutex::new(()),
             waiting: AtomicUsize::new(0),
             deliver_now: AtomicBool::new(false),
@@ -92,31 +109,39 @@ impl TerminalInput {
     }
 
     pub fn resize_prompt(&self, cols: u16, rows: u16) {
-        let Ok(mut writer) = self.writer.lock() else { return };
-        if writer.resume_prompt.as_mut().is_some_and(|prompt| !prompt.resize(cols, rows)) {
-            writer.resume_prompt = None;
+        let Ok(mut question) = self.question.lock() else { return };
+        if question.prompt.as_mut().is_some_and(|prompt| !prompt.resize(cols, rows)) {
+            question.prompt = None;
         }
     }
 
+    /// The person or a message took over: no automatic answer any more.
+    fn leave_question(&self) {
+        if let Ok(mut question) = self.question.lock() { question.prompt = None; }
+    }
+
     pub fn observe_output(self: &Arc<Self>, output: &str) {
-        let Ok(mut writer) = self.writer.lock() else { return };
-        if writer.resume_prompt.as_ref().is_some_and(|prompt| prompt.expired()) {
-            writer.resume_prompt = None;
+        // Never `writer` here: it is held while a paste waits for this reading.
+        let Ok(mut question) = self.question.lock() else { return };
+        if question.prompt.as_ref().is_some_and(|prompt| prompt.expired()) {
+            question.prompt = None;
         }
-        let visible = writer.resume_prompt.as_mut().is_some_and(|prompt| prompt.observe(output));
-        if visible && !writer.dismiss_pending {
-            writer.dismiss_pending = true;
-            drop(writer);
+        let visible = question.prompt.as_mut().is_some_and(|prompt| prompt.observe(output));
+        if visible && !question.dismiss_pending {
+            question.dismiss_pending = true;
+            drop(question);
             // Codex can paint the popup before its startup input queries have
             // finished. Let them settle without blocking the PTY reader, then
             // recheck the screen and user-input guard under the same lock.
             let input = self.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(RESUME_DIALOG_SETTLE);
-                let Ok(mut writer) = input.writer.lock() else { return };
-                writer.dismiss_pending = false;
-                if writer.resume_prompt.as_ref().is_some_and(|prompt| !prompt.expired() && prompt.visible()) {
-                    writer.resume_prompt = None;
+                let Ok(mut writer) = input.writer() else { return };
+                let Ok(mut question) = input.question.lock() else { return };
+                question.dismiss_pending = false;
+                if question.prompt.as_ref().is_some_and(|prompt| !prompt.expired() && prompt.visible()) {
+                    question.prompt = None;
+                    drop(question);
                     if let Some(stream) = writer.stream.as_mut() {
                         let _ = stream.write_all(b"\x1b").and_then(|_| stream.flush());
                     }
@@ -126,16 +151,20 @@ impl TerminalInput {
     }
 
     pub fn close(&self) {
-        if let Ok(mut writer) = self.writer.lock() {
-            writer.stream = None;
-            writer.resume_prompt = None;
-            writer.deferred = None;
-        }
+        self.closed.store(true, Ordering::Release);
+        self.leave_question();
+        // A paste that is still being written ends with its terminal.
+        if let Ok(mut writer) = self.writer.try_lock() { writer.close(); }
+    }
+
+    fn writer(&self) -> Result<std::sync::MutexGuard<'_, Writer>, String> {
+        let mut writer = self.writer.lock().map_err(|e| e.to_string())?;
+        if self.closed.load(Ordering::Acquire) { writer.close(); }
+        Ok(writer)
     }
 
     pub fn session(&self) -> Option<String> {
-        self.writer.lock().ok()?.stream.as_ref()?;
-        Some(self.session.clone())
+        (!self.closed.load(Ordering::Acquire)).then(|| self.session.clone())
     }
 
     pub fn write_for_session(&self, session: &str, data: &str) -> Result<(), String> {
@@ -146,11 +175,11 @@ impl TerminalInput {
     }
 
     pub fn write(&self, data: &str) -> Result<(), String> {
-        let mut writer = self.writer.lock().map_err(|e| e.to_string())?;
+        let mut writer = self.writer()?;
         // xterm sends focus, cursor and device reports through the same path as
         // keys. Those are not typing and must reach the CLI at once.
         if !super::resume_prompt::terminal_report(data) {
-            writer.resume_prompt = None;
+            self.leave_question();
             writer.typed.note(data);
             if writer.stream.is_some() {
                 if let Some(deferred) = writer.deferred.as_mut() {
@@ -186,7 +215,7 @@ impl TerminalInput {
         let _message = self.messages.lock().await;
         while !self.paste(&text, &prompt)? {
             waiting.announce();
-            let typing = !self.writer.lock().map_err(|e| e.to_string())?.typed.paused();
+            let typing = !self.writer()?.typed.paused();
             let pause = if typing { TYPING_PAUSE / 6 } else { HELD_RECHECK };
             let until = Instant::now() + pause;
             while Instant::now() < until && !self.deliver_now.load(Ordering::Acquire) {
@@ -199,10 +228,10 @@ impl TerminalInput {
         // A CR in the same input burst is treated as pasted text by Claude.
         // Flush the complete paste, let the TUI process it, then press Enter.
         tokio::time::sleep(PASTE_SETTLE).await;
-        self.writer.lock().map_err(|e| e.to_string())?.send("\r")?;
+        self.writer()?.send("\r")?;
         loop {
             tokio::time::sleep(ENTER_SETTLE).await;
-            let mut writer = self.writer.lock().map_err(|e| e.to_string())?;
+            let mut writer = self.writer()?;
             let keys = writer.deferred.take().unwrap_or_default();
             if keys.is_empty() { settling.done = true; return Ok(()); }
             // Keep an Enter of the person's own apart from the text before it.
@@ -215,11 +244,11 @@ impl TerminalInput {
     /// Start a delivery, unless the person is writing or a question is open.
     fn paste(&self, text: &str, prompt: &impl Fn() -> PromptBox) -> Result<bool, String> {
         let now = self.deliver_now.swap(false, Ordering::AcqRel);
-        if !now && !self.writer.lock().map_err(|e| e.to_string())?.typed.paused() {
+        if !now && !self.writer()?.typed.paused() {
             return self.open().map(|_| false);
         }
         let shown = if now { PromptBox::Empty } else { prompt() };
-        let mut writer = self.writer.lock().map_err(|e| e.to_string())?;
+        let mut writer = self.writer()?;
         if writer.stream.is_none() { return Err("That panel's terminal closed before its message was delivered".into()); }
         // A key may have been pressed while the screen was being read.
         let free = now || (writer.typed.paused() && match shown {
@@ -229,7 +258,7 @@ impl TerminalInput {
         });
         if !free { return Ok(false); }
         writer.typed.unsent = 0;
-        writer.resume_prompt = None;
+        self.leave_question();
         writer.send(&format!("\x1b[200~{text}\x1b[201~"))?;
         writer.deferred = Some(Vec::new());
         Ok(true)
@@ -316,6 +345,43 @@ mod tests {
         let input = Arc::new(TerminalInput::new(Box::new(capture.clone())));
         input.observe_output(dialog);
         assert!(capture.0.lock().unwrap().is_empty());
+    }
+
+    /// A program that reads its input only once somebody has read its output.
+    struct Busy { full: Arc<AtomicBool>, read: std::sync::mpsc::Receiver<()> }
+    impl Write for Busy {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.full.store(true, Ordering::Release);
+            self.read.recv_timeout(Duration::from_secs(5)).map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn output_is_read_while_a_large_paste_waits_for_the_program() {
+        let (full, (done, read)) = (Arc::new(AtomicBool::new(false)), std::sync::mpsc::channel());
+        let input = Arc::new(TerminalInput::with_quiet_goal_resume(Box::new(Busy { full: full.clone(), read }), 120, 32));
+        let paste = { let input = input.clone(); std::thread::spawn(move || input.write(&"x".repeat(100_000))) };
+        while !full.load(Ordering::Acquire) { std::thread::sleep(Duration::from_millis(5)); }
+        input.observe_output("echo of the paste");
+        input.resize_prompt(100, 30);
+        assert!(input.session().is_some());
+        done.send(()).unwrap();
+        paste.join().unwrap().expect("the program got the paste");
+    }
+
+    #[test]
+    fn closing_does_not_wait_for_a_blocked_paste() {
+        let (full, (done, read)) = (Arc::new(AtomicBool::new(false)), std::sync::mpsc::channel());
+        let input = Arc::new(TerminalInput::new(Box::new(Busy { full: full.clone(), read })));
+        let paste = { let input = input.clone(); std::thread::spawn(move || input.write("a long text")) };
+        while !full.load(Ordering::Acquire) { std::thread::sleep(Duration::from_millis(5)); }
+        input.close();
+        assert!(input.session().is_none());
+        done.send(()).unwrap();
+        paste.join().unwrap().unwrap();
+        assert!(input.write("next").is_err(), "nothing more goes into a closed terminal");
     }
 
     #[test]

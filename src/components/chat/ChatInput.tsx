@@ -63,9 +63,11 @@ interface ChatInputProps {
   instanceId: string;
   isReady: boolean;
   isStreaming?: boolean;
+  stopping?: boolean;
+  onStop?: () => void;
 }
 
-export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, isReady, isStreaming }) => {
+export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, isReady, isStreaming, stopping, onStop }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Kept outside this component: another focused panel or group unmounts it.
   const [value, setValue] = usePanelDraft(instanceId, 'text', '');
@@ -492,6 +494,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, isReady, isStr
           rows={1}
           style={{ height: MIN_HEIGHT + 'px' }}
         />
+        {isStreaming && onStop && (
+          <button className="chat-send-btn" type="button" onClick={onStop} disabled={stopping}
+            title={stopping ? 'Stopping…' : 'Stop Claude. The conversation stays.'} aria-label="Stop">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="3" y="3" width="10" height="10" rx="1" fill="currentColor" />
+            </svg>
+          </button>
+        )}
         <button
           className={`chat-send-btn ${canSend ? 'chat-send-btn--active' : ''}`}
           onClick={handleSend}

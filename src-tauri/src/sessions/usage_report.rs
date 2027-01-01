@@ -42,11 +42,15 @@ const fn price(input: f64, output: f64, cache_read: f64) -> Pricing {
 /// Anthropic list prices (first-party API). Subscription use is not billed per
 /// token; these are what the same tokens would cost on the API, like ccusage.
 /// Longest prefix wins, so dated IDs (`claude-haiku-4-5-20251001`) match too.
+/// Checked on 2027-01-01: https://platform.claude.com/docs/en/about-claude/pricing
 const PRICES: &[(&str, Pricing)] = &[
+    ("claude-fable-5-2", price(8.0, 40.0, 0.20)),
+    ("claude-mythos-5-2", price(8.0, 40.0, 0.20)),
     ("claude-fable-5-1", price(10.0, 50.0, 0.25)),
     ("claude-mythos-5-1", price(10.0, 50.0, 0.25)),
     ("claude-fable-5", price(10.0, 50.0, 1.0)),
     ("claude-mythos-5", price(10.0, 50.0, 1.0)),
+    ("claude-opus-5-6", price(4.0, 20.0, 0.20)),
     ("claude-opus-5-5", price(4.0, 20.0, 0.20)),
     ("claude-opus-5", price(5.0, 25.0, 0.50)),
     ("claude-opus-4-8", price(5.0, 25.0, 0.50)),
@@ -55,20 +59,26 @@ const PRICES: &[(&str, Pricing)] = &[
     ("claude-opus-4-5", price(5.0, 25.0, 0.50)),
     ("claude-opus-4-1", price(15.0, 75.0, 1.50)),
     ("claude-opus-4", price(15.0, 75.0, 1.50)),
-    ("claude-sonnet-5-5", price(2.0, 10.0, 0.20)),
+    ("claude-sonnet-5-6", price(2.0, 10.0, 0.10)),
+    ("claude-sonnet-5-5", price(2.0, 10.0, 0.10)),
     ("claude-sonnet-5", price(2.0, 10.0, 0.20)),
     ("claude-sonnet-4", price(3.0, 15.0, 0.30)),
+    (HAIKU_5_5, price(0.10, 0.50, 0.01)),
     ("claude-haiku-4-5", price(1.0, 5.0, 0.10)),
     ("claude-haiku-4", price(1.0, 5.0, 0.10)),
     ("claude-3-5-haiku", price(0.80, 4.0, 0.08)),
 ];
 
-pub fn pricing_for(model: &str) -> Option<Pricing> {
-    PRICES
+const HAIKU_5_5: &str = "claude-haiku-5-5";
+
+/// `prompt`: all input tokens of one request, cached ones included.
+pub fn pricing_for(model: &str, prompt: u64) -> Option<Pricing> {
+    let (name, price_list) = PRICES
         .iter()
         .filter(|(prefix, _)| model == *prefix || model.starts_with(&format!("{prefix}-")))
-        .max_by_key(|(prefix, _)| prefix.len())
-        .map(|(_, p)| *p)
+        .max_by_key(|(prefix, _)| prefix.len())?;
+    // The only model with another price for long prompts.
+    Some(if *name == HAIKU_5_5 && prompt > 100_000 { price(0.50, 2.50, 0.05) } else { *price_list })
 }
 
 /// Office uses the same maintained price table as Analytics. Unknown models are
@@ -232,7 +242,7 @@ pub fn entry_from_line(line: &str, fallback_session: &str, fallback_project: &st
     let cache_5m = cache_write.saturating_sub(cache_1h);
     let (input, output, cache_read) = (get("input_tokens"), get("output_tokens"), get("cache_read_input_tokens"));
     let mut tokens = Tokens { input, output, cache_write, cache_read, cost: 0.0, unpriced: 0 };
-    match pricing_for(&model) {
+    match pricing_for(&model, input + cache_write + cache_read) {
         Some(p) => {
             tokens.cost = (input as f64 * p.input + output as f64 * p.output + cache_5m as f64 * p.cache_write_5m
                 + cache_1h as f64 * p.cache_write_1h + cache_read as f64 * p.cache_read) / 1_000_000.0;
@@ -663,14 +673,21 @@ mod tests {
 
     #[test]
     fn prices_known_models_by_longest_prefix_and_leaves_others_unpriced() {
-        assert_eq!(pricing_for("claude-opus-5-5").unwrap().input, 4.0);
-        assert_eq!(pricing_for("claude-opus-5").unwrap().input, 5.0);
-        assert_eq!(pricing_for("claude-haiku-4-5-20251001").unwrap().output, 5.0);
-        assert_eq!(pricing_for("claude-fable-5-1").unwrap().cache_read, 0.25);
-        assert_eq!(pricing_for("claude-fable-5").unwrap().cache_read, 1.0);
-        assert!(pricing_for("gemini-3.8-flash").is_none());
-        assert!(pricing_for("qwen3.8:27b").is_none());
-        assert!(pricing_for("claude-sonnet-50").is_none(), "prefix must end at a dash");
+        assert_eq!(pricing_for("claude-opus-5-5", 0).unwrap().input, 4.0);
+        assert_eq!(pricing_for("claude-opus-5", 0).unwrap().input, 5.0);
+        assert_eq!(pricing_for("claude-haiku-4-5-20251001", 0).unwrap().output, 5.0);
+        assert_eq!(pricing_for("claude-fable-5-1", 0).unwrap().cache_read, 0.25);
+        assert_eq!(pricing_for("claude-fable-5", 0).unwrap().cache_read, 1.0);
+        // Newer than the entry their name starts with.
+        for (model, input, output, cache_read) in [("claude-fable-5-2", 8.0, 40.0, 0.20), ("claude-opus-5-6", 4.0, 20.0, 0.20),
+            ("claude-sonnet-5-6", 2.0, 10.0, 0.10), ("claude-sonnet-5-5", 2.0, 10.0, 0.10), ("claude-haiku-5-5", 0.10, 0.50, 0.01)] {
+            assert_eq!(pricing_for(model, 100_000), Some(price(input, output, cache_read)), "{model}");
+        }
+        assert_eq!(pricing_for("claude-haiku-5-5", 100_001), Some(price(0.50, 2.50, 0.05)));
+        assert_eq!(pricing_for("claude-opus-5-6", 900_000).unwrap().input, 4.0);
+        assert!(pricing_for("gemini-3.8-flash", 0).is_none());
+        assert!(pricing_for("qwen3.8:27b", 0).is_none());
+        assert!(pricing_for("claude-sonnet-50", 0).is_none(), "prefix must end at a dash");
     }
 
     #[test]

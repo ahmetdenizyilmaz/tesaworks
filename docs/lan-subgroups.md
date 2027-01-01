@@ -5,6 +5,22 @@ computer appears in the other's workspace as a group containing its currently op
 panels. The agents continue to run on the computer that owns them; only panel metadata, recent
 conversation reads, terminal output, message delivery, and explicit user terminal input cross the connection.
 
+## Folders (0.9.0)
+
+Install **0.9.0 or newer on both computers**. The computer's group then contains the same folders as
+on its owner's screen, nested ones included, with their names, colours and order. They are
+ordinary groups: open them, use their tabs and the path bar. Renames, moves, new and removed folders
+on the owner's computer appear by themselves, also while you are inside the folder. If either
+computer has an older version, all panels appear in one flat list as before.
+
+The arrangement belongs to the owner. It cannot be rearranged from the other computer. Closing a
+folder there hides its panels only there, like closing a panel, until **Restore closed panels**.
+Folders without anything to share and the groups of other paired computers are not sent.
+
+The folder list is an optional part of the existing `Registry` message, so the protocol version did
+not change. The receiver limits its size, and ignores folders that repeat, form a circle or name
+unknown panels (`src-tauri/src/lan/protocol.rs`, `src/lib/sharedFolders.ts`).
+
 ## Shared terminal sessions (0.4.5)
 
 Install **0.4.5 or newer on both computers**. A remote terminal is a local xterm renderer attached
@@ -134,6 +150,17 @@ missed events. While a peer's capabilities are loading, the viewer shows **Check
 it only shows the read-only notice once that peer's registry actually says input is unsupported.
 Reconnects to already paired computers do not show a new approval prompt.
 
+Since 0.9.0 either computer may open the connection again. Both send a sign of life every 5 seconds and
+drop a connection that was silent for 15. The address a paired computer last connected from is saved, so
+a changed IP address is found again as soon as one side reaches the other. A computer that was forgotten
+or disconnected on the other side is told so and pauses for five minutes instead of trying every 5
+seconds; **Reconnect** tries at once, and asks for approval if the other computer forgot it. Every panel
+has its own queue for incoming messages, so a slow delivery neither drops the connection nor holds back
+other panels.
+
+A message that has to wait for the person at a terminal is answered with `"delivered": false`. If it is
+lost later, because that terminal was closed for example, the sending panel gets a message about it.
+
 On hosts older than 0.4.5, remote terminals still retain the host's actual rows and columns. A tiny
 screen in a large panel means that host needs updating. Conversation history remains available.
 
@@ -166,6 +193,11 @@ they do not replace a final test between the user's two physical computers.
 `node tools/test-lan-stream.mjs` checks two independent xterm renderers streaming actual VT chunks,
 focused resizing, local control takeover, idle payload size, partial escapes, Unicode, missing-event
 recovery, disconnect/reconnect, hidden-host resize/remount, history, and legacy-host notices.
+
+`node tools/test-lan-pair.mjs` starts two real, isolated TesaWorks computers on this PC, with their own
+identities, settings and profiles, over the loopback address. It checks pairing, folders and their
+changes, closing and restoring, a restart, Disconnect, Forget, a changed address and a lost message.
+Start Vite and run `cargo build --manifest-path src-tauri/Cargo.toml --example lan_validation` first.
 
 `cargo run --manifest-path src-tauri/Cargo.toml --example lan_pair_probe -- <private-ip>:43721`
 exercises a real encrypted first-contact request using a disposable identity. **Decline** the

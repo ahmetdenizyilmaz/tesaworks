@@ -76,12 +76,14 @@ export function pathHint(target: OpenedPath): string {
 
 /** Show the first existing match in the Preview panel, or in the file manager:
  * for folders and other files, with Ctrl, or if the setting says so. */
-export async function openPath(raw: string, cwd?: string, keys?: { ctrlKey: boolean; metaKey: boolean }): Promise<OpenedPath | null> {
+export async function openPath(raw: string, cwd?: string, click?: { ctrlKey: boolean; metaKey: boolean; target?: unknown }): Promise<OpenedPath | null> {
   const path = trimPath(raw);
+  // The window the click was in; the event is over once there is an answer.
+  const from = (click?.target as Node | null | undefined)?.ownerDocument ?? undefined;
   try {
-    if (useSettingsStore.getState().settings.openPathsIn === 'preview' && !keys?.ctrlKey && !keys?.metaKey) {
+    if (useSettingsStore.getState().settings.openPathsIn === 'preview' && !click?.ctrlKey && !click?.metaKey) {
       const found = await invoke<{ path: string; isDir: boolean; previewable: boolean } | null>('preview_find', { path, cwd: cwd ?? null });
-      if (found?.previewable && openPreview(found.path)) return { path: found.path, isDir: false, base: 'preview' };
+      if (found?.previewable && openPreview(found.path, { from })) return { path: found.path, isDir: false, base: 'preview' };
     }
     const opened = await invoke<OpenedPath | null>('open_path_smart', { path, cwd: cwd ?? null });
     if (!opened) notify(`Nothing at "${path}" — looked in the panel folder, Desktop, home and each drive.`);

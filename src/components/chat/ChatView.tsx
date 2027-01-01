@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useInstanceStore } from '../../store/instanceStore';
 import { useStreamJson } from '../../hooks/useStreamJson';
+import { useFollowEnd } from '../../hooks/useFollowEnd';
 import { useCheckpointStore } from '../../store/checkpointStore';
 import { usePanelLayout } from '../windows/PanelWindowContext';
 import { useChatStore } from '../../store/chatStore';
@@ -48,7 +49,9 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
     error,
     spawn,
     respondControl,
+    interrupt,
   } = useStreamJson(instanceId);
+  const stopping = useChatStore((s) => s.sessions.get(instanceId)?.stopping ?? false);
 
   // ---- State ----
   const [isReady, setIsReady] = useState(false);
@@ -59,6 +62,7 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
   // ---- Refs ----
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const { follow, onScroll: followScroll, hands } = useFollowEnd(containerRef);
   const didInitialScrollRef = useRef(false);
   const autoCheckpointRef = useRef(autoCheckpoint);
   const prevStreamingRef = useRef(false);
@@ -192,6 +196,11 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
   // a folder or Claude Code had been run there outside the app, which is how
   // panels came back showing each other's conversations.
 
+  // ---- Virtualizer for very large message lists ----
+  // Threshold raised to 500: tool_use messages create many small messages
+  // and the virtualizer's absolute positioning causes overlapping at lower counts.
+  const useVirtual = messages.length > 500;
+
   // ---- Auto-scroll ----
   useEffect(() => {
     if (messages.length === 0) return;
@@ -202,21 +211,21 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
       });
       return;
     }
-    const container = containerRef.current;
-    if (!container) return;
-    const dist = container.scrollHeight - container.scrollTop - container.clientHeight;
-    if (dist < SCROLL_THRESHOLD) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages]);
+    // What the person just sent is always shown.
+    if (isUserMessage(messages[messages.length - 1])) follow.current = true;
+    if (follow.current) { if (!useVirtual) messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }
+    // New text moves the end away without a scroll event.
+    else if (containerRef.current) setShowScrollBtn(containerRef.current.scrollHeight - containerRef.current.scrollTop - containerRef.current.clientHeight > SCROLL_THRESHOLD);
+  }, [messages, follow, useVirtual]);
 
   const handleScroll = useCallback(() => {
     const c = containerRef.current;
     if (!c) return;
+    followScroll();
     const distFromBottom = c.scrollHeight - c.scrollTop - c.clientHeight;
     setShowScrollBtn(distFromBottom > SCROLL_THRESHOLD);
     setShowScrollTopBtn(c.scrollTop > SCROLL_THRESHOLD);
-  }, []);
+  }, [followScroll]);
 
   // ---- Keyboard scroll shortcuts ----
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -267,11 +276,6 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
     return flags;
   }, [messages]);
 
-  // ---- Virtualizer for very large message lists ----
-  // Threshold raised to 500: tool_use messages create many small messages
-  // and the virtualizer's absolute positioning causes overlapping at lower counts.
-  const useVirtual = messages.length > 500;
-
   const virtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => containerRef.current,
@@ -280,18 +284,18 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
     enabled: useVirtual,
   });
 
-  // Auto-scroll for virtualizer
-  useEffect(() => {
-    if (!useVirtual || messages.length === 0) return;
-    if (isStreaming || !showScrollBtn) {
-      virtualizer.scrollToIndex(messages.length - 1, { align: 'end', behavior: 'smooth' });
-    }
-  }, [messages.length, useVirtual, isStreaming, showScrollBtn, virtualizer]);
+  // The real heights are only known once a message is drawn, so the end moves
+  // a few times until the last one is on screen.
+  const virtualHeight = useVirtual ? virtualizer.getTotalSize() : 0;
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (virtualHeight && el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [virtualHeight, messages.length, follow]);
 
   // ---- Render ----
   return (
     <div className="chat-view">
-      <div className="chat-messages" ref={containerRef} onScroll={handleScroll} onKeyDown={handleKeyDown} tabIndex={0}>
+      <div className="chat-messages" ref={containerRef} {...hands} onScroll={handleScroll} onKeyDown={handleKeyDown} tabIndex={0}>
         {/* Waiting for stream init */}
         {!isReady && messages.length === 0 && (
           <div className="chat-empty-state">
@@ -347,6 +351,8 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
           <div
             style={{
               height: virtualizer.getTotalSize(),
+              // A column would squeeze it to the few messages that are drawn.
+              flexShrink: 0,
               width: '100%',
               position: 'relative',
             }}
@@ -413,6 +419,7 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
           <button
             className="scroll-nav-btn scroll-to-top-btn"
             onClick={() => {
+              follow.current = false;
               if (useVirtual) {
                 virtualizer.scrollToIndex(0, { align: 'start' });
               } else {
@@ -430,8 +437,9 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
           <button
             className="scroll-nav-btn scroll-to-bottom-btn"
             onClick={() => {
+              follow.current = true;
               if (useVirtual) {
-                virtualizer.scrollToIndex(messages.length - 1, { align: 'end' });
+                containerRef.current?.scrollTo({ top: containerRef.current.scrollHeight });
               } else {
                 messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
               }
@@ -452,6 +460,8 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
           instanceId={instanceId}
           isReady={isReady}
           isStreaming={isStreaming}
+          stopping={stopping}
+          onStop={() => void interrupt()}
         />
       )}
     </div>

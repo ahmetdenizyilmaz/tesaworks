@@ -769,6 +769,7 @@ pub async fn deliver(
     text: &str,
     wait: bool,
     timeout: u64,
+    later: crate::panelbus::tools::Later,
 ) -> Result<Value, String> {
     let manager = app.state::<CodexManager>();
     if manager.client(id).is_err() {
@@ -787,16 +788,22 @@ pub async fn deliver(
         .ok_or("Codex panel closed before delivery")?.panel_delivery.clone();
     let queued = delivery.pending() > 0 || c.busy.load(Ordering::Acquire) ||
         !c.requests.lock().unwrap().is_empty();
-    let receipt = delivery.enqueue(text.into())?;
-    let accepted = || json!({"accepted":true,"delivered":false,"status":"queued",
-        "note":"Queued for automatic delivery when this Codex turn finishes. Do not resend. Continue your work; use send_to_panel for follow-up messages."});
-    if queued { return Ok(accepted()); }
+    let mut receipt = delivery.enqueue(text.into())?;
+    const CLOSED: &str = "Codex panel closed before delivery";
+    let accepted = move |receipt: tokio::sync::oneshot::Receiver<_>| {
+        tokio::spawn(async move {
+            later(receipt.await.map_err(|_| CLOSED.to_owned()).and_then(|sent: Result<Value, String>| sent.map(|_| ())));
+        });
+        json!({"accepted":true,"delivered":false,"status":"queued",
+            "note":"Queued for automatic delivery when this Codex turn finishes. You get a message if that fails. Do not resend. Continue your work; use send_to_panel for follow-up messages."})
+    };
+    if queued { return Ok(accepted(receipt)); }
     // A turn can start after the idle check. Release the caller rather than
     // leaving two agents blocked waiting for one another's current turns.
-    let result = match tokio::time::timeout(std::time::Duration::from_secs(2), receipt).await {
+    let result = match tokio::time::timeout(std::time::Duration::from_secs(2), &mut receipt).await {
         Ok(Ok(result)) => result?,
-        Ok(Err(_)) => return Err("Codex panel closed before delivery".into()),
-        Err(_) => return Ok(accepted()),
+        Ok(Err(_)) => return Err(CLOSED.into()),
+        Err(_) => return Ok(accepted(receipt)),
     };
     if !wait {
         return Ok(json!({"delivered":true,"turnId":result["turn"]["id"]}));

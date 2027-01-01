@@ -3,6 +3,7 @@ import { Window as NativeWindow } from '@tauri-apps/api/window';
 import { useWorkspaceWindowStore, type DetachedWorkspace } from '../store/workspaceWindowStore';
 import { captureGroupSnapshot, getPanelLocations, removePanelsFromWorkspace, useGroupStore } from '../store/groupStore';
 import { useLayoutStore } from '../store/layoutStore';
+import { splitRemotePanelId } from '../store/lanStore';
 import { closePanel } from './panelCleanup';
 import { notify } from './toast';
 import { outsideTabStrip, useWindowDragStore } from '../store/windowDragStore';
@@ -138,6 +139,10 @@ export async function closeWindowViewsForExit() {
 
 export async function detachPanel(panelId: string, point?: { x: number; y: number }) {
   if (exiting || detaching.has(panelId)) return;
+  if (splitRemotePanelId(panelId) || useGroupStore.getState().groups.get(panelId)?.remotePeerId) {
+    notify('Panels of another computer stay in this window.');
+    return;
+  }
   detaching.add(panelId);
   const id = crypto.randomUUID();
   const workspace: DetachedWorkspace = { id, groupId: '', ...(point ? { bounds: { x: Math.round(point.x - 80), y: Math.round(point.y - 20), width: Math.round(1000 * devicePixelRatio), height: Math.round(700 * devicePixelRatio) } } : {}) };

@@ -54,7 +54,9 @@ function registerExitListener(id: string) {
   let unlistenFn: (() => void) | null = null;
   let cancelled = false;
 
-  listen<void>(`pty-exit-${id}`, () => {
+  listen<boolean>(`pty-exit-${id}`, ({ payload: stopped }) => {
+    // The end of a terminal that was stopped before. The new one is on its way.
+    if (stopped && spawnedPtys.get(id) === 'spawning') return;
     stopClaudeSessionTracking(id);
     // PTY died — auto-clean the tracking state
     spawnedPtys.delete(id);

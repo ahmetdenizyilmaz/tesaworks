@@ -110,9 +110,13 @@ export function restoreClosedPanel(saved: ClosedPanel, wizardId?: string): boole
   if (removed) { notify(`Restore ${removed.name} in the App library before reopening it.`); return false; }
   const unavailable = all.find(p => p.plugin && !usePluginStore.getState().registry.has(canonicalAppName(p.plugin.pluginName)));
   if (unavailable) { notify(`Install ${unavailable.plugin!.pluginName} to reopen ${unavailable.name}.`); return false; }
-  const missingRemote = all.find(p => p.remoteDeviceId && !useLanStore.getState().status?.peers.some(peer =>
-    peer.deviceId === p.remoteDeviceId && (p.type !== 'remote' || peer.panels.some(info => info.id === splitRemotePanelId(p.id)?.panelId))));
-  if (missingRemote) { notify(`Reconnect the local PC to reopen ${missingRemote.name}.`); return false; }
+  // What a folder of another computer holds by now is that computer's business.
+  const peer = useLanStore.getState().status?.peers.find(p => p.deviceId === saved.panel.remoteDeviceId);
+  const remoteId = splitRemotePanelId(saved.panel.id)?.panelId;
+  if (saved.panel.remoteDeviceId && (!peer || (remoteId && ![...peer.panels, ...peer.folders?.folders ?? []].some(p => p.id === remoteId)))) {
+    notify(`Reconnect the local PC to reopen ${saved.panel.name}.`);
+    return false;
+  }
 
   if (recoverWindow && saved.panel.id !== saved.window!.groupId) {
     const wrapper = saved.windowGroup!;

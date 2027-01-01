@@ -51,6 +51,8 @@ interface PluginState {
 
   /** Update the title of a plugin instance */
   setInstanceTitle: (id: string, title: string) => void;
+  /** The user's own name. The title of the page no longer changes it. */
+  renameInstance: (id: string, title: string) => void;
   setBrowserUrl: (id: string, url: string) => void;
   setKept: (id: string, kept: boolean) => void;
 
@@ -262,12 +264,17 @@ export const usePluginStore = create<PluginState>((set, get) => ({
     set((state) => {
       const existing = state.instances.get(id);
       if (!existing) return state;
-      if (existing.title === title) return state;
+      if (existing.renamed || existing.title === title) return state;
       const next = new Map(state.instances);
       next.set(id, { ...existing, title });
       return { instances: next };
     });
   },
+
+  renameInstance: (id, title) => set(state => {
+    const instance = state.instances.get(id);
+    return instance ? { instances: new Map(state.instances).set(id, { ...instance, title, renamed: true }) } : state;
+  }),
 
   setInstanceIcon: (id: string, icon: string) => {
     set((state) => {

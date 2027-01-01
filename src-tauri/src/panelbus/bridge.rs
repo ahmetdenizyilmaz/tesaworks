@@ -58,6 +58,15 @@ pub fn run() -> i32 {
         .zip(std::env::var(TOKEN_ENV).ok())
         // Loopback only: this process must never carry a panel token anywhere else.
         .filter(|(url, token)| url.starts_with("http://127.0.0.1:") && !token.is_empty());
+    // Read beside the answers: a tool that waits for another panel or for the
+    // person must not hold back the other tools of the same agent.
+    let (lines, requests) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if lines.send(line).is_err() { break; }
+        }
+    });
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         return 1;
     };
@@ -66,22 +75,49 @@ pub fn run() -> i32 {
         return 1;
     };
     let mut out = std::io::stdout().lock();
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        let Ok(request) = serde_json::from_str::<Value>(line.trim_start_matches('\u{feff}')) else {
-            continue;
-        };
-        let reply = match &target {
-            Some((url, token)) => runtime.block_on(forward(&client, url, token, &request)),
-            None => offline_reply(&request),
-        };
-        if let Some(reply) = reply {
-            if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
-                break;
+    let answer = move |request: Value| {
+        let (client, target) = (client.clone(), target.clone());
+        async move {
+            match &target {
+                Some((url, token)) => forward(&client, url, token, &request).await,
+                None => offline_reply(&request),
             }
         }
-    }
+    };
+    runtime.block_on(serve(requests, answer, |reply| writeln!(out, "{reply}").and_then(|_| out.flush()).is_ok()));
+    // Without waiting for requests nobody can receive an answer to any more.
+    runtime.shutdown_background();
     0
+}
+
+/// After the last request, answers that are on their way may still come.
+const LAST_ANSWERS: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn serve<F: std::future::Future<Output = Option<Value>> + Send + 'static>(
+    mut requests: tokio::sync::mpsc::UnboundedReceiver<String>, answer: impl Fn(Value) -> F, mut write: impl FnMut(Value) -> bool,
+) {
+    let screen = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+    let mut answers = tokio::task::JoinSet::new();
+    let mut ended: Option<tokio::time::Instant> = None;
+    loop {
+        tokio::select! {
+            line = requests.recv(), if ended.is_none() => match line {
+                Some(line) => if let Ok(request) = serde_json::from_str::<Value>(line.trim_start_matches('\u{feff}')) {
+                    // A click and the typing after it stay in order.
+                    let turn = request["params"]["name"].as_str().is_some_and(|name| name.starts_with("computer_")).then(|| screen.clone());
+                    let answer = answer(request);
+                    answers.spawn(async move {
+                        let _turn = match turn { Some(screen) => Some(screen.lock_owned().await), None => None };
+                        answer.await
+                    });
+                },
+                None => ended = Some(tokio::time::Instant::now() + LAST_ANSWERS),
+            },
+            Some(reply) = answers.join_next() => if let Ok(Some(reply)) = reply { if !write(reply) { return; } },
+            _ = async { tokio::time::sleep_until(ended.unwrap()).await }, if ended.is_some() && !answers.is_empty() => return,
+            else => return,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -97,6 +133,22 @@ mod tests {
         // Nothing can be called, and notifications are never answered.
         assert_eq!(offline_reply(&json!({"id":2,"method":"tools/call","params":{"name":"send_to_panel"}})).unwrap()["error"]["code"], -32601);
         assert!(offline_reply(&json!({"method":"notifications/initialized"})).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_waiting_tool_does_not_hold_back_the_others() {
+        let (lines, requests) = tokio::sync::mpsc::unbounded_channel();
+        let click = r#"{"id":"slow click","params":{"name":"computer_click"}}"#;
+        for line in [r#"{"id":"slow"}"#, "not json", r#"{"method":"notification"}"#, click, r#"{"id":"type","params":{"name":"computer_type"}}"#, r#"{"id":"fast"}"#] { lines.send(line.to_owned()).unwrap(); }
+        drop(lines);
+        let mut replies = vec![];
+        serve(requests, |request| async move {
+            let id = request.get("id")?.clone();
+            let wait = match id.as_str() { Some("slow") => 400, Some("slow click") => 150, _ => 0 };
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            Some(json!({"id": id}))
+        }, |reply| { replies.push(reply["id"].clone()); true }).await;
+        assert_eq!(replies, ["fast", "slow click", "type", "slow"]);
     }
 
     #[tokio::test]

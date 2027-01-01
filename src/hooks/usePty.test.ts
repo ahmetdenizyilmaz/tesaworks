@@ -39,6 +39,20 @@ it('records startup and /resume session IDs before saving, without adopting a ne
   expect(useInstanceStore.getState().instances.get(neighbor)?.claudeSessionId).toBeUndefined();
 });
 
+it('takes the late exit of a stopped terminal for nothing, and every other exit seriously', async () => {
+  const id = agent(); const status = () => useInstanceStore.getState().instances.get(id)?.status;
+  vi.mocked(invoke).mockImplementation(async command => {
+    // The terminal stopped before this start reports its end only now.
+    if (command === 'pty_spawn') listeners.get(`pty-exit-${id}`)!({ payload: true });
+    return undefined;
+  });
+  await usePty(id).spawn(100, 30);
+  useInstanceStore.getState().setStatus(id, 'running');
+  expect(listeners.has(`pty-exit-${id}`)).toBe(true);
+  listeners.get(`pty-exit-${id}`)!({ payload: false });
+  expect(status()).toBe('stopped');
+});
+
 it('revokes old listeners on restart and tracks /clear in the replacement terminal', async () => {
   const id = agent(); await usePty(id).spawn(100, 30);
   const stale = listeners.get(`pty-claude-session-${id}`)!;

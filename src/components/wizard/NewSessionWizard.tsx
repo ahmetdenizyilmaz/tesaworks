@@ -88,16 +88,15 @@ export default function NewSessionWizard({ instanceId }: NewSessionWizardProps) 
     setModelSearch('');
     if (!s.route) return;
     const m = routeMeta(s.route);
+    // A slow answer may arrive after another provider was picked.
+    let wanted = true;
+    setModelsLoading(false);
     const discover = async (provider: string, baseUrl: string, apiKey: string | null) => {
       setModelsLoading(true);
-      try {
-        const list = await invoke<string[]>('llm_list_models', { provider, baseUrl, apiKey });
-        setModels(list);
-      } catch {
-        setModels([]);
-      } finally {
-        setModelsLoading(false);
-      }
+      const list = await invoke<string[]>('llm_list_models', { provider, baseUrl, apiKey }).catch(() => []);
+      if (!wanted) return;
+      setModels(list);
+      setModelsLoading(false);
     };
     if (s.route === 'gw-openrouter') {
       discover('openrouter', LLM_PROVIDERS.openrouter.defaultBaseUrl, null);
@@ -108,6 +107,7 @@ export default function NewSessionWizard({ instanceId }: NewSessionWizardProps) 
     } else if (m.branch === 'llm' && m.provider) {
       setModels(LLM_PROVIDERS[m.provider].models);
     }
+    return () => { wanted = false; };
   }, [s.route]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Projects for step 4

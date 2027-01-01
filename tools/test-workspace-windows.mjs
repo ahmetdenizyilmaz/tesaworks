@@ -46,6 +46,10 @@ try {
   await child.getByRole('button', { name: 'Change color…', exact: true }).click();
   await child.locator('.color-picker-popover__swatches button').nth(1).click();
   await expect(child.locator(`[data-tab-id="${ids.group}"] svg`).first()).toHaveCSS('color', 'rgb(255, 107, 107)');
+  // The folder is open in this window when it moves away: the window goes back
+  // to its own tabs, and does not keep a second view of the folder.
+  await child.locator(`[data-tab-id="${ids.group}"]`).dblclick();
+  await expect(child.getByTitle('Back to parent group')).toBeVisible();
   await page.evaluate(() => { window.windows.movePanelToWindow(window.group, null); window.dropTarget = { label: null, x: 1450, y: 120 }; });
   await expect(child.locator('.detached-tab')).toHaveCount(2);
   // Host dialogs must open in the child document and hide its native website.

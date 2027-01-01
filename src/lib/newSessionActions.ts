@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { homeDir } from '@tauri-apps/api/path';
 import { useLayoutStore, notifyPanelLimit } from '../store/layoutStore';
 import { useInstanceStore } from '../store/instanceStore';
-import { useGroupStore } from '../store/groupStore';
+import { getPanelLocations, useGroupStore } from '../store/groupStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { usePluginStore } from '../store/pluginStore';
 import { useWizardStore, type WizardRoute } from '../store/wizardStore';
@@ -108,8 +108,17 @@ function resolveLlmBaseUrl(provider: Exclude<LlmProvider, 'claude'>): string {
   return meta.defaultBaseUrl;
 }
 
-/** The Add flow: turn the wizard panel into the configured session panel. */
+const creating = new Set<string>();
+
+/** The Add flow: turn the wizard panel into the configured session panel.
+ *  Once: a double click must not create two. */
 export async function createFromWizard(wizardPanelId: string): Promise<void> {
+  if (creating.has(wizardPanelId) || !getPanelLocations().has(wizardPanelId)) return;
+  creating.add(wizardPanelId);
+  try { await createSession(wizardPanelId); } finally { creating.delete(wizardPanelId); }
+}
+
+async function createSession(wizardPanelId: string): Promise<void> {
   const s = useWizardStore.getState();
   if (!s.panelView || !s.route) return;
   const meta = routeMeta(s.route);

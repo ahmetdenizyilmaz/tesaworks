@@ -939,6 +939,8 @@ export const createLayoutStore = () => create<LayoutState>((set, get) => ({
       tabOrder: newOrder,
       activeTabId: id,
       focusedId: id,
+      // A new panel takes over the large view. Behind it, nobody would see it.
+      maximizedId: state.maximizedId && id,
       layoutConfig,
       panelRects,
       panelTypes: newTypes,
@@ -988,6 +990,7 @@ export const createLayoutStore = () => create<LayoutState>((set, get) => ({
       tabOrder: newOrder,
       activeTabId: id,
       focusedId: id,
+      maximizedId: zone ? null : state.maximizedId && id,
       layoutConfig,
       panelRects,
       panelTypes: newTypes,
@@ -1250,4 +1253,14 @@ export const createLayoutStore = () => create<LayoutState>((set, get) => ({
 }));
 
 export const useLayoutStore = createLayoutStore();
+
+/** Add something nobody asked for just now: the focus and the large view stay. */
+export function inBackground(add: () => void): void {
+  const { focusedId, maximizedId } = useLayoutStore.getState();
+  add();
+  const now = useLayoutStore.getState();
+  if (!focusedId || now.focusedId === focusedId || !now.tabOrder.includes(focusedId)) return;
+  now.setFocused(focusedId);
+  useLayoutStore.setState({ maximizedId });
+}
 export type LayoutStore = ReturnType<typeof createLayoutStore>;

@@ -54,20 +54,25 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
   const groups = useGroupStore(s => s.groups);
   const registry = usePluginStore(s => s.registry);
   const removedPlugins = usePluginStore(s => s.removedPlugins);
-  const [path, setPath] = useState<string[]>([]);
+  const [opened, setPath] = useState<string[]>([]);
   const [newMenu, setNewMenu] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [drop, setDrop] = useState<TabDrop | null>(null);
   const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [colorFor, setColorFor] = useState<string | null>(null);
-  const groupId = path.filter(id => groups.has(id)).at(-1) ?? workspace.groupId;
+  // Only while each folder is still inside the one before it: a folder that
+  // moved to another window must not stay open in this one as well.
+  const path = opened.slice(0, opened.findIndex((id, i) => groups.get(id)?.parentId !== (opened[i - 1] ?? workspace.groupId)) >>> 0);
+  const groupId = path.at(-1) ?? workspace.groupId;
   const layout = useMemo(() => createDetachedLayout(groupId), [groupId]);
   useLayoutEffect(() => connectDetachedLayout(layout, groupId), [layout, groupId]);
   const ids = layout(s => s.tabOrder);
   const active = layout(s => s.activeTabId);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const label = windowLabel(workspace.id);
-  const enterGroup = useCallback((id: string) => setPath(previous => [...previous, id]), []);
+  // Stable: a new function here would end a divider drag in this window.
+  const pathRef = useRef(path); pathRef.current = path;
+  const enterGroup = useCallback((id: string) => setPath([...pathRef.current, id]), []);
   const select = (id: string) => {
     const current = layout.getState();
     if (groups.has(id) && current.focusedId === id) enterGroup(id);
@@ -144,7 +149,7 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
   return <PanelWindowContext.Provider value={{ document: child.document, label, enterGroup, layout }}>
     <div className="detached-workspace" onPointerDown={() => { if (contextMenu) setContextMenu(null); }}>
       <div className="detached-tabs" role="tablist" data-window-tabstrip={label}>
-        {path.length > 0 && <button className="detached-tool" title="Back to parent group" onClick={() => setPath(p => p.slice(0, -1))}><ArrowLeft size={15} /></button>}
+        {path.length > 0 && <button className="detached-tool" title="Back to parent group" onClick={() => setPath(path.slice(0, -1))}><ArrowLeft size={15} /></button>}
         <DndContext sensors={sensors} collisionDetection={tabCollision} onDragMove={event => setDrop(tabDropOf(event.collisions, String(event.active.id)))}
           onDragStart={event => { setDragging(true); beginWindowPanelDrag(String(event.active.id), label, event.activatorEvent); }} onDragEnd={dragEnd}
           onDragCancel={() => { setDragging(false); setDrop(null); endWindowPanelDrag(); }}>

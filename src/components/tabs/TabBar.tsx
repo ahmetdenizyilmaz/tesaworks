@@ -157,7 +157,7 @@ export function TabBar() {
       if (!pi) return;
       const newName = prompt('Rename plugin:', pi.title);
       if (newName && newName.trim()) {
-        usePluginStore.getState().setInstanceTitle(contextMenu.tabId, newName.trim());
+        usePluginStore.getState().renameInstance(contextMenu.tabId, newName.trim());
       }
       return;
     }

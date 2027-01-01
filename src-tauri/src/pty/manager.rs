@@ -249,6 +249,14 @@ mod background_tests {
     use super::*;
 
     #[test]
+    fn an_old_terminal_does_not_end_its_replacement() {
+        let (old, new): (Arc<AtomicBool>, Arc<AtomicBool>) = Default::default();
+        assert_eq!(exited(Some(&old), &old), Some(false), "it ended by itself");
+        assert_eq!(exited(None, &old), Some(true), "it was stopped");
+        assert_eq!(exited(Some(&new), &old), None);
+    }
+
+    #[test]
     fn attach_omits_all_new_session_configuration() {
         let args = build_claude_args(&Some("opus".into()), true,
             &Some("bypassPermissions".into()), &Some(vec!["Read".into()]),
@@ -591,6 +599,12 @@ pub fn spawn_prepared(id: String, cmd: CommandBuilder, cols: u16, rows: u16, app
     install_pair(id, pair, child, app, state, None, None, quiet_goal_resume)
 }
 
+/// Whether the end of a terminal (`mine`) means anything to its panel. None:
+/// another terminal took its place. True: it was stopped, and is forgotten.
+fn exited(current: Option<&Arc<AtomicBool>>, mine: &Arc<AtomicBool>) -> Option<bool> {
+    match current { Some(other) if !Arc::ptr_eq(other, mine) => None, current => Some(current.is_none()) }
+}
+
 fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable_pty::Child + Send + Sync>, app: &AppHandle, state: &PtyManager, claude_session: Option<super::claude_session::Registration>, claude_background: Option<claude_background::Owner>, quiet_goal_resume: bool) -> Result<(), String> {
     // Drop slave after spawning - we only need the master side
     drop(pair.slave);
@@ -649,6 +663,7 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
         let emitter_app = app.clone();
         let emitter_suppress = suppress_events.clone();
         let emitter_buffer = output_buffer.clone();
+        let emitter_instances = state.instances.clone();
         std::thread::spawn(move || {
             const SHOWN: Duration = Duration::from_millis(5);
             const HIDDEN: Duration = Duration::from_millis(100);
@@ -677,8 +692,10 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
                     let _ = emitter_app.emit(&format!("pty-data-{}", emitter_id), &batch);
                 }
             }
-            // Channel closed → reader finished → signal exit
-            let _ = emitter_app.emit(&format!("pty-exit-{}", emitter_id), ());
+            // Channel closed → reader finished. A program may end long after it
+            // was stopped and another one was started in the same panel.
+            let end = exited(emitter_instances.lock().unwrap_or_else(|e| e.into_inner()).get(&emitter_id).map(|i| &i.suppress_events), &emitter_suppress);
+            if let Some(stopped) = end { let _ = emitter_app.emit(&format!("pty-exit-{}", emitter_id), stopped); }
         });
     }
 

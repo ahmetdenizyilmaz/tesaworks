@@ -8,6 +8,7 @@ import { usePluginStore } from '../store/pluginStore';
 import { useEventBusStore } from '../store/eventBusStore';
 import { useLlmChatStore } from '../store/llmChatStore';
 import { useChatStore } from '../store/chatStore';
+import { useUsageStore } from '../store/usageStore';
 import { useInstanceStore } from '../store/instanceStore';
 import { cleanupPty } from '../hooks/usePty';
 import { destroyTerminal } from '../hooks/useTerminal';
@@ -19,6 +20,17 @@ import { captureClosedPanel, recordPanelClose } from './panelHistory';
 import { usePanelLockStore } from '../store/panelLockStore';
 
 const closing = new Map<string, Promise<void>>();
+
+/** Drops what a closed agent panel keeps in memory: waiting messages, its
+ *  terminal and its chat. Otherwise they stay for the life of the app. */
+export function releasePanel(id: string): void {
+  dropQueue(id);
+  clearTerminalState(id);
+  cleanupPty(id, false);
+  destroyTerminal(id);
+  useChatStore.getState().destroySession(id);
+  useUsageStore.getState().clearUsage(id);
+}
 
 /**
  * Shared panel close/cleanup logic used by TabBar and TabItem.
@@ -92,10 +104,7 @@ async function closePanelContents(id: string): Promise<void> {
     useLlmChatStore.getState().removeConversation(id);
   } else {
     // terminal / computer / default
-    dropQueue(id);
-    clearTerminalState(id);
-    cleanupPty(id);
-    destroyTerminal(id);
+    releasePanel(id);
     try {
       await invoke('pty_kill', { id });
     } catch {
@@ -106,8 +115,7 @@ async function closePanelContents(id: string): Promise<void> {
     } catch {
       // Stream may already be dead
     }
-    // Drop the in-memory transcript + accumulator; otherwise every closed chat
-    // panel's messages stay in chatStore for the life of the app.
+    // Its last words may have started a new one.
     useChatStore.getState().destroySession(id);
   }
 

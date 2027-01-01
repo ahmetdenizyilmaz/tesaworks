@@ -35,10 +35,8 @@ interface UseStreamJsonReturn {
   spawn: (cwd: string, options?: SpawnOptions) => Promise<void>;
   /** Answer a pending control request (permission / AskUserQuestion / plan) */
   respondControl: (requestId: string, response: ControlResponsePayload) => Promise<void>;
-  /** Abort the current turn — the process survives and stays resumable */
+  /** Stop the current turn. The process and the conversation stay. */
   interrupt: () => Promise<void>;
-  /** Stop button: alias for interrupt */
-  cancel: () => Promise<void>;
 }
 
 /**
@@ -90,15 +88,19 @@ export function useStreamJson(instanceId: string): UseStreamJsonReturn {
   }, [instanceId, initSession, setStreaming]);
 
   const respondControl = useCallback(async (requestId: string, response: ControlResponsePayload) => {
+    // The card stays until Claude has the answer. Without it, the turn would
+    // wait for an answer that nobody could give any more.
+    try {
+      await invoke('stream_control_response', { id: instanceId, requestId, response });
+    } catch (error) {
+      useChatStore.getState().setError(instanceId, `Your answer did not reach Claude: ${String(error)}`);
+      throw error;
+    }
     removeControlRequest(instanceId, requestId);
-    await invoke('stream_control_response', {
-      id: instanceId,
-      requestId,
-      response,
-    });
   }, [instanceId, removeControlRequest]);
 
   const interrupt = useCallback(async () => {
+    useChatStore.getState().setStopping(instanceId, true);
     try {
       await invoke('stream_control_request', {
         id: instanceId,
@@ -122,6 +124,5 @@ export function useStreamJson(instanceId: string): UseStreamJsonReturn {
     spawn,
     respondControl,
     interrupt,
-    cancel: interrupt,
   };
 }

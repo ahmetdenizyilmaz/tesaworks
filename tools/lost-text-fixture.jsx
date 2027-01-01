@@ -9,6 +9,7 @@ import { SettingsDialog } from '../src/components/dialogs/SettingsDialog';
 import { useInstanceStore } from '../src/store/instanceStore';
 import { useLayoutStore } from '../src/store/layoutStore';
 import { useChatStore } from '../src/store/chatStore';
+import { useLlmChatStore } from '../src/store/llmChatStore';
 import { useWorkspaceWindowStore } from '../src/store/workspaceWindowStore';
 import * as windows from '../src/lib/workspaceWindows';
 import '../src/styles/global.css';
@@ -47,7 +48,7 @@ const panel = (id, name, provider, cwd) => [id, { id, name, color: '#4a9eff', st
   permissionMode: 'default', dangerouslySkipPermissions: false, allowedTools: [], maxBudget: 0, agentMode: false, codex: {} } }];
 useInstanceStore.setState({ instances: new Map([panel('one', 'One', 'claude', 'C:\\work\\one'), panel('two', 'Two', 'claude', 'C:\\work\\two'), panel('codex', 'Codex', 'codex', 'C:\\work\\two')]) });
 for (const id of ['one', 'two', 'codex']) useLayoutStore.getState().addPanel(id, 'terminal');
-Object.assign(window, { layout: useLayoutStore, chats: useChatStore, windows, workspaces: useWorkspaceWindowStore });
+Object.assign(window, { layout: useLayoutStore, instances: useInstanceStore, llm: useLlmChatStore, chats: useChatStore, windows, workspaces: useWorkspaceWindowStore });
 window.savedWorkspace = 0;
 document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { e.preventDefault(); window.savedWorkspace++; } });
 

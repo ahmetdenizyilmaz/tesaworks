@@ -257,6 +257,24 @@ fn announce_exchange(app: &AppHandle, from_id: &str, to_id: &str, to_name: &str,
     }));
 }
 
+/// What the other computer says about the message counts, not that it arrived there.
+fn remote_reply(target: &super::registry::PanelInfo, result: Value) -> Value {
+    let delivered = result["delivered"].as_bool().unwrap_or(true);
+    let mut reply = json!({
+        "delivered": delivered,
+        "panel": target.name,
+        "computer": target.device_name,
+        "note": if delivered {
+            "Delivered over the encrypted local-network connection. Remote sends are nonblocking; use read_panel for the reply."
+        } else {
+            "That computer has the message. It goes in by itself as soon as the panel is free. Do not resend. Continue your work."
+        },
+        "remote_result": result.clone(),
+    });
+    for key in ["accepted", "status"] { if !result[key].is_null() { reply[key] = result[key].clone(); } }
+    reply
+}
+
 async fn send_to_panel_traced(app: &AppHandle, caller_id: &str, args: Value, trace: &str) -> Result<Value, String> {
     let bus = app.state::<PanelBus>();
     let target = resolve_target(&bus, caller_id, &args)?;
@@ -302,13 +320,7 @@ async fn send_to_panel_traced(app: &AppHandle, caller_id: &str, args: Value, tra
             .send_remote(device_id, remote_panel_id, &sender, &message, hop)
             .await?;
         bus.record_inbound_hop(&target.id, hop);
-        return Ok(json!({
-            "delivered": true,
-            "panel": target.name,
-            "computer": target.device_name,
-            "remote_result": result,
-            "note": "Delivered over the encrypted local-network connection. Remote sends are nonblocking; use read_panel for the reply."
-        }));
+        return Ok(remote_reply(&target, result));
     }
 
     let wrapped = format!(
@@ -346,12 +358,14 @@ async fn send_to_panel_traced(app: &AppHandle, caller_id: &str, args: Value, tra
             args.get("timeout_seconds")
                 .and_then(Value::as_u64)
                 .unwrap_or(DEFAULT_WAIT_SECS),
+            later(app, Some(trace), Sender::Panel(caller_id.into()), &target, &wrapped),
         )
         .await;
     }
 
     if target.kind == "terminal" {
-        let result = deliver_to_terminal(app, &target, &wrapped, wait, Some(trace)).await?;
+        let result = deliver_to_terminal(app, &target, &wrapped, wait,
+            later(app, Some(trace), Sender::Panel(caller_id.into()), &target, &wrapped)).await?;
         bus.record_inbound_hop(&target.id, hop);
         return Ok(result);
     }
@@ -440,12 +454,60 @@ async fn send_to_panel_traced(app: &AppHandle, caller_id: &str, args: Value, tra
     }
 }
 
+/// Where a message came from, to say so when it could not go in after all.
+#[derive(Clone)]
+pub enum Sender { Panel(String), Remote { device: String, panel: String }, Nobody }
+
+/// What a message that had to wait came to.
+pub type Later = Box<dyn FnOnce(Result<(), String>) + Send>;
+
+/// The sender was told not to wait and not to send again. So it has to hear
+/// about it when the message is lost, for example because the panel was closed.
+fn later(app: &AppHandle, trace: Option<&str>, sender: Sender, target: &super::registry::PanelInfo, text: &str) -> Later {
+    let (app, trace, target, text) = (app.clone(), trace.map(str::to_owned), target.clone(), text.to_owned());
+    Box::new(move |result| {
+        if let Some(trace) = &trace {
+            crate::activity::finish_handoff(&app, trace, &result.clone().map(|()| json!({"delivered": true})));
+        }
+        let Err(error) = result else { return };
+        eprintln!("[panelbus] held message for {}: {error}", target.name);
+        tauri::async_runtime::spawn(tell(app, sender, target, undelivered(&text, &error)));
+    })
+}
+
+fn undelivered(text: &str, error: &str) -> impl Fn(&str) -> String {
+    // The first line says who sent it. The sender knows that.
+    let body = if text.starts_with("[panel-message from ") { text.split_once('\n').map_or(text, |(_, body)| body) } else { text };
+    let start: String = body.chars().take(200).collect();
+    let more = if body.chars().count() > 200 { "…" } else { "" };
+    let error = error.trim_end_matches('.').to_owned();
+    move |panel| format!("[TesaWorks] Your message to the panel \"{panel}\" was waiting and has NOT been delivered: {error}. It began with:\n{start}{more}")
+}
+
+/// Best effort, and never about a message of this kind: two closed panels must not keep each other busy.
+fn tell(app: AppHandle, sender: Sender, target: super::registry::PanelInfo, notice: impl Fn(&str) -> String + Send + 'static) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+    Box::pin(async move {
+        let notice = notice(&target.name);
+        let result = match sender {
+            Sender::Nobody => return,
+            Sender::Panel(id) => {
+                let kind = app.state::<PanelBus>().with_registry(|r| r.get(&id).map(|p| p.kind.clone()));
+                // Apps have no conversation to put it into.
+                if kind.is_none_or(|kind| kind == "html-plugin") { return; }
+                deliver_inbound(&app, &id, &notice, Sender::Nobody).await
+            }
+            Sender::Remote { device, panel } => app.state::<crate::lan::LanManager>().send_remote(&device, &panel, &target, &notice, 0).await,
+        };
+        if let Err(error) = result { eprintln!("[panelbus] could not tell the sender: {error}"); }
+    })
+}
+
 async fn deliver_to_terminal(
     app: &AppHandle,
     target: &super::registry::PanelInfo,
     text: &str,
     wait: bool,
-    trace: Option<&str>,
+    later: Later,
 ) -> Result<Value, String> {
     if target.awaiting_user {
         return Err("That panel is waiting for a permission response or question; a message cannot answer that prompt.".into());
@@ -457,17 +519,10 @@ async fn deliver_to_terminal(
     let mut sending = tokio::spawn(sending);
     let stopped = |e: tokio::task::JoinError| format!("Panel message delivery stopped: {e}");
     let Ok(result) = tokio::time::timeout(TERMINAL_HOLD, &mut sending).await else {
-        let (app, trace, name) = (app.clone(), trace.map(str::to_owned), target.name.clone());
-        tokio::spawn(async move {
-            let result = sending.await.map_err(stopped).and_then(|r| r);
-            if let Err(error) = &result { eprintln!("[panelbus] held message for {name}: {error}"); }
-            if let Some(trace) = trace {
-                crate::activity::finish_handoff(&app, &trace, &result.map(|_| json!({"delivered": true})));
-            }
-        });
+        tokio::spawn(async move { later(sending.await.map_err(stopped).and_then(|r| r)); });
         return Ok(json!({"accepted": true, "delivered": false, "status": "queued", "panel": target.name,
             "note": "The person is writing in that terminal, or has a question open there. The message is queued and \
-    goes in by itself once they finish. Do not resend. Continue your work."}));
+    goes in by itself once they finish. You get a message if that fails. Do not resend. Continue your work."}));
     };
     result.map_err(stopped)??;
     Ok(json!({
@@ -512,6 +567,7 @@ pub async fn deliver_inbound(
     app: &AppHandle,
     target_id: &str,
     wrapped: &str,
+    sender: Sender,
 ) -> Result<Value, String> {
     crate::hibernation::ensure_awake(app, target_id)?;
     let bus = app.state::<PanelBus>();
@@ -531,10 +587,10 @@ pub async fn deliver_inbound(
         return crate::antigravity::deliver(app, &target.id, wrapped, false, DEFAULT_WAIT_SECS).await;
     }
     if target.provider.as_deref() == Some("codex") {
-        return crate::codex::deliver(app, &target.id, wrapped, false, DEFAULT_WAIT_SECS).await;
+        return crate::codex::deliver(app, &target.id, wrapped, false, DEFAULT_WAIT_SECS, later(app, None, sender, &target, wrapped)).await;
     }
     if target.kind == "terminal" {
-        return deliver_to_terminal(app, &target, wrapped, false, None).await;
+        return deliver_to_terminal(app, &target, wrapped, false, later(app, None, sender, &target, wrapped)).await;
     }
     let stream_state = app.state::<StreamJsonManager>();
     crate::stream::manager::ensure_configured(
@@ -615,4 +671,33 @@ fn short(id: &str) -> String {
 /// Tool name prefix the CLI uses for this server, e.g. `mcp__panels`.
 pub fn tool_prefix() -> String {
     format!("mcp__{}", SERVER_NAME)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sender_hears_which_message_was_lost_and_why() {
+        let notice = undelivered("[panel-message from \"One\" · hop 1 · activity x]\nPlease check the build.", "That panel's terminal closed.")("Two");
+        assert!(notice.contains("\"Two\"") && notice.contains("NOT been delivered: That panel's terminal closed. It began with:\nPlease check the build."), "{notice}");
+        assert!(!notice.contains("hop 1"));
+        let long = undelivered(&"ş".repeat(5000), "closed")("Two");
+        assert!(long.ends_with('…') && long.chars().count() < 400);
+        // Goes into a terminal, where control characters are refused.
+        assert!(!long.chars().any(|c| c.is_control() && c != '\n'));
+    }
+
+    #[test]
+    fn a_message_that_waits_on_another_computer_is_not_called_delivered() {
+        let target = crate::panelbus::registry::PanelInfo::ui_sender();
+        let waiting = remote_reply(&target, json!({"accepted":true,"delivered":false,"status":"queued","note":"n"}));
+        assert_eq!((&waiting["delivered"], &waiting["accepted"], &waiting["status"]), (&json!(false), &json!(true), &json!("queued")));
+        assert!(waiting["note"].as_str().unwrap().contains("Do not resend"));
+        let done = remote_reply(&target, json!({"delivered":true,"panel":"x"}));
+        assert_eq!(done["delivered"], true);
+        assert!(done.get("status").is_none());
+        // Versions before 0.5 said nothing about it.
+        assert_eq!(remote_reply(&target, json!({"ok":true}))["delivered"], true);
+    }
 }

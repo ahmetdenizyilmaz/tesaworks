@@ -9,6 +9,7 @@ import {
   detectSnapZone,
   type Gutter,
 } from '../../store/layoutStore';
+import { closePanel } from '../../lib/panelCleanup';
 import { useGroupStore } from '../../store/groupStore';
 import type { LayoutConfig, PanelRect, SnapZone } from '../../types/session';
 import { TerminalPanel } from '../terminal/TerminalPanel';
@@ -134,7 +135,9 @@ export function MosaicLayout() {
 
   // Enter: animate group to full-screen, then commit layout swap
   useEffect(() => {
-    if (transitionDirection !== 'enter' || !transitionGroupId) return;
+    // Ctrl+number can cut the animation short. Without this, everything would
+    // stay hidden behind the folder that was opening.
+    if (transitionDirection !== 'enter' || !transitionGroupId) { setEnterAnim(null); return; }
     setExitAnim(null);
     setEnterAnim(transitionGroupId);
     if (enterTimerRef.current) clearTimeout(enterTimerRef.current);
@@ -150,7 +153,7 @@ export function MosaicLayout() {
 
   // Exit: layout already swapped — collapse all to group position, then expand
   useEffect(() => {
-    if (transitionDirection !== 'exit' || !transitionGroupId) return;
+    if (transitionDirection !== 'exit' || !transitionGroupId) { setExitAnim(null); return; }
     setEnterAnim(null);
     if (enterTimerRef.current) { clearTimeout(enterTimerRef.current); enterTimerRef.current = null; }
     let cancelled = false;
@@ -445,9 +448,10 @@ export function MosaicLayout() {
           }
         }
         if (ds.started && ds.returnToSidebar) {
-          // Widget panel dragged back to sidebar - remove it
+          // Widget panel dragged back to sidebar: remove it from its folder too,
+          // or the folder keeps a tool that can neither be seen nor opened again.
           startResizeLock();
-          useLayoutStore.getState().removePanel(ds.panelId);
+          void closePanel(ds.panelId);
           useLayoutStore.getState().setDragReturnToSidebar(false);
         } else if (ds.started && ds.currentSnap) {
           startResizeLock();

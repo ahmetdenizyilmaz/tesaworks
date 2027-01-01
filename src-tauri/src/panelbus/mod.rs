@@ -75,6 +75,8 @@ pub struct PanelBus {
     pub token: String,
     pub enabled: AtomicBool,
     registry: Mutex<PanelRegistry>,
+    /// How the person arranged this computer's panels, for paired computers.
+    folders: Mutex<Option<crate::lan::protocol::SharedFolders>>,
     /// One token per panel id. A panel only ever receives its own (in its own
     /// mcp-config file); the server checks the bearer matches the id in the
     /// path, so a stolen token authenticates only as its rightful panel.
@@ -94,6 +96,7 @@ impl PanelBus {
             token,
             enabled: AtomicBool::new(true),
             registry: Mutex::new(PanelRegistry::default()),
+            folders: Mutex::new(None),
             tokens: Mutex::new(HashMap::new()),
             inbound_hop: Mutex::new(HashMap::new()),
             waits: Mutex::new(HashMap::new()),
@@ -112,6 +115,13 @@ impl PanelBus {
     pub fn replace_panels(&self, panels: Vec<PanelInfo>) {
         let mut guard = self.registry.lock().unwrap_or_else(|e| e.into_inner());
         guard.replace_local(panels);
+    }
+
+    pub fn set_folders(&self, folders: Option<crate::lan::protocol::SharedFolders>) {
+        *self.folders.lock().unwrap_or_else(|e| e.into_inner()) = folders;
+    }
+    pub fn folders(&self) -> Option<crate::lan::protocol::SharedFolders> {
+        self.folders.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn upsert_html_panel(&self, panel: PanelInfo) { self.registry.lock().unwrap_or_else(|e|e.into_inner()).upsert_html(panel); }
@@ -275,7 +285,7 @@ mod conversation_tests {
 pub async fn panel_send_text(id: String, text: String, app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let text = text.trim();
     if text.is_empty() { return Err("Type a message first.".into()); }
-    tools::deliver_inbound(&app, &id, text).await
+    tools::deliver_inbound(&app, &id, text, tools::Sender::Nobody).await
 }
 
 /// panel's streaming state changes. Full replacement, not a patch — it is small
@@ -283,30 +293,13 @@ pub async fn panel_send_text(id: String, text: String, app: tauri::AppHandle) ->
 #[tauri::command]
 pub async fn panel_registry_sync(
     panels: Vec<PanelInfo>,
+    folders: Option<crate::lan::protocol::SharedFolders>,
     app: tauri::AppHandle,
     state: tauri::State<'_, PanelBus>,
 ) -> Result<(), String> {
     state.replace_panels(panels);
-    let snapshot = state
-        .local_panels()
-        .into_iter()
-        .map(|p| crate::lan::protocol::RemotePanelInfo {
-            terminal_input: p.kind == "terminal",
-            terminal_stream: p.kind == "terminal",
-            reachable: p.reachable(),
-            id: p.id,
-            name: p.name,
-            cwd: p.cwd,
-            kind: p.kind,
-            provider: p.provider.unwrap_or_else(|| "claude".into()),
-            status: p.status,
-            busy: p.busy,
-            awaiting_user: p.awaiting_user,
-            model: p.model,
-        })
-        .collect();
-    app.state::<crate::lan::LanManager>()
-        .broadcast_registry(snapshot);
+    state.set_folders(folders);
+    app.state::<crate::lan::LanManager>().broadcast_registry(&app);
     let open: Vec<String> = state.local_panels().into_iter().map(|p| p.id).collect();
     crate::computer::desk::panels_changed(&app, &open).await;
     Ok(())

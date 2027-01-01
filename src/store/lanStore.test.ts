@@ -4,6 +4,9 @@ import { listen } from '@tauri-apps/api/event';
 import { closeRemoteGroup, closeRemotePanel, restoreRemotePanels, revealRemoteGroup, syncRemoteGroups, initLanBridge, useLanStore, type LanIdentity, type LanStatus, type RemotePanelInfo } from './lanStore';
 import { useGroupStore } from './groupStore';
 import { useLayoutStore } from './layoutStore';
+import type { SharedFolders } from '../lib/sharedFolders';
+import { closePanel } from '../lib/panelCleanup';
+import { focusShortcutPanel } from '../lib/panelShortcuts';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
@@ -370,4 +373,118 @@ it('does not draw or store the same status again, but still orders later ones', 
   useLanStore.getState().setStatus({ ...status([{ ...panel, busy: !panel.busy }]), revision: 10 });
   expect(changed).toHaveBeenCalledTimes(1);
   stop();
+});
+
+const rosterWith = (ids: string[], folders: SharedFolders, connected = true) => {
+  const incoming = status(ids.map(id => ({ ...panel, id, name: id })), connected);
+  incoming.peers[0].folders = folders;
+  return incoming;
+};
+const show = (...args: Parameters<typeof rosterWith>) => { useLanStore.getState().setStatus(rosterWith(...args)); syncRemoteGroups(); };
+const enter = (id: string) => { useGroupStore.getState().enterGroup(id); useGroupStore.getState().commitEnterGroup(); };
+const at = (id: string) => useGroupStore.getState().groups.get(id);
+const WORK = 'lan:peer:work', DEEP = 'lan:peer:deep';
+const nested: SharedFolders = { order: ['work', 'a'], folders: [
+  { id: 'deep', name: 'Deep', children: ['c'] }, { id: 'work', name: 'Work', color: '#ff0000', children: ['b', 'deep'] }] };
+const all = ['a', 'b', 'c'];
+
+it('shows the folders of the other computer, nested, with their names, colours and order', () => {
+  show(all, nested);
+  expect(remoteGroup().childIds).toEqual([WORK, 'lan:peer:a']);
+  expect(at(WORK)).toMatchObject({ name: 'Work', color: '#ff0000', parentId: remoteGroup().id, childIds: ['lan:peer:b', DEEP], remotePeerId: 'peer' });
+  expect(at(DEEP)).toMatchObject({ name: 'Deep', parentId: WORK, childIds: ['lan:peer:c'] });
+  expect(useLayoutStore.getState().panelTypes).toMatchObject({ [WORK]: 'group', [DEEP]: 'group', 'lan:peer:c': 'remote' });
+  expect(focusShortcutPanel('lan:peer:c')).toBe(true);
+  expect(useGroupStore.getState().groupStack).toEqual([remoteGroup().id, WORK, DEEP]);
+  expect(useGroupStore.getState().getBreadcrumb().map(level => level.name)).toEqual(expect.arrayContaining(['Other PC', 'Work', 'Deep']));
+});
+
+it('follows a rename, a colour, an order and a move there without leaving the open folder', () => {
+  show(all, nested);
+  enter(remoteGroup().id);
+  enter(WORK);
+  useLayoutStore.setState({ maximizedId: 'lan:peer:b' });
+  show([...all, 'd'], { order: ['a', 'work'], folders: [{ id: 'work', name: 'Job', color: '#00ff00', children: ['d', 'b', 'c'] }] });
+  expect(useGroupStore.getState().groupStack).toEqual([remoteGroup().id, WORK]);
+  expect(useLayoutStore.getState().tabOrder).toEqual(['lan:peer:d', 'lan:peer:b', 'lan:peer:c']);
+  expect([...useLayoutStore.getState().panelRects.keys()].sort()).toEqual(['lan:peer:b', 'lan:peer:c', 'lan:peer:d']);
+  expect(useLayoutStore.getState().maximizedId).toBe('lan:peer:b');
+  expect(at(WORK)).toMatchObject({ name: 'Job', color: '#00ff00' });
+  expect(at(DEEP)).toBeUndefined();
+  expect(useLayoutStore.getState().panelTypes[DEEP]).toBeUndefined();
+  // The level behind it changed as well, and is shown right when going back.
+  useGroupStore.getState().exitGroup();
+  expect(useLayoutStore.getState().tabOrder).toEqual(['lan:peer:a', WORK]);
+  expect(useLayoutStore.getState().panelRects.size).toBe(2);
+});
+
+it('leaves a folder that is removed or moved elsewhere on the other computer', () => {
+  show(all, nested);
+  for (const id of [remoteGroup().id, WORK, DEEP]) enter(id);
+  show(all, { order: ['deep', 'work', 'a'], folders: [{ id: 'deep', name: 'Deep', children: ['c'] }, { id: 'work', name: 'Work', children: ['b'] }] });
+  expect(useGroupStore.getState().groupStack).toEqual([remoteGroup().id, WORK]);
+  expect(at(DEEP)).toMatchObject({ parentId: remoteGroup().id });
+  show(all, { order: all, folders: [] });
+  expect(useGroupStore.getState().groupStack).toEqual([remoteGroup().id]);
+  expect(useLayoutStore.getState().tabOrder).toEqual(all.map(id => `lan:peer:${id}`));
+});
+
+it('closes a folder only here, with everything in it, until it is restored', async () => {
+  show(all, nested);
+  for (const id of [remoteGroup().id, WORK]) enter(id);
+  await closePanel(WORK);
+  syncRemoteGroups();
+  expect(useGroupStore.getState().groupStack).toEqual([remoteGroup().id]);
+  expect(useLayoutStore.getState().tabOrder).toEqual(['lan:peer:a']);
+  expect([at(WORK), at(DEEP)]).toEqual([undefined, undefined]);
+  // Also when the computer comes back with a new panel in that folder.
+  show([...all, 'd'], { ...nested, folders: nested.folders.map(f => f.id === 'deep' ? { ...f, children: ['c', 'd'] } : f) });
+  expect(remoteGroup().childIds).toEqual(['lan:peer:a']);
+  restoreRemotePanels('peer');
+  expect(useLayoutStore.getState().tabOrder).toEqual([WORK, 'lan:peer:a']);
+  expect(at(DEEP)!.childIds).toEqual(['lan:peer:c', 'lan:peer:d']);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it('keeps the folders of a computer that is offline, and shows a flat list for an older version', () => {
+  show(all, nested);
+  useLanStore.getState().setStatus(status([], false));
+  syncRemoteGroups();
+  expect(at(DEEP)!.childIds).toEqual(['lan:peer:c']);
+  useLanStore.getState().setStatus(status(all.map(id => ({ ...panel, id }))));
+  syncRemoteGroups();
+  expect(remoteGroup().childIds).toEqual(all.map(id => `lan:peer:${id}`));
+  expect(at(WORK)).toBeUndefined();
+});
+
+it('moves a panel of this computer out of a remote folder instead of losing it', () => {
+  show(all, nested);
+  for (const id of [remoteGroup().id, WORK]) enter(id);
+  useLayoutStore.getState().addPanel('mine');
+  useGroupStore.getState().addToGroup(WORK, 'mine');
+  syncRemoteGroups();
+  expect(useGroupStore.getState().groupStack).toEqual([]);
+  expect(useLayoutStore.getState().tabOrder).toEqual([remoteGroup().id, 'mine']);
+  expect(useLayoutStore.getState().focusedId).toBe('mine');
+  expect(at(WORK)!.childIds).toEqual(['lan:peer:b', DEEP]);
+});
+
+it('changes nothing when nothing changed, also inside a folder', () => {
+  show(all, nested);
+  for (const id of [remoteGroup().id, WORK]) enter(id);
+  syncRemoteGroups();
+  const changed = vi.fn();
+  const stops = [useGroupStore.subscribe(changed), useLayoutStore.subscribe(changed)];
+  show(all, structuredClone(nested));
+  expect(changed).not.toHaveBeenCalled();
+  stops.forEach(stop => stop());
+});
+
+it('does not take the focus or the large view when another computer appears', () => {
+  useLayoutStore.getState().addPanel('mine');
+  useLayoutStore.getState().toggleMaximized('mine');
+  useLanStore.getState().setStatus(status([panel]));
+  syncRemoteGroups();
+  expect(useLayoutStore.getState().tabOrder).toContain(remoteGroup().id);
+  expect(useLayoutStore.getState()).toMatchObject({ focusedId: 'mine', activeTabId: 'mine', maximizedId: 'mine' });
 });

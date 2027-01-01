@@ -38,8 +38,10 @@ export function focusShortcutPanel(panelId: string): boolean {
       useGroupStore.getState().enterGroup(groupId);
       useGroupStore.getState().commitEnterGroup();
     }
-    useGroupStore.getState().clearTransition();
   }
+  // Also on the same level: a folder that is still opening would otherwise
+  // open a moment later and take the chosen panel away again.
+  useGroupStore.getState().clearTransition();
   const layout = useLayoutStore.getState();
   layout.setActiveTab(panelId);
   layout.setFocused(panelId);

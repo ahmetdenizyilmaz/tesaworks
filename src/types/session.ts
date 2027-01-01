@@ -147,6 +147,8 @@ export interface AdyFileV2 {
   name?: string;
   window: { x: number; y: number; width: number; height: number; isMaximized: boolean };
   settings?: Partial<AppSettings>;
+  /** Which defaults these settings know, see `SETTINGS_VERSION`. Missing before 0.9.0. */
+  settingsVersion?: number;
   workspace: WorkspaceSnapshotV3;
 }
 

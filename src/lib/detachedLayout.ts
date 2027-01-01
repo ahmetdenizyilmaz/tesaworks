@@ -15,7 +15,9 @@ function readGroupLayout(store: LayoutStore, group?: GroupState, previousGroup?:
   const metadata = useLayoutStore.getState();
   const ids = group?.childIds ?? [];
   const active = ids.includes(group?.activeChildId ?? '') ? group!.activeChildId! : ids[0] ?? null;
-  const changedSelection = previousGroup && group?.activeChildId !== previousGroup.activeChildId;
+  // Also when it was selected while this folder was closed, by a jump from elsewhere.
+  const changedSelection = previousGroup ? group?.activeChildId !== previousGroup.activeChildId
+    : !!group?.focusedChildId && active !== group.focusedChildId;
   const focused = changedSelection ? active : ids.includes(group?.focusedChildId ?? '') ? group!.focusedChildId! : active;
   const fraction = group?.stealFraction ?? { x: .5, y: .5 };
   const slots = group?.sidebarSlotFractions ?? current.sidebarSlotFractions;

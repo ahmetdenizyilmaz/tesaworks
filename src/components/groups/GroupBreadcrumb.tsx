@@ -145,6 +145,7 @@ export function GroupBreadcrumb() {
 
   return (
     <div
+      className="group-breadcrumb"
       style={{
         display: 'flex',
         alignItems: 'center',

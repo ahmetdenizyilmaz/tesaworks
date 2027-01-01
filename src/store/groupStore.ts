@@ -18,7 +18,7 @@ export interface GroupState {
   activeChildId: string | null;
   stealFraction: StealFraction;
   sidebarSlotFractions?: number[];
-  /** Paired LAN computer represented by this otherwise-normal group. */
+  /** Shows the workspace of this paired computer, or a folder in it. */
   remotePeerId?: string;
 }
 
@@ -215,7 +215,7 @@ export function getPanelLocations(snapshot = captureGroupSnapshot()): Map<string
 /** Update one level without navigating away from the user's current panel.
  * Also updates saved ancestors so history survives entering/exiting groups. */
 export function updateLevelLayout(parentId: string | null, patch: Partial<Pick<SavedLayoutState,
-  'tabOrder' | 'layoutConfig' | 'panelRects' | 'stealFraction' | 'sidebarSlotFractions'>>) {
+  'tabOrder' | 'activeTabId' | 'focusedId' | 'layoutConfig' | 'panelRects' | 'stealFraction' | 'sidebarSlotFractions'>>) {
   const state = useGroupStore.getState();
   if (parentId === state.getCurrentGroupId()) {
     useLayoutStore.setState(patch);
@@ -226,9 +226,10 @@ export function updateLevelLayout(parentId: string | null, patch: Partial<Pick<S
     savedLayoutStack[stackIndex] = { ...savedLayoutStack[stackIndex], ...patch };
   }
   if (parentId !== null && state.groups.has(parentId)) {
-    const { tabOrder, ...geometry } = patch;
+    const { tabOrder, activeTabId, focusedId, ...geometry } = patch;
     useGroupStore.setState(current => ({ groups: new Map(current.groups).set(parentId, {
       ...current.groups.get(parentId)!, ...geometry, ...(tabOrder ? { childIds: tabOrder } : {}),
+      ...(activeTabId !== undefined ? { activeChildId: activeTabId } : {}), ...(focusedId !== undefined ? { focusedChildId: focusedId } : {}),
     }) }));
   }
 }
@@ -242,9 +243,8 @@ export function canMovePanelToLevel(
   if (source === undefined || source === targetGroupId) return false;
   const { groups } = snapshot;
   // LAN groups mirror another computer's workspace; local moves cannot edit it.
-  if (useLayoutStore.getState().panelTypes[panelId] === 'remote'
-    || groups.get(panelId)?.remotePeerId
-    || (source !== null && groups.get(source)?.remotePeerId)) return false;
+  // A panel of this computer that was opened there may leave.
+  if (useLayoutStore.getState().panelTypes[panelId] === 'remote' || groups.get(panelId)?.remotePeerId) return false;
   if (targetGroupId !== null && (!groups.has(targetGroupId) || groups.get(targetGroupId)?.remotePeerId)) return false;
   // Moving an open ancestor would invalidate the navigation stack.
   if (useGroupStore.getState().groupStack.includes(panelId)) return false;

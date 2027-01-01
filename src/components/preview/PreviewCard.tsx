@@ -13,7 +13,7 @@ export function PreviewCard({ panelId }: { panelId: string }) {
     <div className="preview-card" role="status" onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }} onPointerDown={e => e.stopPropagation()}>
       <MonitorPlay size={14} aria-hidden="true" />
       <span title={offer.target}><strong>{offer.name}</strong>{offer.title && offer.title !== offer.name ? ` · ${offer.title}` : ''}</span>
-      <button type="button" onClick={() => { done(); openPreview(offer.target); }}>Open</button>
+      <button type="button" onClick={() => { done(); openPreview(offer.target, { from: panelId }); }}>Open</button>
       <button type="button" className="preview-card-dismiss" onClick={done}>Dismiss</button>
     </div>
   );

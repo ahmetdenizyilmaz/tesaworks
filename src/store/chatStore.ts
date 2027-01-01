@@ -16,6 +16,8 @@ const MAX_MESSAGES = 10000;
 interface ChatSession {
   messages: ChatMessage[];
   isStreaming: boolean;
+  /** Stop was clicked: the end of this turn is not a failure. */
+  stopping: boolean;
   systemInfo: StreamSystemEvent | null;
   result: StreamResult | null;
   error: string | null;
@@ -33,6 +35,8 @@ interface ChatState {
   processEvent: (instanceId: string, event: StreamEvent) => void;
   addUserMessage: (instanceId: string, text: string, images?: string[]) => void;
   clearError: (instanceId: string) => void;
+  setError: (instanceId: string, error: string) => void;
+  setStopping: (instanceId: string, stopping: boolean) => void;
   pushCliWarning: (instanceId: string, warning: string) => void;
   seedHistory: (instanceId: string, items: Array<{ role: string; content: string; timestamp?: string | null }>) => void;
   mergeToolInput: (instanceId: string, toolUseId: string, patch: Record<string, unknown>) => void;
@@ -48,6 +52,7 @@ function createSession(): ChatSession {
   return {
     messages: [],
     isStreaming: false,
+    stopping: false,
     systemInfo: null,
     result: null,
     error: null,
@@ -118,10 +123,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
           break;
 
         case 'result': {
-          session.result = event;
-          session.isStreaming = false;
           const failed = event.is_error || event.subtype !== 'success';
-          if (failed) {
+          const stopped = session.stopping && failed;
+          session.result = stopped ? null : event;
+          session.isStreaming = false;
+          session.stopping = false;
+          if (stopped) {
+            session.accumulator.addSystemNote('info', 'Stopped');
+          } else if (failed) {
             // Surface failed turns visibly (API errors, max turns, budget…)
             const label =
               event.subtype === 'error_max_turns' ? 'Turn aborted: maximum turns reached'
@@ -221,6 +230,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
   },
 
+  setError: (instanceId, error) => set(state => {
+    const session = state.sessions.get(instanceId);
+    return session ? { sessions: new Map(state.sessions).set(instanceId, { ...session, error }) } : state;
+  }),
+
+  setStopping: (instanceId, stopping) => set(state => {
+    const session = state.sessions.get(instanceId);
+    return session ? { sessions: new Map(state.sessions).set(instanceId, { ...session, stopping }) } : state;
+  }),
+
   clearError: (instanceId) => {
     set((state) => {
       const next = new Map(state.sessions);
@@ -312,7 +331,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const next = new Map(state.sessions);
       const session = next.get(instanceId);
       if (session) {
-        next.set(instanceId, { ...session, isStreaming: streaming });
+        next.set(instanceId, { ...session, isStreaming: streaming, stopping: false });
       }
       return { sessions: next };
     });

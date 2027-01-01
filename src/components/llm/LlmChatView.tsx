@@ -1,6 +1,7 @@
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { takeForkOpeningMessage } from '../../lib/forkActions';
 import { useLlmChat } from '../../hooks/useLlmChat';
+import { useFollowEnd } from '../../hooks/useFollowEnd';
 import { usePanelDraft } from '../../hooks/usePanelDraft';
 import { useInstanceStore } from '../../store/instanceStore';
 import { usePanelLayout } from '../windows/PanelWindowContext';
@@ -30,6 +31,7 @@ export default function LlmChatView({ instanceId }: LlmChatViewProps) {
   const panelCount = tabOrder?.length ?? 0;
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const { follow, onScroll: followScroll, hands } = useFollowEnd(scrollRef);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [input, setInput] = usePanelDraft(instanceId, 'text', '');
   const [showScrollBtn, setShowScrollBtn] = useState(false);
@@ -44,26 +46,28 @@ export default function LlmChatView({ instanceId }: LlmChatViewProps) {
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD;
-    if (isNearBottom || isStreaming) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [messages, isStreaming]);
+    if (follow.current) el.scrollTop = el.scrollHeight;
+    // New text moves the end away without a scroll event.
+    else setShowScrollBtn(el.scrollHeight - el.scrollTop - el.clientHeight > SCROLL_THRESHOLD);
+  }, [messages, isStreaming, follow]);
 
   // Track scroll position for scroll buttons
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    followScroll();
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     setShowScrollBtn(distFromBottom > SCROLL_THRESHOLD);
     setShowScrollTopBtn(el.scrollTop > SCROLL_THRESHOLD);
-  }, []);
+  }, [followScroll]);
 
   const scrollToBottom = useCallback(() => {
+    follow.current = true;
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, []);
 
   const scrollToTop = useCallback(() => {
+    follow.current = false;
     scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -97,16 +101,16 @@ export default function LlmChatView({ instanceId }: LlmChatViewProps) {
     }
   }, []);
 
-  // Focus textarea when panel becomes focused
+  // Only when the panel is selected. At the end of a reply, the person may be
+  // typing somewhere else.
   useEffect(() => {
-    if (isFocused && !isStreaming) {
-      textareaRef.current?.focus();
-    }
-  }, [isFocused, isStreaming]);
+    if (isFocused) textareaRef.current?.focus();
+  }, [isFocused]);
 
   const handleSend = useCallback(() => {
     const trimmed = input.trim();
     if (!trimmed || isStreaming) return;
+    follow.current = true;
     sendMessage(trimmed);
     setInput('');
     if (textareaRef.current) {
@@ -136,7 +140,7 @@ export default function LlmChatView({ instanceId }: LlmChatViewProps) {
 
   return (
     <div className="chat-view">
-      <div className="chat-messages" ref={scrollRef} onScroll={handleScroll} onKeyDown={handleScrollKeyDown} tabIndex={0}>
+      <div className="chat-messages" ref={scrollRef} {...hands} onScroll={handleScroll} onKeyDown={handleScrollKeyDown} tabIndex={0}>
         {messages.length === 0 && (
           <div className="chat-empty-state">
             <div className="chat-empty-icon chat-empty-icon--ready" style={{ color: instance?.color ?? '#4a9eff' }}>
@@ -240,10 +244,9 @@ export default function LlmChatView({ instanceId }: LlmChatViewProps) {
               onInput={adjustHeight}
               placeholder={
                 isStreaming
-                  ? 'Waiting for response...'
+                  ? 'Type your next message… (send it after this reply)'
                   : `Message ${providerMeta?.displayName ?? 'LLM'}... (Enter to send)`
               }
-              disabled={isStreaming}
               rows={1}
               style={{ height: '40px' }}
             />

@@ -6,6 +6,7 @@ import CostBreakdown from './CostBreakdown';
 import { AnalyticsSummaryCards } from './AnalyticsSummaryCards';
 import { formatCost, formatTokens } from './chartTheme';
 import { providerName } from '../../lib/activityGraph';
+import { localDate, rangeDates, type UsageRange } from '../../lib/usageRange';
 import type { PeriodRow, Tokens, UsageReport } from '../../types/usage';
 
 type Tab = 'daily' | 'monthly' | 'sessions' | 'models' | 'projects';
@@ -13,7 +14,6 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: 'daily', label: 'Daily' }, { key: 'monthly', label: 'Monthly' }, { key: 'sessions', label: 'Sessions' },
   { key: 'models', label: 'Models' }, { key: 'projects', label: 'Projects' },
 ];
-const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const total = (t: Tokens) => t.input + t.output + t.cacheWrite + t.cacheRead;
 /** "opus-5-5" instead of "claude-opus-5-5"; gateway models keep their full name. */
 const shortModel = (m: string) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '');
@@ -64,9 +64,9 @@ function periodRows(rows: PeriodRow[], totals: Tokens, label: string) {
 }
 
 export default function UsageDashboard() {
-  const today = localDate(new Date());
-  const [startDate, setStartDate] = useState(localDate(new Date(Date.now() - 30 * 86400000)));
-  const [endDate, setEndDate] = useState(today);
+  const [range, setRange] = useState<UsageRange>({ start: 29, end: null });
+  const [today, setToday] = useState(() => localDate(new Date()));
+  const { startDate, endDate } = rangeDates(range, today);
   const [report, setReport] = useState<UsageReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -83,8 +83,10 @@ export default function UsageDashboard() {
     return () => { active = false; };
   }, [startDate, endDate, generation]);
   // Session files change as agents work: refresh while the widget is open.
-  useEffect(() => { const timer = setInterval(() => setGeneration(g => g + 1), 60000); return () => clearInterval(timer); }, []);
-
+  useEffect(() => {
+    const timer = setInterval(() => { setToday(localDate(new Date())); setGeneration(g => g + 1); }, 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   const exportCsv = () => {
     if (!report) return;
@@ -99,10 +101,6 @@ export default function UsageDashboard() {
     const a = document.createElement('a'); a.href = url; a.download = `usage_${tab}_${startDate}_${endDate}.csv`; a.click();
     URL.revokeObjectURL(url);
   };
-  const preset = (days: number | 'month' | 'all') => {
-    setEndDate(today);
-    setStartDate(days === 'all' ? '2020-01-01' : days === 'month' ? today.slice(0, 8) + '01' : localDate(new Date(Date.now() - days * 86400000)));
-  };
   const chip: React.CSSProperties = { padding: '2px 8px', fontSize: 10 };
 
   return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -115,12 +113,12 @@ export default function UsageDashboard() {
         </div>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 6, flexWrap: 'wrap' }}>
-        {([['Today', 0], ['Last 7 days', 6], ['Last 30 days', 29], ['This month', 'month'], ['All time', 'all']] as const).map(([label, days]) => <button key={label} className="btn btn-secondary btn-sm" onClick={() => preset(days)} style={chip}>{label}</button>)}
+        {([['Today', 0], ['Last 7 days', 6], ['Last 30 days', 29], ['This month', 'month'], ['All time', 'all']] as const).map(([label, days]) => <button key={label} className="btn btn-secondary btn-sm" onClick={() => setRange({ start: days, end: null })} style={chip}>{label}</button>)}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <input type="date" className="form-input" aria-label="Start date" value={startDate} onChange={e => setStartDate(e.target.value)} style={{ flex: 1, minWidth: 0, fontSize: 11, padding: '3px 6px' }} />
+        <input type="date" className="form-input" aria-label="Start date" value={startDate} onChange={e => setRange({ ...range, start: e.target.value })} style={{ flex: 1, minWidth: 0, fontSize: 11, padding: '3px 6px' }} />
         <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>to</span>
-        <input type="date" className="form-input" aria-label="End date" value={endDate} onChange={e => setEndDate(e.target.value)} style={{ flex: 1, minWidth: 0, fontSize: 11, padding: '3px 6px' }} />
+        <input type="date" className="form-input" aria-label="End date" value={endDate} onChange={e => setRange({ start: startDate, end: e.target.value === today ? null : e.target.value })} style={{ flex: 1, minWidth: 0, fontSize: 11, padding: '3px 6px' }} />
       </div>
       <div style={{ display: 'flex', marginTop: 8 }}>
         {TABS.map((t, i) => <button key={t.key} onClick={() => setTab(t.key)} aria-pressed={tab === t.key} style={{ flex: 1, padding: '5px 0', fontSize: 11, fontWeight: tab === t.key ? 600 : 400, color: tab === t.key ? 'var(--accent)' : 'var(--text-muted)', background: tab === t.key ? 'var(--bg-elevated)' : 'transparent', border: '1px solid var(--border)', borderBottom: tab === t.key ? '2px solid var(--accent)' : '1px solid var(--border)', cursor: 'pointer', borderRadius: i === 0 ? '4px 0 0 0' : i === TABS.length - 1 ? '0 4px 0 0' : 0 }}>{t.label}</button>)}

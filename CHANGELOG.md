@@ -2,6 +2,19 @@
 
 What changed in TesaWorks, newest first. The app shows this after an update and in **Help → About TesaWorks**.
 
+## 0.9.0 - 2027-01-01
+
+- **Folders on the other computer.** A paired computer now shows your panels in your folders, with their names, colours and order, and follows when you move or rename something. Both computers need this version; otherwise you see one flat list as before.
+- **Connections come back by themselves.** Either computer can reconnect, a new address is found and saved, and after one of them forgot the other, **Reconnect** asks for approval again. A slow message no longer drops the connection.
+- **Lost messages are reported.** When a message waited for a panel that was then closed, the agent that sent it is told so.
+- **Long Claude chats show everything.** With more than 500 messages, only about the first 30 could be reached.
+- **Stop button in Claude chats.** You can also scroll up while an answer is being written, and a permission question stays until your answer has arrived.
+- **Preview opens where you clicked,** also in a separate window. Undo and Retry return to the last page, renamed tabs keep their name, and mail links no longer break the page.
+- **Panels appear where you expect them.** A new panel is no longer hidden behind a maximized one, a tool dragged out of a folder cannot get stuck, and a folder moved to another window closes in the old one.
+- **Terminals do not freeze on a large paste,** and one waiting tool no longer holds back the other tools of an agent.
+- **Correct prices** in Analytics for Fable 5.2, Opus 5.6, Sonnet 5.6, Sonnet 5.5 and Haiku 5.5. Its dates also move on after midnight.
+- **Loading a workspace file** keeps what new panels may do if the file is from an older version, and frees the memory of the panels it replaces.
+
 ## 0.8.0 - 2027-01-01
 
 - **Unused panels really go to sleep.** Moving the mouse over a terminal no longer counts as unsent text, an old turn that never ended no longer keeps a panel awake, and Antigravity terminals sleep too. The time is still one hour, and waking continues the same conversation.

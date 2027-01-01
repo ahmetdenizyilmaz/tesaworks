@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { initPanelBus, panelsRestored, snapshot } from './panelBus';
+import { folders, initPanelBus, panelsRestored, snapshot } from './panelBus';
 import { useInstanceStore } from '../store/instanceStore';
 import { useLayoutStore } from '../store/layoutStore';
 import { useGroupStore } from '../store/groupStore';
@@ -52,7 +52,7 @@ it('publishes Antigravity panels with their provider, view, conversation and liv
   vi.mocked(invoke).mockClear();
   useAntigravityStore.getState().receive(chat, { generation: 'g', revision: 'g:2', configured: true, conversationId: 'conv-chat', processAlive: true, busy: false, items: [] });
   await vi.advanceTimersByTimeAsync(300);
-  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: expect.arrayContaining([expect.objectContaining({ id: chat, busy: false })]) });
+  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: expect.arrayContaining([expect.objectContaining({ id: chat, busy: false })]), folders: expect.anything() });
 });
 
 it('publishes every root and grouped panel with its true view while navigating nested groups', () => {
@@ -71,6 +71,11 @@ it('publishes every root and grouped panel with its true view while navigating n
   expect(snapshot().map(p => p.id).sort()).toEqual([root, child, chat].sort());
   expect(snapshot().find(p => p.id === child)).toMatchObject({ kind: 'terminal', provider: 'codex' });
   expect(snapshot().find(p => p.id === chat)?.kind).toBe('chat');
+  // The arrangement is the same at every navigation level.
+  const tree = { order: [root, group], folders: [expect.objectContaining({ id: nested, children: [chat] }), expect.objectContaining({ id: group, children: [child, nested] })] };
+  expect(folders(snapshot())).toEqual(tree);
+  useGroupStore.getState().jumpToLevel(null);
+  expect(folders(snapshot())).toEqual(tree);
 });
 
 it('publishes within 250ms even while chat tokens arrive continuously', async () => {
@@ -79,7 +84,7 @@ it('publishes within 250ms even while chat tokens arrive continuously', async ()
     useChatStore.setState({ sessions: new Map() });
     await vi.advanceTimersByTimeAsync(50);
   }
-  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: snapshot() });
+  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: snapshot(), folders: expect.anything() });
 });
 
 it('says nothing before the saved panels are back: an empty list means closed panels', async () => {
@@ -90,7 +95,7 @@ it('says nothing before the saved panels are back: an empty list means closed pa
   expect(invoke).not.toHaveBeenCalled();
   panelsRestored();
   await vi.advanceTimersByTimeAsync(300);
-  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: snapshot() });
+  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: snapshot(), folders: expect.anything() });
 });
 
 it('retries a failed push without requiring another store change', async () => {
@@ -110,5 +115,5 @@ it('publishes membership changes made only to a collapsed group', async () => {
   vi.mocked(invoke).mockClear();
   useGroupStore.getState().addToGroup(group, child);
   await vi.advanceTimersByTimeAsync(250);
-  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: expect.arrayContaining([expect.objectContaining({ id: child })]) });
+  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: expect.arrayContaining([expect.objectContaining({ id: child })]), folders: expect.anything() });
 });

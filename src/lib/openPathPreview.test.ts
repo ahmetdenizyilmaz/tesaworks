@@ -21,7 +21,7 @@ describe('clicking a file path', () => {
   it('shows a supported file in the Preview panel', async () => {
     find({ ...file, previewable: true });
     expect(await openPath('report.html', 'C:\\p')).toMatchObject(file);
-    expect(openPreview).toHaveBeenCalledWith(file.path);
+    expect(openPreview).toHaveBeenCalledWith(file.path, { from: undefined });
     expect(commands()).toEqual(['preview_find']);
   });
 

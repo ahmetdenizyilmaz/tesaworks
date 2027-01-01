@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { openNewSessionWizard } from './newSessionActions';
+import { createFromWizard, openNewSessionWizard } from './newSessionActions';
+import { useInstanceStore } from '../store/instanceStore';
 import { captureGroupSnapshot, useGroupStore } from '../store/groupStore';
 import { MAX_PANELS, useLayoutStore } from '../store/layoutStore';
 import { useWizardStore } from '../store/wizardStore';
@@ -115,4 +116,15 @@ describe('reopening New Session', () => {
     expect(layout().focusedId).toBe(wizardId());
     expect(useWizardStore.getState()).toMatchObject({ route: null, panelView: null, systemPrompt: '' });
   });
+});
+
+it('creates one panel when Add or Fork is clicked twice', async () => {
+  useInstanceStore.setState({ instances: new Map() });
+  openNewSessionWizard();
+  const id = wizardId();
+  useWizardStore.getState().set({ panelView: 'terminal', route: 'claude-sub', cwd: 'C:/project' });
+  await Promise.all([createFromWizard(id), createFromWizard(id)]);
+  await createFromWizard(id);
+  expect(useInstanceStore.getState().instances.size).toBe(1);
+  expect(layout().tabOrder).toEqual([...useInstanceStore.getState().instances.keys()]);
 });

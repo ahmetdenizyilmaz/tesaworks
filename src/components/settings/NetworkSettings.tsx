@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Link2Off, Loader2, Monitor, RefreshCw, Send, ShieldCheck, Trash2 } from 'lucide-react';
 import { LanFoundComputer } from '../lan/LanFoundComputer';
-import { type LanStatus, remotePanelId, restoreRemotePanels, useLanStore } from '../../store/lanStore';
+import { type LanStatus, splitRemotePanelId, restoreRemotePanels, useLanStore } from '../../store/lanStore';
 
 export function NetworkSettings() {
   const status = useLanStore((s) => s.status);
@@ -136,18 +136,20 @@ export function NetworkSettings() {
         <div className="form-label" style={{ marginBottom: 8 }}>Paired computers</div>
         {status.peers.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>No paired computers.</div>
-        ) : status.peers.map((peer) => (
-          <div key={peer.deviceId} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 7, marginBottom: 6 }}>
+        ) : status.peers.map((peer) => {
+          const closed = hiddenPanelIds.map(splitRemotePanelId).filter(id => id?.deviceId === peer.deviceId
+            && [...peer.panels, ...peer.folders?.folders ?? []].some(shared => shared.id === id.panelId)).length;
+          return <div key={peer.deviceId} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 7, marginBottom: 6 }}>
             <Monitor size={16} color={peer.connected ? '#51cf66' : 'var(--text-muted)'} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 12, fontWeight: 600 }}>{peer.name}</div>
               <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{peer.address} · {peer.connected ? `connected · ${peer.panels.length} panels` : 'offline'}</div>
-              {(hiddenPeerIds.includes(peer.deviceId) || peer.panels.some(panel => hiddenPanelIds.includes(remotePanelId(peer.deviceId, panel.id)))) && (
+              {(hiddenPeerIds.includes(peer.deviceId) || closed > 0) && (
                 <button className="btn btn-secondary" style={{ marginTop: 6, fontSize: 11 }}
                   title="Show this computer's locally closed group and panels again"
                   onClick={() => restoreRemotePanels(peer.deviceId)}>
                   {hiddenPeerIds.includes(peer.deviceId) ? 'Restore closed group'
-                    : `Restore closed panels (${peer.panels.filter(panel => hiddenPanelIds.includes(remotePanelId(peer.deviceId, panel.id))).length})`}
+                    : `Restore closed panels (${closed})`}
                 </button>
               )}
             </div>
@@ -157,13 +159,13 @@ export function NetworkSettings() {
               <button className="btn btn-secondary" title="Reconnect" disabled={busy || !status.sharing} onClick={() => void run(async () => apply(await invoke<LanStatus>('lan_connect', { deviceId: peer.deviceId })))}><RefreshCw size={13} /></button>
             )}
             <button className="btn btn-secondary" title="Forget this computer and remove its subgroup" disabled={busy} onClick={() => void run(async () => apply(await invoke<LanStatus>('lan_forget', { deviceId: peer.deviceId })))}><Trash2 size={13} /></button>
-          </div>
-        ))}
+          </div>;
+        })}
       </div>
 
       {(error || globalError) && <div style={{ color: '#ff6b6b', fontSize: 11 }}>{error || globalError}</div>}
       <p className="form-hint">
-        Closing a remote panel or group hides it only on this computer; the host keeps running. Restore closed groups and panels above to show them again.
+        Closing a remote panel, folder or group hides it only on this computer; the host keeps running. Restore closed groups and panels above to show them again.
         Windows may ask once for firewall access. Allow TesaWorks on Private networks only. A paired computer can view your panels and send chat messages. Its user can type directly into running terminals, including commands and permission prompts. Pair only trusted computers; disconnect or forget a peer to revoke access.
       </p>
     </div>

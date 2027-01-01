@@ -8,9 +8,9 @@ import { useNativeView } from '../../hooks/useNativeView';
 import { browserCommand } from '../../lib/browserPanels';
 import { closePanel } from '../../lib/panelCleanup';
 import { PANEL_MAXIMIZE_EVENT } from '../../lib/panelMaximize';
-import { PREVIEW_APP, showRequested, type PreviewStatus } from '../../lib/preview';
+import { PREVIEW_APP, previewIsAt, showRequested, type PreviewStatus } from '../../lib/preview';
 import { usePluginStore } from '../../store/pluginStore';
-import { usePreviewStore } from '../../store/previewStore';
+import { usePreviewStore, type PreviewWidth } from '../../store/previewStore';
 import { MovePanelButton } from '../groups/GroupPanelPicker';
 import { PanelLockButton } from '../layout/PanelLockButton';
 import { PanelShortcutBadge } from '../layout/PanelShortcutBadge';
@@ -18,8 +18,7 @@ import { usePanelLayout } from '../windows/PanelWindowContext';
 import '../browser/browser.css';
 import './preview.css';
 
-const WIDTHS = { full: 0, phone: 390, tablet: 820, desktop: 1280 } as const;
-type Width = keyof typeof WIDTHS;
+const WIDTHS: Record<PreviewWidth, number> = { full: 0, phone: 390, tablet: 820, desktop: 1280 };
 const FILES = ['html', 'htm', 'pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg', 'mp4', 'm4v', 'webm', 'mov', 'mkv', 'mp3', 'wav', 'ogg', 'opus', 'flac', 'm4a', 'aac', 'txt', 'md', 'log', 'json', 'csv'];
 
 /** Web pages and local files in a real browser, with the controls around it. */
@@ -35,8 +34,9 @@ export function PreviewPanel({ instanceId }: { instanceId: string }) {
   const [lost, setLost] = useState('');
   const [status, setStatus] = useState<PreviewStatus | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
-  const [width, setWidth] = useState<Width>('full');
+  const width = usePreviewStore(s => s.widths[instanceId] ?? 'full');
   const [room, setRoom] = useState(0);
+  const [opened, setOpened] = useState(0);
   const [finding, setFinding] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -48,7 +48,7 @@ export function PreviewPanel({ instanceId }: { instanceId: string }) {
     setError('');
     const { requests } = usePreviewStore.getState();
     if (!requests[instanceId]?.target && !usePluginStore.getState().instances.get(instanceId)?.browserUrl) return;
-    showRequested(instanceId, force).then(() => setReady(true)).catch(e => setError(String(e)));
+    showRequested(instanceId, force).then(loaded => { setReady(true); if (loaded) setOpened(n => n + 1); }).catch(e => setError(String(e)));
   }, [instanceId]);
   useEffect(() => show(), [show, number]);
 
@@ -73,6 +73,7 @@ export function PreviewPanel({ instanceId }: { instanceId: string }) {
       });
       const store = usePluginStore.getState();
       if (now.saved && now.address) store.setBrowserUrl(instanceId, now.saved);
+      if (now.address) previewIsAt(instanceId, now.address);
       if (now.title) store.setInstanceTitle(instanceId, now.title);
       if (now.changed && usePreviewStore.getState().autoReload) await browserCommand(instanceId, 'preview_action', { action: 'reload' });
     },
@@ -92,7 +93,9 @@ export function PreviewPanel({ instanceId }: { instanceId: string }) {
   // A phone or tablet width in a narrower panel: the page is drawn smaller.
   useLayoutEffect(() => {
     if (!stage.current) return;
-    const observer = new ResizeObserver(([entry]) => setRoom(entry.contentRect.width));
+    // Of the window it is in: another window's observer hears nothing from here.
+    const view = stage.current.ownerDocument.defaultView ?? window;
+    const observer = new view.ResizeObserver(([entry]) => setRoom(entry.contentRect.width));
     observer.observe(stage.current);
     return () => observer.disconnect();
   }, []);
@@ -102,7 +105,7 @@ export function PreviewPanel({ instanceId }: { instanceId: string }) {
     if (!ready || (!wanted && !scaled.current)) return;
     scaled.current = !!wanted;
     setZoom(Math.max(0.1, scale));
-  }, [setZoom, ready, wanted, scale]);
+  }, [setZoom, ready, opened, wanted, scale]);
 
   useEffect(() => { if (finding) search.current?.focus(); }, [finding]);
   const closeFind = () => { setFinding(false); void act('find', { text: '' }); };
@@ -151,7 +154,7 @@ export function PreviewPanel({ instanceId }: { instanceId: string }) {
         title={autoReload ? 'Reloads by itself when the file is saved' : 'Does not reload by itself'} onClick={() => usePreviewStore.getState().setAutoReload(!autoReload)}>
         {autoReload ? <RefreshCw size={14} /> : <RefreshCwOff size={14} />}<small>Auto</small></button>}
       <button type="button" title="Find on this page" aria-label="Find on this page" aria-pressed={finding} disabled={!ready} onClick={() => finding ? closeFind() : setFinding(true)}><Search size={14} /></button>
-      <select className="preview-wide" aria-label="Page width" title="Page width" value={width} disabled={!ready} onChange={e => setWidth(e.target.value as Width)}>
+      <select className="preview-wide" aria-label="Page width" title="Page width" value={width} disabled={!ready} onChange={e => usePreviewStore.getState().setWidth(instanceId, e.target.value as PreviewWidth)}>
         <option value="full">Full width</option><option value="phone">Phone</option><option value="tablet">Tablet</option><option value="desktop">Desktop</option>
       </select>
       {width === 'full' && <span className="preview-zoom preview-wide">

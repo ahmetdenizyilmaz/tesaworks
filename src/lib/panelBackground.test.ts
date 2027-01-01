@@ -14,7 +14,9 @@ it('global edits update inherited panels while custom panels keep their choices'
 });
 it('remaps each panel background without changing global settings',()=>{
   const custom={...DEFAULT_BACKGROUND,mode:'image' as const,imageId:'saved-image',fit:'contain' as const};
-  useAppearanceStore.getState().restorePanels({old:custom},new Map([['old','restored']]));
+  useAppearanceStore.getState().setPanel('kept',custom);useAppearanceStore.getState().setPanel('closed long ago',custom);
+  useAppearanceStore.getState().restorePanels({old:custom},new Map([['old','restored']]),new Set(['restored','kept']));
+  expect(Object.keys(useAppearanceStore.getState().panels).sort()).toEqual(['kept','restored']);
   expect(getPanelBackground('restored')).toEqual(custom);
   expect(getPanelBackground('other')).toEqual(DEFAULT_BACKGROUND);
 });

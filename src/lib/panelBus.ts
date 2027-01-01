@@ -25,6 +25,8 @@ import { useLayoutStore } from '../store/layoutStore';
 import { captureGroupSnapshot, useGroupStore } from '../store/groupStore';
 import { useChatStore } from '../store/chatStore';
 import { conversationId } from './conversationId';
+import { useWorkspaceWindowStore } from '../store/workspaceWindowStore';
+import { folderTree, type SharedFolders } from './sharedFolders';
 
 declare global {
   interface Window {
@@ -104,19 +106,27 @@ export function snapshot(): PanelInfoPayload[] {
   return out;
 }
 
+/** How the panels are arranged here, for paired computers. */
+export function folders(panels: PanelInfoPayload[]): SharedFolders {
+  const { groups, rootLayout } = captureGroupSnapshot();
+  return folderTree(new Set(panels.map(panel => panel.id)), groups, rootLayout?.tabOrder ?? useLayoutStore.getState().tabOrder,
+    useWorkspaceWindowStore.getState().windows.map(window => window.groupId));
+}
+
 function scheduleSync(delay = SYNC_DEBOUNCE_MS) {
   // A trailing debounce can starve forever while any panel is streaming.
   if (syncTimer || syncing || !restored) return;
   syncTimer = setTimeout(async () => {
     syncTimer = null;
     const panels = snapshot();
+    const roster = { panels, folders: folders(panels) };
     // Skip no-op pushes: chatStore fires on every streamed token.
-    const serialized = JSON.stringify(panels);
+    const serialized = JSON.stringify(roster);
     if (serialized === lastSerialized) return;
     syncing = true;
     let retryDelay = SYNC_DEBOUNCE_MS;
     try {
-      await invoke('panel_registry_sync', { panels });
+      await invoke('panel_registry_sync', roster);
       lastSerialized = serialized;
     } catch (err) {
       console.error('[panelBus] registry sync failed:', err);
@@ -171,6 +181,7 @@ export function initPanelBus() {
     useInstanceStore.subscribe(() => scheduleSync()),
     useLayoutStore.subscribe(() => scheduleSync()),
     useGroupStore.subscribe(() => scheduleSync()),
+    useWorkspaceWindowStore.subscribe(() => scheduleSync()),
     useChatStore.subscribe(() => scheduleSync()),
     useCodexStore.subscribe(() => scheduleSync()),
     useOpenCodeStore.subscribe(() => scheduleSync()),

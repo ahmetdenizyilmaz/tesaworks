@@ -22,6 +22,7 @@ pub struct Transcript {
 
 impl Transcript {
     /// Where reading goes on, also after a restart.
+    #[cfg(test)]
     pub fn position(&self) -> u64 { self.offset }
     pub fn current_id(&self) -> Option<String> {
         if self.caught_up {

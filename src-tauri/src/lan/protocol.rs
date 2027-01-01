@@ -67,6 +67,39 @@ pub struct RemotePanelInfo {
     pub terminal_stream: bool,
 }
 
+/// A folder of panels. What is in it decides where it belongs, so the two can
+/// never disagree. Only folders that hold shared panels are sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedFolder {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Ids of panels and folders, in order.
+    pub children: Vec<String>,
+}
+
+/// How the panels are arranged. Optional extension: without it the viewer
+/// shows one flat list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedFolders {
+    /// Panels and folders outside every folder, in order.
+    pub order: Vec<String>,
+    pub folders: Vec<SharedFolder>,
+}
+
+impl SharedFolders {
+    /// Far more than a workspace can hold. Anything larger is not one.
+    fn plausible(&self) -> bool {
+        let entries = self.order.len() + self.folders.iter().map(|f| f.children.len()).sum::<usize>();
+        self.folders.len() <= 500 && entries <= 10_000
+            && self.folders.iter().all(|f| f.id.len() <= 200 && f.name.len() <= 2_000 && f.color.as_ref().is_none_or(|c| c.len() <= 100))
+    }
+    pub fn checked(folders: Option<Self>) -> Option<Self> { folders.filter(Self::plausible) }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum WireMessage {
@@ -81,6 +114,8 @@ pub enum WireMessage {
     },
     Registry {
         panels: Vec<RemotePanelInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folders: Option<SharedFolders>,
     },
     SendRequest {
         request_id: String,
@@ -141,6 +176,27 @@ mod tests {
         panel["terminalStream"] = Value::Bool(true);
         let current = serde_json::from_value::<RemotePanelInfo>(panel).unwrap();
         assert!(current.terminal_input && current.terminal_stream);
+    }
+
+    #[test]
+    fn folders_are_optional_in_both_directions_and_bounded() {
+        let old: WireMessage = serde_json::from_value(serde_json::json!({"type":"registry", "panels":[]})).unwrap();
+        assert!(matches!(old, WireMessage::Registry { folders: None, .. }));
+        // An older computer must see exactly the message it knows, and skip what it does not.
+        assert_eq!(serde_json::to_value(&old).unwrap(), serde_json::json!({"type":"registry", "panels":[]}));
+        #[derive(Deserialize)]
+        #[serde(tag = "type", rename_all = "camelCase")]
+        enum Before { Registry { panels: Vec<RemotePanelInfo> } }
+        let folders = SharedFolders { order: vec!["f".into()], folders: vec![SharedFolder {
+            id: "f".into(), name: "Work".into(), color: Some("#ff0000".into()), children: vec!["p".into()] }] };
+        let new = serde_json::to_value(WireMessage::Registry { panels: vec![], folders: Some(folders.clone()) }).unwrap();
+        let Before::Registry { panels } = serde_json::from_value(new.clone()).unwrap();
+        assert!(panels.is_empty());
+        assert!(matches!(serde_json::from_value(new).unwrap(), WireMessage::Registry { folders: Some(f), .. } if f == folders));
+        assert_eq!(SharedFolders::checked(Some(folders.clone())), Some(folders.clone()));
+        let mut huge = folders;
+        huge.folders = vec![huge.folders[0].clone(); 501];
+        assert_eq!(SharedFolders::checked(Some(huge)), None);
     }
 
     #[test]

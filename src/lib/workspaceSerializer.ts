@@ -88,6 +88,7 @@ export interface SavedPlugin {
   title?: string;
   browserUrl?: string;
   kept?: boolean;
+  renamed?: boolean;
   webApp?: PluginManifest;
 }
 
@@ -191,6 +192,7 @@ export function serializeWorkspace(exactIdle = true): WorkspaceSnapshotV3 {
       webApp:usePluginStore.getState().registry.get(p.pluginName)?.customWebApp?usePluginStore.getState().registry.get(p.pluginName):undefined,
       browserUrl: p.browserUrl,
       kept: p.kept || undefined,
+      renamed: p.renamed || undefined,
       id: p.id,
       pluginName: p.pluginName,
       title: p.title,
@@ -448,6 +450,7 @@ function installWorkspace(snapshot: NormalizedSnapshot) {
     const ok = usePluginStore.getState().restoreInstance(plugin.pluginName, plugin.id, plugin.title);
     if (ok && plugin.browserUrl) usePluginStore.getState().setBrowserUrl(plugin.id, plugin.browserUrl);
     if (ok && plugin.kept) usePluginStore.getState().setKept(plugin.id, true);
+    if (ok && plugin.renamed && plugin.title) usePluginStore.getState().renameInstance(plugin.id, plugin.title);
     if (!ok) deadIds.add(plugin.id);
   }
 
@@ -591,8 +594,8 @@ function installWorkspace(snapshot: NormalizedSnapshot) {
 
   useRecentPanelStore.getState().remap(idMap);
   useOfficeGameStore.getState().remapPanels(idMap);
-  useAppearanceStore.getState().restorePanels(snapshot.panelBackgrounds ?? {}, idMap);
   const openPanels = new Set([...useLayoutStore.getState().tabOrder, ...[...newGroups.values()].flatMap(group => group.childIds)]);
+  useAppearanceStore.getState().restorePanels(snapshot.panelBackgrounds ?? {}, idMap, new Set([...openPanels, ...newGroups.keys()]));
   usePanelLockStore.setState({ lockedIds: new Set((snapshot.lockedPanelIds ?? []).map(remapId).filter(id => openPanels.has(id))) });
   usePanelShortcutStore.getState().restore(Object.fromEntries(
     Object.entries(snapshot.panelShortcuts ?? {}).map(([number, id]) => [number, remapId(id)])

@@ -131,3 +131,14 @@ it('repairs a gap saved in a detached group without changing its main width', ()
   }
   expect(reopened.layoutConfig!.panelOrder).toEqual(order);
 });
+
+it('shows the panel that was selected while its folder was closed in this window', () => {
+  const { group, layout } = makeGroup(3);
+  const [first, , last] = layout.getState().tabOrder;
+  layout.getState().setFocused(first);
+  disposers.splice(0).forEach(stop => stop());
+  useGroupStore.getState().setGroupActiveChild(group, last);
+  const reopened = createDetachedLayout(group);
+  expect(reopened.getState()).toMatchObject({ focusedId: last, activeTabId: last });
+  expect(reopened.getState().panelRects.get(last)!.w).toBeGreaterThan(50);
+});

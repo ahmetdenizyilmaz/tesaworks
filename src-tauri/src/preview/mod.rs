@@ -59,15 +59,20 @@ impl Previews {
         let mut sessions = self.lock();
         let Some(session) = sessions.get_mut(label) else { return false };
         let place = session.files.iter().position(|local| local.owns(url));
+        if place.is_none() {
+            // The page stays; the mail program opens, as in every browser.
+            if matches!(url.scheme(), "mailto" | "tel") { return true; }
+            // Refused, so the page stays as well, and keeps its files.
+            if !is_web(url) && url.as_str() != "about:blank" { return false; }
+        }
         session.on_file = place.is_some();
         if let Some(place) = place {
             let mut local = session.files.remove(place);
             local.moved(url);
             local.fresh();
             session.files.push(local);
-            return true;
         }
-        is_web(url) || url.as_str() == "about:blank"
+        true
     }
 
     fn reply(&self, label: &str, request: &http::Request<Vec<u8>>) -> Served {
@@ -521,6 +526,9 @@ mod tests {
         assert_eq!(ask("browser-a", &host, &[]), 403, "the panel shows a website now");
         assert!(previews.navigates("browser-a", &address), "Back returns to the file");
         assert_eq!(ask("browser-a", &host, &[]), 200);
+        assert!(previews.navigates("browser-a", &"mailto:a@example.com".parse().unwrap()));
+        assert!(!previews.navigates("browser-a", &"javascript:alert(1)".parse().unwrap()));
+        assert_eq!(ask("browser-a", &host, &[]), 200, "a mail link or a refused address leaves the page as it is");
         // A file from another folder in the same panel, then Back.
         std::fs::create_dir_all(folder.join("second")).unwrap();
         std::fs::write(folder.join("second/page.html"), "<h1>Other</h1>").unwrap();

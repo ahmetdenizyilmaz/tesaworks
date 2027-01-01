@@ -164,6 +164,8 @@ function ChildTile({ childId }: { childId: string }) {
 export function GroupPreview({ groupId, focused, onActivate }: GroupPreviewProps) {
   const group = useGroupStore((s) => s.groups.get(groupId));
   const remotePeer = useLanStore((s) => s.status?.peers.find((p) => p.deviceId === group?.remotePeerId));
+  // The group of a whole computer, not a folder in it.
+  const isComputer = !!group?.remotePeerId && !splitRemotePanelId(groupId);
   const childIds = group?.childIds ?? EMPTY_CHILD_IDS;
   const isBeingEntered = useGroupStore(
     (s) => s.transitionDirection === 'enter' && s.transitionGroupId === groupId,
@@ -197,7 +199,7 @@ export function GroupPreview({ groupId, focused, onActivate }: GroupPreviewProps
         }}
       >
         <span style={{ color: group?.color ?? 'var(--accent)', display: 'flex', alignItems: 'center' }}>
-          {group?.remotePeerId ? <Monitor size={14} /> : <Folder size={14} fill="currentColor" fillOpacity={0.35} />}
+          {isComputer ? <Monitor size={14} /> : <Folder size={14} fill="currentColor" fillOpacity={0.35} />}
         </span>
         <span
           style={{
@@ -216,7 +218,7 @@ export function GroupPreview({ groupId, focused, onActivate }: GroupPreviewProps
               {childIds.length}
             </span>
           )}
-          {group?.remotePeerId && (
+          {isComputer && (
             <span style={{ fontWeight: 400, color: remotePeer?.connected ? '#51cf66' : 'var(--text-muted)', marginLeft: 6 }}>
               {remotePeer?.connected ? 'online' : 'offline'}
             </span>

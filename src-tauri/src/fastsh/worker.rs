@@ -143,6 +143,11 @@ async fn launch(manager: &Fastsh) -> Result<Child, String> {
         .map_err(|e| format!("Could not start Fastsh: {e}"))
 }
 
+/// It worked for a while, so earlier failures say nothing about this one.
+fn after_run(failures: u32, ran: Duration) -> u32 {
+    if ran >= Duration::from_secs(60) { 0 } else { failures }
+}
+
 pub(super) async fn supervise(manager: Fastsh, mut control: watch::Receiver<u64>) {
     let mut failures = 0;
     loop {
@@ -168,6 +173,7 @@ pub(super) async fn supervise(manager: Fastsh, mut control: watch::Receiver<u64>
         let result = match launched {
             Err(e) => Err(e),
             Ok(mut child) => {
+                let started = std::time::Instant::now();
                 let result = tokio::select! {
                     biased;
                     _ = control.changed()=>Ok(()),
@@ -178,6 +184,7 @@ pub(super) async fn supervise(manager: Fastsh, mut control: watch::Receiver<u64>
                     let _ = child.start_kill();
                 }
                 let _ = child.wait().await;
+                failures = after_run(failures, started.elapsed());
                 result
             }
         };
@@ -197,5 +204,16 @@ pub(super) async fn supervise(manager: Fastsh, mut control: watch::Receiver<u64>
             _=control.changed()=>failures=0,
             _=tokio::time::sleep(Duration::from_secs(2u64.pow(failures)))=>{}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_that_ran_well_starts_again_quickly() {
+        assert_eq!(after_run(6, Duration::from_secs(3)), 6, "it keeps failing");
+        assert_eq!(after_run(6, Duration::from_secs(3600)), 0);
     }
 }

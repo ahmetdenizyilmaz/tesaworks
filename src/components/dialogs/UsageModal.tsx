@@ -70,7 +70,7 @@ export const UsageModal: React.FC<UsageModalProps> = ({ isOpen, onClose }) => {
           <div>
             <h3 className="dialog-title">Session usage</h3>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-              Live totals for the panels in this workspace
+              Live totals of each panel, main session only. Analytics also counts subagents.
             </div>
           </div>
           <button className="dialog-close-btn" onClick={onClose}>{'×'}</button>

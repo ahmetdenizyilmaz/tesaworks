@@ -46,6 +46,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   lastSessionPreset: null,
 };
 
+/** Raised when a default changed for everybody, see `migrate`. */
+export const SETTINGS_VERSION = 3;
+
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
@@ -63,7 +66,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'tessera-settings',
-      version: 3,
+      version: SETTINGS_VERSION,
       // v0 → v1: new instances defaulted to sonnet with permissions bypassed.
       // Persisted settings shadow the defaults above, so without this the new
       // values would never reach anyone who has used the app before.

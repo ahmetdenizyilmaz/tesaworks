@@ -153,7 +153,11 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
-        .register_uri_scheme_protocol("screenshot", |_ctx, request| {
+        .register_uri_scheme_protocol("screenshot", |ctx, request| {
+            // Tauri offers every scheme to every embedded page, websites included.
+            if ctx.webview_label() != "main" && !ctx.webview_label().starts_with("workspace-") {
+                return tauri::http::Response::builder().status(403).body(Vec::new()).unwrap();
+            }
             computer::handle_screenshot_protocol(request)
         })
         .register_asynchronous_uri_scheme_protocol("tessera-plugin", |ctx, request, responder| {

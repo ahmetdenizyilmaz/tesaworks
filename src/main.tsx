@@ -1,4 +1,5 @@
 import './lib/brandMigration'; // must run before any store hydrates
+import './lib/changelog'; // must run before any store saves: tells a new installation from an update
 import './styles/codex.css';
 import './styles/opencode.css';
 import './styles/antigravity.css';

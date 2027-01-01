@@ -802,9 +802,10 @@ pub fn parse_models(output: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Whether `cmdkey /list:gemini:antigravity` shows the CLI's stored sign-in.
-/// The header always repeats the queried name; a stored entry names it again
-/// (as `Target: gemini:antigravity`). Counting avoids any localized wording.
+/// Whether `cmdkey /list:gemini:antigravity*` shows the CLI's stored sign-in:
+/// `gemini:antigravity`, or `gemini:antigravity-unified` for a sign-in made
+/// with agy 1.6.7. The header always repeats the queried name; a stored entry
+/// names it again after `Target:`. Counting avoids any localized wording.
 pub fn credential_listed(output: &str) -> bool {
     output.to_lowercase().matches("gemini:antigravity").count() >= 2
 }
@@ -827,7 +828,7 @@ async fn auth_status() -> Value {
     #[cfg(windows)]
     let listed = {
         let mut command = tokio::process::Command::new("cmdkey");
-        command.arg("/list:gemini:antigravity").stdin(Stdio::null()).kill_on_drop(true).creation_flags(0x0800_0000);
+        command.arg("/list:gemini:antigravity*").stdin(Stdio::null()).kill_on_drop(true).creation_flags(0x0800_0000);
         match tokio::time::timeout(Duration::from_secs(8), command.output()).await {
             Ok(Ok(output)) if output.status.success() => Some(credential_listed(&String::from_utf8_lossy(&output.stdout))),
             _ => None,
@@ -1144,6 +1145,9 @@ mod tests {
         assert!(credential_listed("\nCurrently stored credentials for gemini:antigravity:\n\n    Target: LegacyGeneric:target=gemini:antigravity\n    Type: Generic\n    User: antigravity\n"));
         assert!(!credential_listed(""));
         assert!(!credential_listed("\nCurrently stored credentials for gemini:antigravity:\n\n* NONE *\n"));
+        // The same query with the wildcard, for the name agy 1.6.7 signs in under.
+        assert!(credential_listed("\nCurrently stored credentials for gemini:antigravity*:\n\n    Target: gemini:antigravity-unified\n    Type: Generic \n    User: antigravity-unified\n    Local machine persistence\n"));
+        assert!(!credential_listed("\nCurrently stored credentials for gemini:antigravity*:\n\n* NONE *\n"));
         assert_eq!(recovery_for("error getting token source: You are not logged into Antigravity."), "login");
         assert_eq!(recovery_for("Antigravity exited unexpectedly (exit code 1)."), "retry");
         assert_eq!(recovery_for(&executable::resolve("Z:/missing/agy.exe").err().unwrap()), "executable");

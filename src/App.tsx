@@ -32,6 +32,7 @@ import { SessionHistoryDialog } from './components/dialogs/SessionHistoryDialog'
 import { ClaudeMdDialog } from './components/dialogs/ClaudeMdDialog';
 import { LanPairRequestDialog } from './components/lan/LanPairRequestDialog';
 import { ComputerControlDialog } from './components/computer/ComputerControlDialog';
+import { WhatsNewDialog } from './components/menubar/WhatsNewDialog';
 import { useInstanceStore } from './store/instanceStore';
 import { useLayoutStore, canAddPanel, notifyPanelLimit } from './store/layoutStore';
 import { Toasts } from './lib/toast';
@@ -357,6 +358,7 @@ export default function App() {
         />
         <LanPairRequestDialog />
         <ComputerControlDialog />
+        {!showSplash && <WhatsNewDialog />}
         <Toasts />
       </div>
     </ErrorBoundary>

@@ -10,3 +10,22 @@
 .about-restart-held span{flex:1 1 220px;color:var(--warning,var(--text-primary))}
 .about-restart-held button{font-size:11px}
 .about-update-actions button{display:inline-flex;align-items:center;gap:5px;font-size:11px}
+.release-notes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px;font-size:12px;line-height:1.55;color:var(--text-secondary)}
+.release-notes li{position:relative;padding-left:14px;overflow-wrap:anywhere}
+.release-notes li::before{content:"";position:absolute;left:2px;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.release-notes strong{color:var(--text-primary);font-weight:600}
+.release-notes code{font-size:11px;background:var(--bg-elevated);border-radius:4px;padding:1px 4px}
+.about-news{margin-top:22px}
+.about-news-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;margin-bottom:10px}
+.about-news-heading h3{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:550;margin:0;color:var(--text-secondary)}
+.about-news-heading label,.whats-new footer label{font-size:11px;margin:0;color:var(--text-secondary)}
+.about-news-scroll{max-height:260px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border) transparent;border:1px solid var(--border);border-radius:10px;background:var(--bg-primary);padding:4px 14px}
+.about-news details+details{border-top:1px solid var(--border)}
+.about-news summary{cursor:pointer;padding:10px 0;font-size:12px;font-weight:600;color:var(--text-primary)}
+.about-news summary small,.whats-new h3 small{margin-left:8px;font-size:11px;font-weight:400;color:var(--text-muted)}
+.about-news details .release-notes{padding-bottom:12px}
+.tessera-about :is(summary,.about-news-scroll,.about-content):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.whats-new .about-brand>svg{width:28px;height:28px;color:var(--accent)}
+.whats-new section+section{margin-top:20px;padding-top:18px;border-top:1px solid var(--border)}
+.whats-new h3{font-size:14px;font-weight:600;margin:0 0 10px}
+.whats-new .release-notes{font-size:13px}

@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, ExternalLink, Keyboard, RotateCw, Search, X } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, Keyboard, RotateCw, Search, Sparkles, X } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-shell';
 import { BUILD_LABEL, BUILD_LOCAL_EDITS, BUILD_REVISION, buildDateLabel } from '../../lib/buildInfo';
 import { githubRepository, hasBuildRevision, updateMessage, useMainUpdates } from '../../lib/mainUpdates';
+import { RELEASES, useChangelog } from '../../lib/changelog';
 import { AppIcon } from '../icons/AppIcon';
+import { ReleaseNotes } from './ReleaseNotes';
 import './about.css';
 
 interface AboutDialogProps { isOpen: boolean; onClose: () => void }
@@ -31,6 +33,7 @@ const SHORTCUTS: { key: string; label: string }[] = [
 export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => {
   const ref = useRef<HTMLDivElement>(null), [search,setSearch] = useState(''), [linkError,setLinkError] = useState('');
   const { result, checking, progress, error, restartHeld, restarting, check, download, restart, cancelRestart } = useMainUpdates();
+  const showNews = useChangelog(s => s.show);
   const downloading = progress !== null;
   const ready = result?.kind === 'ready';
   useEffect(() => {
@@ -88,6 +91,15 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({ isOpen, onClose }) => 
         <p className="about-description">AI agents, terminals, and apps in one flexible workspace. Use Claude Code, Codex, OpenCode, Antigravity, cloud models, and local models side by side. Arrange panels and keep your conversations together.</p>
         <div className="about-credit"><div><span>Created by</span><strong>Ahmet Deniz YILMAZ</strong></div><a href="https://ady.com.tr" onClick={e=>{e.preventDefault();void open('https://ady.com.tr').catch(()=>setLinkError('Could not open the browser. Visit ady.com.tr in your browser.'));}}>ady.com.tr<ExternalLink size={13}/></a></div>
         {linkError&&<p role="alert" className="about-link-error">{linkError}</p>}
+        <section className="about-news" aria-labelledby="about-news-title">
+          <div className="about-news-heading"><h3 id="about-news-title"><Sparkles size={16} aria-hidden="true"/>What’s new</h3>
+            <label className="form-checkbox-label"><input type="checkbox" checked={showNews} onChange={e => useChangelog.getState().setShow(e.target.checked)} />Show after updates</label></div>
+          <div className="about-news-scroll" tabIndex={0} role="region" aria-label="Release notes">
+            {RELEASES.map((release, i) => <details key={release.version} open={i === 0}>
+              <summary>{release.version}<small>{release.date}</small></summary><ReleaseNotes notes={release.notes} />
+            </details>)}
+          </div>
+        </section>
         <section className="about-keys" aria-labelledby="about-keys-title"><div className="about-keys-heading"><h3 id="about-keys-title"><Keyboard size={16}/>Keyboard shortcuts</h3><label><Search size={13}/><input type="search" aria-label="Find a keyboard shortcut" placeholder="Find shortcut" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>
           <div className="about-keys-scroll" tabIndex={0} role="region" aria-label="Browse keyboard shortcuts"><div className="about-keys-grid">{shortcuts.map(s=><div className="about-key" key={s.key}><kbd>{s.key}</kbd><span>{s.label}</span></div>)}</div>{!shortcuts.length&&<p className="about-empty">No matching shortcuts.</p>}</div>
         </section>

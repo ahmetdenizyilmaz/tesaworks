@@ -19,6 +19,7 @@ export interface PreviewStatus {
   zoom: number;
   missing: number;
   project: string | null;
+  shallow: boolean;
   opens: boolean;
   changed: boolean;
   saved: string;

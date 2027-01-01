@@ -5,7 +5,7 @@ import { useChatStore } from '../store/chatStore';
 import { usePanelHibernationStore } from '../store/panelHibernationStore';
 import { hibernatePanel, hibernateUnusedPanels, idlePanelIds, wakePanel } from './panelHibernation';
 import { forgetPanelActivity, noteTerminalInput, setPanelViewed, touchPanel } from './panelActivityClock';
-import { setPanelDraftProtection } from '../hooks/usePanelDraft';
+import { setPanelDraft } from '../hooks/usePanelDraft';
 import { useLayoutStore } from '../store/layoutStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { cleanupPty, markFreshMount } from '../hooks/usePty';
@@ -113,7 +113,7 @@ it('bulk cleanup protects tasks, focus, drafts, unknown activity and non-agent p
   const busy = oldPanel(); useChatStore.getState().setStreaming(busy, true);
   const focused = oldPanel(); setPanelViewed(focused, true);
   const starting = oldPanel(); useInstanceStore.getState().setStatus(starting, 'starting');
-  const draft = oldPanel(); setPanelDraftProtection(draft, true);
+  const draft = oldPanel(); setPanelDraft(draft, 'text', 'unsent');
   const terminalDraft = oldPanel(); noteTerminalInput(terminalDraft, 'unsent');
   // Seed an old timer too: the draft itself must protect the panel.
   useInstanceStore.getState().updateInstance(terminalDraft, { hibernation: { sleeping: false, idleMs: 3600_000 } });

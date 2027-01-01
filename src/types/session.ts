@@ -102,7 +102,6 @@ export interface AppSettings {
   autoSaveDir: string;
   systemMonitorInterval: number;
   usagePollingInterval: number;
-  planBudgetUsd: number;
   // LLM provider settings
   ollamaBaseUrl: string;
   lmstudioBaseUrl: string;

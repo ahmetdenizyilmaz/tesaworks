@@ -1,7 +1,5 @@
-import { useCallback, useRef } from 'react';
-import { markForkConsumed, peekForkContext } from '../lib/forkActions';
+import { useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { cliStartup } from '../lib/cliUpdates';
 import { rejoinChat } from '../lib/rejoin';
 import { useChatStore } from '../store/chatStore';
 import type {
@@ -34,7 +32,6 @@ interface UseStreamJsonReturn {
   /** Register/refresh the instance config on the Rust side (idempotent —
    *  the process itself spawns lazily on the first send). */
   spawn: (cwd: string, options?: SpawnOptions) => Promise<void>;
-  send: (message: string, images?: string[]) => Promise<void>;
   /** Answer a pending control request (permission / AskUserQuestion / plan) */
   respondControl: (requestId: string, response: ControlResponsePayload) => Promise<void>;
   /** Abort the current turn — the process survives and stays resumable */
@@ -52,11 +49,8 @@ interface UseStreamJsonReturn {
 export function useStreamJson(instanceId: string): UseStreamJsonReturn {
   const session = useChatStore((s) => s.sessions.get(instanceId));
   const initSession = useChatStore((s) => s.initSession);
-  const addUserMessage = useChatStore((s) => s.addUserMessage);
-  const clearError = useChatStore((s) => s.clearError);
   const removeControlRequest = useChatStore((s) => s.removeControlRequest);
   const setStreaming = useChatStore((s) => s.setStreaming);
-  const sendingRef = useRef(false);
 
   const spawn = useCallback(async (cwd: string, options?: SpawnOptions) => {
     // Only initialize the UI session if none exists — stream_configure is
@@ -93,42 +87,6 @@ export function useStreamJson(instanceId: string): UseStreamJsonReturn {
     if (running?.requests.length) window.__streamPushBatch?.(instanceId, running.requests);
   }, [instanceId, initSession, setStreaming]);
 
-  const send = useCallback(async (message: string, images?: string[]) => {
-    if (sendingRef.current) {
-      console.warn(`[useStreamJson:${instanceId}] send already in progress, ignoring`);
-      return;
-    }
-    sendingRef.current = true;
-    addUserMessage(instanceId, message, images);
-    setStreaming(instanceId, true);
-    clearError(instanceId);
-    // A forked panel attaches the inherited conversation to its first real
-    // message. The transcript shows only what the user typed.
-    const forkContext = message.startsWith('/') ? null : peekForkContext(instanceId);
-    try {
-      const update = cliStartup('claude');
-      if (update) await update;
-      await invoke('stream_send_message', {
-        id: instanceId,
-        message: forkContext ? `${forkContext}\n\n${message}` : message,
-        images: images && images.length > 0 ? images : null,
-      });
-      if (forkContext) markForkConsumed(instanceId);
-    } catch (err) {
-      console.error(`[useStreamJson:${instanceId}] send failed:`, err);
-      useChatStore.setState((state) => {
-        const next = new Map(state.sessions);
-        const s = next.get(instanceId);
-        if (s) {
-          next.set(instanceId, { ...s, error: String(err), isStreaming: false });
-        }
-        return { sessions: next };
-      });
-    } finally {
-      sendingRef.current = false;
-    }
-  }, [instanceId, addUserMessage, setStreaming, clearError]);
-
   const respondControl = useCallback(async (requestId: string, response: ControlResponsePayload) => {
     removeControlRequest(instanceId, requestId);
     await invoke('stream_control_response', {
@@ -160,7 +118,6 @@ export function useStreamJson(instanceId: string): UseStreamJsonReturn {
     result: session?.result ?? null,
     error: session?.error ?? null,
     spawn,
-    send,
     respondControl,
     interrupt,
     cancel: interrupt,

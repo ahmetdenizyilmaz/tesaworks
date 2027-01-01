@@ -15,6 +15,7 @@ import { ClaudeIcon } from '../icons/ProviderIcons';
 import type { SessionInfo } from '../../types/session';
 import { ForkNotice } from './ForkNotice';
 import { takeForkOpeningMessage } from '../../lib/forkActions';
+import { submitToClaude } from '../../lib/claudeChat';
 
 // ---- Constants ----
 
@@ -46,9 +47,7 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
     systemInfo,
     error,
     spawn,
-    send,
     respondControl,
-    cancel,
   } = useStreamJson(instanceId);
 
   // ---- State ----
@@ -61,12 +60,6 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const didInitialScrollRef = useRef(false);
-  // After /clear, block the session rescan from resurrecting the old session
-  const clearedRef = useRef(false);
-  // The session id the reseed effect last handled. When it changes (e.g.
-  // "Switch session"), a stale clearedRef from an earlier /clear must not keep
-  // blocking the reseed of the newly-pointed conversation.
-  const lastSeededSidRef = useRef<string | null>(null);
   const autoCheckpointRef = useRef(autoCheckpoint);
   const prevStreamingRef = useRef(false);
   autoCheckpointRef.current = autoCheckpoint;
@@ -126,8 +119,6 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
         if (cur !== sid) {
           useInstanceStore.getState().setClaudeSessionId(instanceId, sid);
         }
-        // A fresh init means any prior /clear is complete
-        clearedRef.current = false;
       }
     }
   }, [systemInfo, instanceId]);
@@ -156,14 +147,6 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
   // the conversation context — this brings back the chat the user can SEE.
   useEffect(() => {
     if (!claudeSessionId || !projectDir) return;
-    // A different session id than we last handled means this isn't the
-    // conversation /clear wiped — drop the stale guard so a switched session
-    // reseeds its history.
-    if (claudeSessionId !== lastSeededSidRef.current) {
-      clearedRef.current = false;
-      lastSeededSidRef.current = claudeSessionId;
-    }
-    if (clearedRef.current) return;
     const session = useChatStore.getState().sessions.get(instanceId);
     if (session && session.messages.length > 0) return;
     let mounted = true;
@@ -199,8 +182,8 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
     const seeded = useChatStore.getState().sessions.get(instanceId)?.messages.length ?? 0;
     if (seeded === 0 && claudeSessionId) return; // history still loading from disk
     const text = takeForkOpeningMessage(instanceId);
-    if (text) send(text);
-  }, [forkOpening, isReady, isStreaming, messages.length, claudeSessionId, instanceId, send]);
+    if (text) submitToClaude(instanceId, text);
+  }, [forkOpening, isReady, isStreaming, messages.length, claudeSessionId, instanceId]);
 
   // A chat panel learns its session id from the CLI's own system/init event,
   // which is authoritative. The scan that used to run here — adopt the newest
@@ -265,31 +248,6 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
   }, []);
 
   // Stream exit is handled by useStreamJson (sets isStreaming=false)
-
-  // ---- Send message ----
-  const handleSend = useCallback(
-    (messageText: string, images?: string[]) => {
-      const trimmed = messageText.trim();
-      if (!trimmed && (!images || images.length === 0)) return;
-
-      // /clear — real clear: end the CLI process (its context dies with it),
-      // wipe the transcript, and forget the session id. The next send starts
-      // a brand-new conversation via the lazy spawn.
-      if (trimmed === '/clear') {
-        clearedRef.current = true;
-        invoke('stream_clear', { id: instanceId }).catch(() => {});
-        useChatStore.getState().reset(instanceId);
-        useInstanceStore.getState().setClaudeSessionId(instanceId, '');
-        return;
-      }
-
-      // All other input — including slash commands — goes to the CLI. The
-      // user's message always appears in the transcript, and the CLI's own
-      // reply/error renders via the result path.
-      send(trimmed, images);
-    },
-    [send, instanceId],
-  );
 
   // ---- Detect consecutive assistant message groups ----
   // isContinuation[i] = true if messages[i] is an assistant message preceded by another assistant
@@ -493,7 +451,6 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
           instanceId={instanceId}
           isReady={isReady}
           isStreaming={isStreaming}
-          onSend={handleSend}
         />
       )}
     </div>

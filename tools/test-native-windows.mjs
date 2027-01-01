@@ -1,6 +1,11 @@
 // Run the isolated window_validation Rust example with CDP on 9231 first.
+// It drags with the REAL mouse, over whatever is on the screen: ask the person at this computer first.
 import { chromium, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+if (!process.argv.includes('--use-the-real-mouse')) {
+  console.error('This test takes over the mouse. Ask the person at this computer, then add --use-the-real-mouse.');
+  process.exit(2);
+}
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9231');
 const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().includes('window-fixture'));
 const errors = [];

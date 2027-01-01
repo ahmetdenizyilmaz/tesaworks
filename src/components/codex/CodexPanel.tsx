@@ -171,6 +171,9 @@ export function CodexPanel({ instanceId }: { instanceId: string }) {
       return;
     const focusedBeforeSend = document.activeElement;
     setPending(true);
+    // Empty right away: what is typed from here on belongs to the next message.
+    setText("");
+    setImages([]);
     useCodexStore.getState().setError(instanceId, undefined);
     // A forked panel attaches the inherited conversation to its first message.
     const forkContext = text.trim().startsWith("/") ? null : peekForkContext(instanceId);
@@ -183,14 +186,14 @@ export function CodexPanel({ instanceId }: { instanceId: string }) {
         effort: instance?.config.codex?.effort || null,
       });
       if (forkContext) markForkConsumed(instanceId);
-      setText("");
-      setImages([]);
-      if (composer.current) composer.current.style.height = "40px";
+      if (composer.current && !composer.current.value) composer.current.style.height = "40px";
       if (document.activeElement === focusedBeforeSend)
         composer.current?.focus({ preventScroll: true });
       follow.current = true;
     } catch (e) {
       error(e);
+      setText((typed) => (typed.trim() ? `${text}\n${typed}` : text));
+      setImages((added) => [...images, ...added].slice(0, 8));
     } finally {
       setPending(false);
     }

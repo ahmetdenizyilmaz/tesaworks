@@ -1,88 +1,39 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { readTextFile, writeTextFile, exists } from '@tauri-apps/plugin-fs';
-import { homeDir } from '@tauri-apps/api/path';
+import { useEffect, useState } from 'react';
+import { useClaudeMd } from '../../hooks/useClaudeMd';
 
 interface ClaudeMdDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  /** The focused panel's folder. */
   cwd?: string;
 }
 
 export function ClaudeMdDialog({ isOpen, onClose, cwd }: ClaudeMdDialogProps) {
   const [tab, setTab] = useState<'project' | 'user'>('project');
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
-  const [projectContent, setProjectContent] = useState('');
-  const [userContent, setUserContent] = useState('');
-  const [projectPath, setProjectPath] = useState('');
-  const [userPath, setUserPath] = useState('');
-  const [dirty, setDirty] = useState({ project: false, user: false });
-
-  useEffect(() => {
-    if (!isOpen) return;
-    loadFiles();
-  }, [isOpen, cwd]);
-
-  const loadFiles = async () => {
-    try {
-      const home = await homeDir();
-
-      // User CLAUDE.md
-      const uPath = `${home}CLAUDE.md`;
-      setUserPath(uPath);
-      if (await exists(uPath)) {
-        setUserContent(await readTextFile(uPath));
-      } else {
-        setUserContent('');
-      }
-
-      // Project CLAUDE.md
-      if (cwd && cwd !== '.') {
-        const pPath = `${cwd}/CLAUDE.md`;
-        setProjectPath(pPath);
-        if (await exists(pPath)) {
-          setProjectContent(await readTextFile(pPath));
-        } else {
-          setProjectContent('');
-        }
-      }
-    } catch (err) {
-      console.warn('Failed to load CLAUDE.md files:', err);
-    }
-  };
-
-  const handleSave = useCallback(async () => {
-    try {
-      if (dirty.project && projectPath) {
-        await writeTextFile(projectPath, projectContent);
-      }
-      if (dirty.user && userPath) {
-        await writeTextFile(userPath, userContent);
-      }
-      setDirty({ project: false, user: false });
-    } catch (err) {
-      console.error('Failed to save CLAUDE.md:', err);
-    }
-  }, [dirty, projectPath, projectContent, userPath, userContent]);
+  const { files, saving, isDirty, save, edit } = useClaudeMd(cwd, isOpen);
+  const dirty = { project: isDirty('project'), user: isDirty('user') };
+  const { file, text: content, error, loading, broken } = files[tab];
+  const noProject = tab === 'project' && !loading && !file && !broken;
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handleSave();
+        // Ctrl+S would also open "Save workspace" behind this dialog.
+        e.stopPropagation();
+        void save(tab);
       }
     };
-    document.addEventListener('keydown', handleKey);
-    return () => document.removeEventListener('keydown', handleKey);
-  }, [isOpen, handleSave]);
+    document.addEventListener('keydown', handleKey, true);
+    return () => document.removeEventListener('keydown', handleKey, true);
+  });
 
   if (!isOpen) return null;
 
-  const content = tab === 'project' ? projectContent : userContent;
-  const setContent = tab === 'project' ? setProjectContent : setUserContent;
-
   return (
-    <div className="dialog-overlay" onClick={onClose}>
+    <div className="dialog-overlay" onClick={() => { if (!dirty.project && !dirty.user) onClose(); }}>
       <div
         className="dialog"
         style={{ width: '90vw', maxWidth: 900, height: '85vh', maxHeight: '85vh' }}
@@ -111,13 +62,14 @@ export function ClaudeMdDialog({ isOpen, onClose, cwd }: ClaudeMdDialogProps) {
         </div>
 
         <div className="dialog-body" style={{ flex: 1, overflow: 'hidden', padding: 0 }}>
-          {mode === 'edit' ? (
+          {noProject ? (
+            <p className="form-hint" style={{ padding: 16 }}>Click a panel first, then open this editor to edit the CLAUDE.md of its folder.</p>
+          ) : mode === 'edit' ? (
             <textarea
+              aria-label={`${tab === 'project' ? 'Project' : 'User'} CLAUDE.md`}
               value={content}
-              onChange={(e) => {
-                setContent(e.target.value);
-                setDirty(d => ({ ...d, [tab]: true }));
-              }}
+              disabled={!file}
+              onChange={(e) => edit(tab, e.target.value)}
               style={{
                 width: '100%',
                 height: '100%',
@@ -141,13 +93,14 @@ export function ClaudeMdDialog({ isOpen, onClose, cwd }: ClaudeMdDialogProps) {
           )}
         </div>
 
+        {error && <p role="alert" style={{ margin: 0, padding: '8px 20px 0', fontSize: 12, color: 'var(--error, #ff6b6b)' }}>{error}</p>}
         <div className="dialog-footer">
           <span style={{ fontSize: 11, color: 'var(--text-muted)', marginRight: 'auto' }}>
-            {tab === 'project' ? projectPath : userPath}
+            {file?.path}
           </span>
-          <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" onClick={handleSave} disabled={!dirty.project && !dirty.user}>
-            Save
+          <button className="btn btn-secondary" onClick={onClose}>{dirty.project || dirty.user ? 'Discard' : 'Close'}</button>
+          <button className="btn btn-primary" onClick={() => void save(tab)} disabled={!dirty[tab] || saving}>
+            {saving ? 'Saving…' : 'Save'}
           </button>
         </div>
       </div>

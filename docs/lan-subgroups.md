@@ -81,7 +81,9 @@ ungrouping them; any remote groups inside it are only hidden locally.
 
 1. Click **+** and choose **Local PC**, or open **Settings → Local Network**.
 2. Enter the other computer's LAN IP address (shown under **Local Network** on that computer) and
-   select **Send request**.
+   select **Send request**. TesaWorks shows the name and fingerprint of the computer that answers
+   there and asks nobody until you confirm them. It warns when another computer was paired at that
+   address before.
 3. The other computer shows a **Connection request** prompt with the requester's name, address, and
    device fingerprint. Selecting **Approve** pairs both computers; **Decline** or two minutes of
    silence rejects the request.
@@ -97,10 +99,15 @@ turned on automatically on the requesting side too, because the two computers re
 other later. Turning it off stops the listener and disconnects paired computers.
 
 The first connection uses a Noise XX handshake, so both computers learn each other's static public
-key before the request is shown. The person approving can compare the fingerprint in the prompt with
-the one displayed on the requesting computer. TesaWorks then stores its private device identity in the
+key before the request is shown. Both people can compare fingerprints: the requester before sending,
+the approver in the prompt. TesaWorks then stores its private device identity in the
 operating-system keychain and pins the other computer's public key. Later connections use a Noise IK
 handshake and need no approval, and a computer with the wrong key cannot impersonate a paired device.
+After **Disconnect** a computer is no longer let in by itself, however it connects: it has to ask again.
+
+**Decline** has the keyboard focus in the request prompt, so that Enter typed for something else never
+lets a computer in. Unapproved computers can send one message of up to 1 MiB, have one request at a time
+and five together, and are dropped when they stay silent during connecting.
 
 ## Network boundary
 

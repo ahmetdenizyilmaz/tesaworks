@@ -7,16 +7,14 @@ import { SlashCommandPopup } from './SlashCommandPopup';
 import { QueueDisplay } from './QueueDisplay';
 import { useProjectFiles } from '../../hooks/useProjectFiles';
 import { useInstanceStore } from '../../store/instanceStore';
-import { setPanelDraftProtection } from '../../hooks/usePanelDraft';
+import { panelDraft, setPanelDraft, usePanelDraft } from '../../hooks/usePanelDraft';
+import { QUEUE, submitToClaude, type QueuedMessage } from '../../lib/claudeChat';
 
 const LINE_HEIGHT = 20;
 const MIN_LINES = 1;
 const MAX_LINES = 8;
 const MIN_HEIGHT = LINE_HEIGHT * MIN_LINES + 20; // padding
 const MAX_HEIGHT = LINE_HEIGHT * MAX_LINES + 20;
-
-// Module-level draft store — persists across view-mode switches (chat <-> terminal)
-const draftStore = new Map<string, string>();
 
 // Module-level slash command cache — load once per cwd, instant popup on first use
 const MAX_SLASH_CACHE_SIZE = 20;
@@ -44,31 +42,15 @@ const FALLBACK_SLASH_COMMANDS = [
   { name: '/logout', description: 'Logout from your Anthropic account', scope: 'builtin' },
 ];
 
-/** Call when an instance is permanently closed to free the draft memory. */
-export function clearInstanceDraft(instanceId: string): void {
-  setPanelDraftProtection(instanceId, false);
-  draftStore.delete(instanceId);
-  draftListeners.delete(instanceId);
-}
-
-// Mounted inputs register here so external sources (file drops) can append
-// text to the right panel's composer.
-const draftListeners = new Map<string, (value: string) => void>();
-useInstanceStore.subscribe((state, previous) => {
-  if (state.instances === previous.instances) return;
-  for (const id of draftStore.keys()) {
-    if (!state.instances.has(id)) clearInstanceDraft(id);
-  }
-});
+// Mounted inputs register here so a file drop can move the keyboard to them.
+const focusInput = new Map<string, () => void>();
 
 /** Append text to a panel's composer, adding a separating space if needed. */
 export function insertIntoDraft(instanceId: string, text: string): void {
-  const current = draftStore.get(instanceId) ?? '';
+  const current = panelDraft<string>(instanceId, 'text') ?? '';
   const needsSpace = current.length > 0 && !/\s$/.test(current);
-  const next = current + (needsSpace ? ' ' : '') + text;
-  draftStore.set(instanceId, next);
-  setPanelDraftProtection(instanceId, !!next.trim());
-  draftListeners.get(instanceId)?.(next);
+  setPanelDraft(instanceId, 'text', current + (needsSpace ? ' ' : '') + text);
+  focusInput.get(instanceId)?.();
 }
 
 interface PendingImage {
@@ -77,28 +59,22 @@ interface PendingImage {
   filename: string;
 }
 
-interface QueuedMessage {
-  id: string;
-  text: string;
-  images?: string[];
-  timestamp: number;
-}
-
 interface ChatInputProps {
   instanceId: string;
-  onSend: (text: string, images?: string[]) => void;
   isReady: boolean;
   isStreaming?: boolean;
 }
 
-export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isReady, isStreaming }) => {
+export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, isReady, isStreaming }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [value, setValue] = useState(() => draftStore.get(instanceId) ?? '');
-  const [images, setImages] = useState<PendingImage[]>([]);
+  // Kept outside this component: another focused panel or group unmounts it.
+  const [value, setValue] = usePanelDraft(instanceId, 'text', '');
+  const [images, setImages] = usePanelDraft<PendingImage[]>(instanceId, 'images', []);
+  const [mentionedFiles, setMentionedFiles] = usePanelDraft<string[]>(instanceId, 'files', []);
+  const [messageQueue, setMessageQueue] = usePanelDraft<QueuedMessage[]>(instanceId, QUEUE, []);
   const [isSaving, setIsSaving] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string>();
   const [isDragging, setIsDragging] = useState(false);
-  const [messageQueue, setMessageQueue] = useState<QueuedMessage[]>([]);
 
   // @ mention state
   const [mentionState, setMentionState] = useState<{
@@ -107,7 +83,6 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
     selectedIndex: number;
     startPos: number;
   }>({ active: false, query: '', selectedIndex: 0, startPos: 0 });
-  const [mentionedFiles, setMentionedFiles] = useState<string[]>([]);
 
   // / slash command state
   const [slashState, setSlashState] = useState<{
@@ -135,19 +110,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
   }, [value, adjustHeight]);
 
   const hasContent = value.trim().length > 0 || images.length > 0;
-  useEffect(() => {
-    setPanelDraftProtection(instanceId, hasContent || messageQueue.length > 0);
-  }, [instanceId, hasContent, messageQueue.length]);
   const canSend = hasContent && !isSaving;
-
-  // Auto-execute queued messages when streaming finishes
-  useEffect(() => {
-    if (!isStreaming && messageQueue.length > 0) {
-      const [next, ...rest] = messageQueue;
-      setMessageQueue(rest);
-      onSend(next.text, next.images);
-    }
-  }, [isStreaming, messageQueue, onSend]);
 
   // Pre-load slash commands on mount so popup is instant on first use
   useEffect(() => {
@@ -176,7 +139,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cwd]);
 
-  const handleSend = useCallback(async () => {
+  const handleSend = useCallback(() => {
     if (!canSend) return;
     const trimmed = value.trim();
 
@@ -192,26 +155,19 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
     // never as a literal "[Images: path]" text tag.
     const imagePaths = images.length > 0 ? images.map((img) => img.path) : undefined;
 
-    if (isStreaming) {
-      // Queue message
-      setMessageQueue(prev => [...prev, { id: crypto.randomUUID(), text: message, images: imagePaths, timestamp: Date.now() }]);
-    } else {
-      onSend(message, imagePaths);
-    }
+    submitToClaude(instanceId, message, imagePaths);
     setValue('');
-    draftStore.delete(instanceId);
+    for (const image of images) URL.revokeObjectURL(image.previewUrl);
     setImages([]);
     setMentionedFiles([]);
     if (textareaRef.current) {
       textareaRef.current.style.height = MIN_HEIGHT + 'px';
     }
-  }, [canSend, value, images, onSend, instanceId, isStreaming, mentionedFiles]);
+  }, [canSend, value, images, instanceId, mentionedFiles, setValue, setImages, setMentionedFiles]);
 
   const handleChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const newValue = e.target.value;
     setValue(newValue);
-    if (newValue) draftStore.set(instanceId, newValue);
-    else draftStore.delete(instanceId);
 
     const cursorPos = e.target.selectionStart;
 
@@ -240,7 +196,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
     if (slashState.active) {
       setSlashState(s => ({ ...s, active: false }));
     }
-  }, [instanceId, mentionState.active, slashState.active, searchFiles, clearFiles]);
+  }, [setValue, mentionState.active, slashState.active, searchFiles, clearFiles]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -317,19 +273,17 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
     const after = value.slice(cursorPos);
     const newValue = `${before}@${file.path} ${after}`;
     setValue(newValue);
-    draftStore.set(instanceId, newValue);
     setMentionedFiles(prev => [...prev, file.path]);
     setMentionState({ active: false, query: '', selectedIndex: 0, startPos: 0 });
     clearFiles();
     textareaRef.current?.focus();
-  }, [value, mentionState.startPos, instanceId, clearFiles]);
+  }, [value, mentionState.startPos, setValue, setMentionedFiles, clearFiles]);
 
   const selectSlashCommand = useCallback((cmd: { name: string }) => {
     setValue(cmd.name + ' ');
-    draftStore.set(instanceId, cmd.name + ' ');
     setSlashState({ active: false, query: '', selectedIndex: 0 });
     textareaRef.current?.focus();
-  }, [instanceId]);
+  }, [setValue]);
 
   // Filter slash commands by query
   const filteredSlashCommands = slashCommands.filter(c =>
@@ -359,20 +313,20 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
 
           const diskPath = await invoke<string>('save_chat_image', {
             data: bytes,
-            projectDir: '',
+            projectDir: cwd,
             ext,
           });
 
           const previewUrl = URL.createObjectURL(file);
           setImages((prev) => [...prev, { path: diskPath, previewUrl, filename }]);
         } catch (err) {
-          console.error('Failed to save pasted image:', err);
+          setAttachmentError(`Could not attach the image: ${String(err)}`);
         }
       }
 
       setIsSaving(false);
     },
-    [],
+    [cwd, setImages],
   );
 
   // Drag and drop handlers
@@ -406,17 +360,17 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
         const bytes = Array.from(new Uint8Array(buffer));
         const diskPath = await invoke<string>('save_chat_image', {
           data: bytes,
-          projectDir: '',
+          projectDir: cwd,
           ext,
         });
         const previewUrl = URL.createObjectURL(file);
         setImages((prev) => [...prev, { path: diskPath, previewUrl, filename }]);
       } catch (err) {
-        console.error('Failed to save dropped image:', err);
+        setAttachmentError(`Could not attach ${filename}: ${String(err)}`);
       }
     }
     setIsSaving(false);
-  }, []);
+  }, [cwd, setImages]);
 
   const removeImage = useCallback((index: number) => {
     setImages((prev) => {
@@ -425,29 +379,20 @@ export const ChatInput: React.FC<ChatInputProps> = ({ instanceId, onSend, isRead
       next.splice(index, 1);
       return next;
     });
-  }, []);
+  }, [setImages]);
 
   const removeQueuedMessage = useCallback((id: string) => {
     setMessageQueue(prev => prev.filter(m => m.id !== id));
-  }, []);
+  }, [setMessageQueue]);
 
   const clearQueue = useCallback(() => {
     setMessageQueue([]);
-  }, []);
+  }, [setMessageQueue]);
 
-  // Let external sources (dropped files) append into this composer
   useEffect(() => {
-    draftListeners.set(instanceId, (next) => {
-      setValue(next);
-      textareaRef.current?.focus();
-    });
-    return () => {
-      draftListeners.delete(instanceId);
-    };
+    focusInput.set(instanceId, () => textareaRef.current?.focus());
+    return () => { focusInput.delete(instanceId); };
   }, [instanceId]);
-
-  // A group switch also unmounts this input. Only permanent instance removal
-  // (handled above) should discard its text draft.
 
   // Focus textarea when ready
   useEffect(() => {

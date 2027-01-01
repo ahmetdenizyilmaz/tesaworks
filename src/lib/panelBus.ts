@@ -50,6 +50,14 @@ const SYNC_DEBOUNCE_MS = 250;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSerialized = '';
 let syncing = false;
+let restored = false;
+
+/** The saved panels are back. Before that the list is empty, which Rust would
+ *  take for closed panels: after a reload it ended their screen control. */
+export function panelsRestored() {
+  restored = true;
+  scheduleSync();
+}
 
 export function snapshot(): PanelInfoPayload[] {
   const chat = useChatStore.getState().sessions;
@@ -98,7 +106,7 @@ export function snapshot(): PanelInfoPayload[] {
 
 function scheduleSync(delay = SYNC_DEBOUNCE_MS) {
   // A trailing debounce can starve forever while any panel is streaming.
-  if (syncTimer || syncing) return;
+  if (syncTimer || syncing || !restored) return;
   syncTimer = setTimeout(async () => {
     syncTimer = null;
     const panels = snapshot();
@@ -168,8 +176,8 @@ export function initPanelBus() {
     useOpenCodeStore.subscribe(() => scheduleSync()),
     useAntigravityStore.subscribe(() => scheduleSync()),
   ];
-  scheduleSync();
   return () => {
+    restored = false;
     unsubscribers.forEach(unsubscribe => unsubscribe());
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = null;

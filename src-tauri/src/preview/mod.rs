@@ -244,6 +244,8 @@ pub struct Status {
     /// Files the page asked for that are not in its folder, and where they may be.
     missing: usize,
     project: Option<String>,
+    /// Only the files beside this page are used, because its folder holds too much.
+    shallow: bool,
     opens: bool,
     /// A file of the page was saved.
     changed: bool,
@@ -267,14 +269,14 @@ pub async fn preview_status(caller: Webview, app: AppHandle, id: String) -> Resu
         let session = sessions.get_mut(&label).ok_or("The preview is not open")?;
         let Some(local) = session.shown_mut() else {
             return Ok(Status { address: if url.as_str() == "about:blank" { String::new() } else { url.to_string() }, title, kind: "web", can_back, can_forward, zoom,
-                missing: 0, project: None, opens: true, changed: false, saved: saved(&url) });
+                missing: 0, project: None, shallow: false, opens: true, changed: false, saved: saved(&url) });
         };
         let path = local.file.to_string_lossy().into_owned();
         Ok(Status {
             title: if title.is_empty() || title.starts_with("preview.p") { local.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { title },
             kind: match local.kind { Kind::Html => "html", Kind::Image => "image", Kind::Video => "video", Kind::Audio => "audio", Kind::Pdf => "pdf", Kind::Text => "text" },
             can_back, can_forward, zoom,
-            project: files::project(&local.file).filter(|p| local.missing > 0 && *p != local.root && local.root.starts_with(p)).map(|p| p.to_string_lossy().into_owned()),
+            project: local.more().map(|p| p.to_string_lossy().into_owned()), shallow: local.shallow,
             missing: local.missing, opens: files::opens_safely(&local.file), changed: local.changed(), saved: path.clone(), address: path,
         })
     }).await.map_err(|e| e.to_string())?

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { closeRemoteGroup, closeRemotePanel, restoreRemotePanels, revealRemoteGroup, syncRemoteGroups, initLanBridge, useLanStore, type LanStatus, type RemotePanelInfo } from './lanStore';
+import { closeRemoteGroup, closeRemotePanel, restoreRemotePanels, revealRemoteGroup, syncRemoteGroups, initLanBridge, useLanStore, type LanIdentity, type LanStatus, type RemotePanelInfo } from './lanStore';
 import { useGroupStore } from './groupStore';
 import { useLayoutStore } from './layoutStore';
 
@@ -30,12 +30,16 @@ beforeEach(() => {
   useLanStore.setState({ status: null, hiddenPanelIds: [], hiddenPeerIds: [], outgoing: null, error: null });
 });
 afterEach(async () => { await vi.runOnlyPendingTimersAsync(); vi.useRealTimers(); });
+/** The computer at the address, as it answers before anybody is asked. */
+const identity = (known: LanIdentity['known'] = 'paired'): LanIdentity =>
+  ({ deviceId: 'peer', name: 'Other PC', address: '192.168.1.2', fingerprint: 'ABCD-1234', known });
 const remoteGroup = () => [...useGroupStore.getState().groups.values()].find(g => g.remotePeerId === 'peer')!;
 
 it('does not replace negotiated input capability with an older connection reply', async () => {
   let finish!: (value: LanStatus) => void;
-  vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(invoke).mockResolvedValueOnce(identity()).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const connecting = useLanStore.getState().requestPair('192.168.1.2');
+  await vi.advanceTimersByTimeAsync(0);
   useLanStore.getState().setStatus({ ...status([{ ...panel, terminalInput: true }]), revision: 12 });
   finish({ ...status([], true, false), revision: 11 });
   expect(await connecting).toBe('peer');
@@ -96,7 +100,7 @@ it('reveals a successful connection from a wizard inside nested groups', async (
   useGroupStore.getState().enterGroup(inner);
   useGroupStore.getState().commitEnterGroup();
   const wizard = useLayoutStore.getState().addWidgetPanel('new-session');
-  vi.mocked(invoke).mockResolvedValueOnce(status([panel]));
+  vi.mocked(invoke).mockResolvedValueOnce(identity()).mockResolvedValueOnce(status([panel]));
   const deviceId = await useLanStore.getState().requestPair('192.168.1.2');
   expect(deviceId).toBe('peer');
   useLayoutStore.getState().removePanel(wizard);
@@ -113,12 +117,31 @@ it('restores a locally hidden computer and reveals it through maximized panels',
   closeRemoteGroup('peer');
   useLayoutStore.getState().addPanel('local', 'terminal');
   useLayoutStore.getState().toggleMaximized('local');
-  vi.mocked(invoke).mockResolvedValueOnce(status([panel]));
+  vi.mocked(invoke).mockResolvedValueOnce(identity()).mockResolvedValueOnce(status([panel]));
   await useLanStore.getState().requestPair('192.168.1.2');
   revealRemoteGroup('peer');
   expect(useLanStore.getState().hiddenPeerIds).toEqual([]);
   expect(remoteGroup()).toBeDefined();
   expect(useLayoutStore.getState()).toMatchObject({ focusedId: remoteGroup().id, activeTabId: remoteGroup().id, maximizedId: remoteGroup().id });
+});
+
+it.each(['new', 'changed'] as const)('asks nobody before the person here agreed to a %s computer', async known => {
+  const asked = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === 'lan_request_pair').map(([, args]) => args);
+  vi.mocked(invoke).mockResolvedValueOnce(identity(known));
+  const cancelled = useLanStore.getState().requestPair('192.168.1.2');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(useLanStore.getState().found).toMatchObject({ fingerprint: 'ABCD-1234', known });
+  useLanStore.getState().answerFound(false);
+  expect(await cancelled).toBeNull();
+  expect(useLanStore.getState()).toMatchObject({ found: null, outgoing: null, error: null });
+  expect(asked()).toEqual([]);
+
+  vi.mocked(invoke).mockResolvedValueOnce(identity(known)).mockResolvedValueOnce(status([panel]));
+  const agreed = useLanStore.getState().requestPair('192.168.1.2');
+  await vi.advanceTimersByTimeAsync(0);
+  useLanStore.getState().answerFound(true);
+  expect(await agreed).toBe('peer');
+  expect(asked()).toEqual([{ address: '192.168.1.2', deviceId: 'peer' }]);
 });
 
 it('synchronizes the connected group immediately when it is explicitly opened', () => {
@@ -140,7 +163,7 @@ it('opening a hidden computer preserves panels that were closed individually', (
 });
 
 it('keeps an unsuccessful connection open instead of accepting an offline saved peer', async () => {
-  vi.mocked(invoke).mockResolvedValueOnce(status([], false));
+  vi.mocked(invoke).mockResolvedValueOnce(identity()).mockResolvedValueOnce(status([], false));
   expect(await useLanStore.getState().requestPair('192.168.1.2')).toBeNull();
   expect(useLanStore.getState().error).toContain('not connected');
   expect(useLanStore.getState().outgoing).toBeNull();

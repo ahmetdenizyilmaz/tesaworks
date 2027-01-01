@@ -9,8 +9,7 @@
  * Also wires the event bus so plugins can send messages to chat instances
  * and receive assistant responses.
  */
-import { invoke } from '@tauri-apps/api/core';
-import { cliStartup } from './cliUpdates';
+import { submitToClaude } from './claudeChat';
 import { parseLine } from './streamJsonParser';
 import { useChatStore } from '../store/chatStore';
 import { useEventBusStore } from '../store/eventBusStore';
@@ -168,41 +167,6 @@ function initChatSendListener() {
       console.warn(`[streamBridge] chat:send target "${targetId}" has no active session`);
       return;
     }
-    if (session.isStreaming) {
-      console.warn(`[streamBridge] chat:send target "${targetId}" is currently streaming, message queued`);
-      // Wait for streaming to finish then send
-      const checkAndSend = () => {
-        const s = useChatStore.getState().sessions.get(targetId);
-        if (s && !s.isStreaming) {
-          sendToChat(targetId, message);
-        } else {
-          setTimeout(checkAndSend, 500);
-        }
-      };
-      setTimeout(checkAndSend, 500);
-      return;
-    }
-
-    sendToChat(targetId, message);
+    submitToClaude(targetId, message);
   });
-}
-
-async function sendToChat(targetId: string, message: string) {
-  useChatStore.getState().addUserMessage(targetId, message);
-  useChatStore.getState().setStreaming(targetId, true);
-  try {
-    const update = cliStartup('claude');
-    if (update) await update;
-    await invoke('stream_send_message', { id: targetId, message });
-  } catch (err) {
-    console.error(`[streamBridge] chat:send failed for "${targetId}":`, err);
-    useChatStore.setState((state) => {
-      const next = new Map(state.sessions);
-      const s = next.get(targetId);
-      if (s) {
-        next.set(targetId, { ...s, error: String(err), isStreaming: false });
-      }
-      return { sessions: next };
-    });
-  }
 }

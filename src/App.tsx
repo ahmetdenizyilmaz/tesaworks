@@ -44,6 +44,7 @@ import { registerBuiltins } from './lib/builtinPlugins';
 import { DetachedWindows } from './components/windows/DetachedWindows';
 import { openNewSessionWizard } from './lib/newSessionActions';
 import { focusShortcutPanel, installPanelShortcuts } from './lib/panelShortcuts';
+import { focusPanelInput } from './lib/goToPanel';
 import { installRecentPanelTracking } from './lib/panelHistory';
 import { installWorkspaceHistoryShortcuts } from './lib/workspaceHistoryShortcuts';
 import type { LlmProvider } from './types/instance';
@@ -86,6 +87,8 @@ export default function App() {
   const [showNewLlm, setShowNewLlm] = useState<Exclude<LlmProvider, 'claude'> | null>(null);
   const [showSessionHistory, setShowSessionHistory] = useState(false);
   const [showClaudeMd, setShowClaudeMd] = useState(false);
+  const focusedPanel = useLayoutStore((s) => s.focusedId);
+  const claudeMdFolder = useInstanceStore((s) => focusedPanel ? s.instances.get(focusedPanel)?.config.cwd : undefined);
   // Attach-session dialog; droppedFolder is set when opened by a folder drop
   const [attachSession, setAttachSession] = useState<{ open: boolean; cwd: string | null }>(
     { open: false, cwd: null },
@@ -188,12 +191,7 @@ export default function App() {
         // panel we just left. One frame later, so the layout has re-rendered.
         const target = useLayoutStore.getState().focusedId;
         if (target) {
-          requestAnimationFrame(() => {
-            // Matches the chat composer and xterm's helper textarea alike.
-            document
-              .querySelector<HTMLTextAreaElement>(`[data-panel-id="${CSS.escape(target)}"] textarea`)
-              ?.focus();
-          });
+          requestAnimationFrame(() => focusPanelInput(target));
         }
         return;
       }
@@ -357,6 +355,7 @@ export default function App() {
         <ClaudeMdDialog
           isOpen={showClaudeMd}
           onClose={() => setShowClaudeMd(false)}
+          cwd={claudeMdFolder}
         />
         <LanPairRequestDialog />
         <ComputerControlDialog />

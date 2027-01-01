@@ -56,11 +56,11 @@ export function LanPairRequestDialog() {
         </div>
         {error && <p role="alert" style={{ color: 'var(--error, #ff6b6b)', fontSize: 12 }}>{error}</p>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button className="btn btn-secondary" disabled={busy} onClick={() => void answer(false)}>Decline</button>
+          {/* It opens by itself: Enter typed for something else must not let a computer in. */}
+          <button className="btn btn-secondary" disabled={busy} autoFocus onClick={() => void answer(false)}>Decline</button>
           <button
             className="btn btn-primary"
             disabled={busy}
-            autoFocus
             onClick={() => void answer(true)}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >

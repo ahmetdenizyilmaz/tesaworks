@@ -3,7 +3,7 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import AnsiToHtml from 'ansi-to-html';
-import { open } from '@tauri-apps/plugin-shell';
+import { followLink } from '../../lib/openLink';
 import type { Components } from 'react-markdown';
 import { looksLikePath, openPath, pathHint, resolvePath, PATH_SCHEME, remarkPaths, useChatCwd, type OpenedPath } from '../../lib/openPath';
 
@@ -54,13 +54,6 @@ function LocalPathLink({ path, cwd, inline, children }: {
 
 export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, className }: MarkdownRendererProps) {
   const cwd = useChatCwd();
-  const handleLinkClick = useCallback((e: React.MouseEvent<HTMLAnchorElement>) => {
-    const href = e.currentTarget.getAttribute('href') ?? '';
-    if (href.startsWith('http://') || href.startsWith('https://')) {
-      e.preventDefault();
-      open(href).catch(() => {});
-    }
-  }, []);
 
   const components: Components = {
     // pre: render a fragment to avoid nesting issues; code handles the wrapper
@@ -133,7 +126,7 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, 
         return <LocalPathLink path={path} cwd={cwd}>{children}</LocalPathLink>;
       }
       return (
-        <a href={href} onClick={handleLinkClick} className="md-link" rel="noreferrer">
+        <a href={href} onClick={followLink} className="md-link" rel="noreferrer">
           {children}
         </a>
       );

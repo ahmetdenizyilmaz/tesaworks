@@ -161,6 +161,20 @@ pub async fn open_path_smart(path: String, cwd: Option<String>) -> Result<Option
     }).await.map_err(|e| e.to_string())?
 }
 
+/// Open Claude Code's own settings in the program this PC uses for them.
+#[tauri::command]
+pub async fn open_claude_settings() -> Result<(), String> {
+    let file = dirs::home_dir().ok_or("There is no home folder")?.join(".claude").join("settings.json");
+    if !file.is_file() { return Err(format!("{} does not exist yet. Claude Code creates it, for example with /hooks.", file.display())); }
+    #[cfg(windows)]
+    let opener = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let opener = "xdg-open";
+    std::process::Command::new(opener).arg(file).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Resolve without opening, for showing which paths in a message exist.
 #[tauri::command]
 pub async fn resolve_path_smart(path: String, cwd: Option<String>) -> Option<OpenedPath> {

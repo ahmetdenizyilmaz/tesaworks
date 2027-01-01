@@ -82,7 +82,7 @@ try {
   expect(
     await page.evaluate(
       () =>
-        window.calls.find((call) => call.command === "claude-send").args.images,
+        window.calls.find((call) => call.command === "stream_send_message").args.images,
     ),
   ).toHaveLength(1);
   await page.evaluate(() => {

@@ -17,6 +17,7 @@ const CHANGED: &str = "computer-control-changed";
 const IDLE: Duration = Duration::from_secs(5 * 60);
 /// Codex gives up on a tool call after 60 seconds, so answer before that.
 const APPROVAL_WAIT: Duration = Duration::from_secs(45);
+/// How long a request or question waits after the agent last asked.
 const REQUEST_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
 pub const TOOLS: [&str; 14] = [
@@ -79,6 +80,11 @@ struct Request {
     name: String,
     purpose: String,
     asked: Instant,
+}
+
+impl Request {
+    /// Its agent stopped asking long ago and does something else by now.
+    fn old(&self) -> bool { self.asked.elapsed() > REQUEST_LIFETIME }
 }
 
 /// Something the panel in control needs from the person at the computer.
@@ -172,9 +178,12 @@ impl Desk {
             return Err(format!("The computer is in use by the panel \"{}\" ({}). Only one panel can control it at a time. \
                 Do not retry in a loop: tell the user, or continue with other work.", holder.name, holder.purpose));
         }
-        if state.request.as_ref().is_some_and(|r| r.asked.elapsed() > REQUEST_LIFETIME) { state.request = None; }
-        if let Some(request) = &state.request {
-            if request.panel == panel { return Ok(Ask::Waiting(request.id)); }
+        if state.request.as_ref().is_some_and(Request::old) { state.request = None; }
+        if let Some(request) = &mut state.request {
+            if request.panel == panel {
+                request.asked = Instant::now();
+                return Ok(Ask::Waiting(request.id));
+            }
             return Err(format!("The panel \"{}\" is already waiting for permission to use the computer. Try again later.", request.name));
         }
         state.next += 1;
@@ -186,7 +195,7 @@ impl Desk {
     /// Returns the new holder's id when access was given.
     fn answer(&self, request: u64, allow: bool) -> Result<Option<u64>, String> {
         let mut state = self.lock();
-        if state.request.as_ref().map(|r| r.id) != Some(request) {
+        if state.request.as_ref().filter(|r| !r.old()).map(|r| r.id) != Some(request) {
             return Err("That request is no longer waiting.".into());
         }
         let request = state.request.take().unwrap();
@@ -199,6 +208,20 @@ impl Desk {
         drop(state);
         self.changed.notify_waiters();
         Ok(id)
+    }
+
+    /// `None` while it is still wanted, otherwise whether it was dropped just now.
+    fn forget(&self, request: u64) -> Option<bool> {
+        {
+            let mut state = self.lock();
+            match &state.request {
+                Some(r) if r.id == request => if !r.old() { return None },
+                _ => return Some(false),
+            }
+            state.request = None;
+        }
+        self.changed.notify_waiters();
+        Some(true)
     }
 
     /// `None` when nobody answered in time.
@@ -719,6 +742,15 @@ async fn start(app: &AppHandle, desk: &Desk, panel: &str, args: &Value) -> Resul
         .unwrap_or_else(|| "Agent".into());
     if let Ask::Waiting(request) = desk.ask(panel, &name, &purpose)? {
         announce(app);
+        let waiting = app.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let Some(dropped) = waiting.state::<Desk>().forget(request) else { continue };
+                if dropped { announce(&waiting); }
+                break;
+            }
+        });
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
         }
@@ -842,6 +874,21 @@ mod tests {
         assert_eq!(desk.ask("a", "Alpha", "x").unwrap(), Ask::Granted);
         assert!(desk.ask("b", "Beta", "x").unwrap_err().contains("fill a form"));
         assert!(desk.turn("a").is_ok() && desk.turn("b").is_err());
+    }
+
+    #[test]
+    fn an_old_request_cannot_be_allowed_any_more() {
+        let desk = desk();
+        let age = |by: Duration| desk.lock().request.as_mut().unwrap().asked = Instant::now().checked_sub(by).expect("this PC just started");
+        let Ask::Waiting(id) = desk.ask("a", "Alpha", "x").unwrap() else { panic!() };
+        age(REQUEST_LIFETIME - Duration::from_secs(5));
+        assert_eq!(desk.forget(id), None);
+        assert_eq!(desk.ask("a", "Alpha", "x").unwrap(), Ask::Waiting(id), "asking again keeps it alive");
+        assert!(!desk.lock().request.as_ref().unwrap().old() && desk.lock().request.as_ref().unwrap().asked.elapsed() < Duration::from_secs(5));
+        age(REQUEST_LIFETIME + Duration::from_secs(5));
+        assert!(desk.answer(id, true).is_err() && desk.turn("a").is_err());
+        assert_eq!((desk.forget(id), desk.forget(id)), (Some(true), Some(false)));
+        assert!(desk.status()["request"].is_null());
     }
 
     #[tokio::test]

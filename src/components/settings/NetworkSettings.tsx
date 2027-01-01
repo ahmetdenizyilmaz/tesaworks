@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Link2Off, Loader2, Monitor, RefreshCw, Send, ShieldCheck, Trash2 } from 'lucide-react';
+import { LanFoundComputer } from '../lan/LanFoundComputer';
 import { type LanStatus, remotePanelId, restoreRemotePanels, useLanStore } from '../../store/lanStore';
 
 export function NetworkSettings() {
@@ -9,6 +10,7 @@ export function NetworkSettings() {
   const hiddenPeerIds = useLanStore((s) => s.hiddenPeerIds);
   const globalError = useLanStore((s) => s.error);
   const outgoing = useLanStore((s) => s.outgoing);
+  const found = useLanStore((s) => s.found);
   const requestPair = useLanStore((s) => s.requestPair);
   const respond = useLanStore((s) => s.respondPairRequest);
   const [name, setName] = useState(status?.name ?? '');
@@ -102,7 +104,8 @@ export function NetworkSettings() {
             {outgoing ? <><Loader2 size={13} className="spin" /> Waiting…</> : <><Send size={13} /> Send request</>}
           </button>
         </div>
-        {outgoing && (
+        <LanFoundComputer />
+        {outgoing && !found && (
           <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-secondary)' }}>
             Waiting for someone on <strong>{outgoing}</strong> to click Approve (up to two minutes).
           </div>

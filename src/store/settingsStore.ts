@@ -38,7 +38,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoSaveDir: '',
   systemMonitorInterval: 3000,
   usagePollingInterval: 600000,
-  planBudgetUsd: 0,
   ollamaBaseUrl: '',
   lmstudioBaseUrl: '',
   openaiDefaultModel: 'gpt-4o',

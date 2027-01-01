@@ -9,6 +9,9 @@ const INTRODUCE_PATTERN: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 const RECONNECT_PATTERN: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
 const NOISE_CHUNK: usize = 60_000;
 const TAG_BYTES: usize = 16;
+/// As many packets as the largest allowed message needs. The count is sent by
+/// the other side, before anybody here has approved it.
+const MAX_PACKETS: u16 = MAX_FRAME_BYTES.div_ceil(NOISE_CHUNK) as u16;
 
 pub fn generate_keypair() -> Result<(Vec<u8>, Vec<u8>), String> {
     let params = INTRODUCE_PATTERN
@@ -157,6 +160,9 @@ pub async fn read_encrypted_packets<S: AsyncRead + Unpin>(
         let total = u16::from_be_bytes([packet[2], packet[3]]);
         if total == 0 || index != expected_index || expected_total.is_some_and(|v| v != total) {
             return Err("Out-of-order encrypted LAN frame".into());
+        }
+        if total > MAX_PACKETS {
+            return Err("LAN message exceeds the 1 MiB frame limit".into());
         }
         expected_total = Some(total);
         packets.push(packet);

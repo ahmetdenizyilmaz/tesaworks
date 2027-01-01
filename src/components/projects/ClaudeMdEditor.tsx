@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useClaudeMd } from '../../hooks/useClaudeMd';
 import { Save, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
+import { followLink } from '../../lib/openLink';
 import type { ProjectInfo } from '../../store/projectStore';
 
 interface ClaudeMdEditorProps {
@@ -17,81 +19,19 @@ export function ClaudeMdEditor({ project, onClose }: ClaudeMdEditorProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('edit');
   const [activeTab, setActiveTab] = useState<TabKind>('project');
 
-  const [projectContent, setProjectContent] = useState('');
-  const [userContent, setUserContent] = useState('');
-  const [projectDirty, setProjectDirty] = useState(false);
-  const [userDirty, setUserDirty] = useState(false);
+  const { files, saving, isDirty, save, edit } = useClaudeMd(project.path);
+  const { file, text: content, error, loading } = files[activeTab];
+  const dirty = isDirty(activeTab);
+  const handleSave = () => void save(activeTab);
 
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-
-  const content = activeTab === 'project' ? projectContent : userContent;
-  const dirty = activeTab === 'project' ? projectDirty : userDirty;
-  const setContent = activeTab === 'project' ? setProjectContent : setUserContent;
-  const setDirty = activeTab === 'project' ? setProjectDirty : setUserDirty;
-
-  const getPath = useCallback(async (tab: TabKind) => {
-    const homeDir = await import('@tauri-apps/api/path').then(m => m.homeDir());
-    if (tab === 'project') {
-      return `${homeDir}.claude/projects/${project.name}/CLAUDE.md`;
-    }
-    return `${homeDir}.claude/CLAUDE.md`;
-  }, [project.name]);
-
-  const loadContent = useCallback(async (tab: TabKind) => {
-    setLoading(true);
-    try {
-      const path = await getPath(tab);
-      const { readTextFile, exists } = await import('@tauri-apps/plugin-fs');
-      if (await exists(path)) {
-        const text = await readTextFile(path);
-        if (tab === 'project') setProjectContent(text);
-        else setUserContent(text);
-      } else {
-        const defaultText = tab === 'project'
-          ? '# CLAUDE.md\n\nProject instructions for Claude.\n'
-          : '# User CLAUDE.md\n\nUser-level instructions for Claude.\n';
-        if (tab === 'project') setProjectContent(defaultText);
-        else setUserContent(defaultText);
-      }
-    } catch (err) {
-      console.error(`Failed to load ${tab} CLAUDE.md:`, err);
-      const setter = tab === 'project' ? setProjectContent : setUserContent;
-      setter('# Failed to load file');
-    }
-    setLoading(false);
-  }, [getPath]);
-
-  useEffect(() => {
-    loadContent('project');
-    loadContent('user');
-  }, [project, loadContent]);
-
-  const handleSave = useCallback(async () => {
-    setSaving(true);
-    try {
-      const path = await getPath(activeTab);
-      const { writeTextFile, mkdir, exists } = await import('@tauri-apps/plugin-fs');
-
-      const dir = path.replace(/\/[^/]+$/, '');
-      if (!(await exists(dir))) {
-        await mkdir(dir, { recursive: true });
-      }
-
-      await writeTextFile(path, content);
-      setDirty(false);
-    } catch (err) {
-      console.error('Failed to save CLAUDE.md:', err);
-    }
-    setSaving(false);
-  }, [activeTab, content, getPath, setDirty]);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 's' && (e.ctrlKey || e.metaKey)) {
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
+      // Ctrl+S would also open "Save workspace".
+      e.stopPropagation();
       handleSave();
     }
-  }, [handleSave]);
+  };
 
   const tabBtnStyle = (active: boolean): React.CSSProperties => ({
     padding: '4px 12px',
@@ -145,7 +85,8 @@ export function ClaudeMdEditor({ project, onClose }: ClaudeMdEditorProps) {
   const renderEditor = () => (
     <textarea
       value={content}
-      onChange={(e) => { setContent(e.target.value); setDirty(true); }}
+      disabled={!file}
+      onChange={(e) => edit(activeTab, e.target.value)}
       style={textareaStyle}
       spellCheck={false}
       onKeyDown={handleKeyDown}
@@ -154,7 +95,8 @@ export function ClaudeMdEditor({ project, onClose }: ClaudeMdEditorProps) {
 
   const renderPreview = () => (
     <div style={previewStyle} className="markdown-preview">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}
+        components={{ a: ({ href, children }) => <a href={href} onClick={followLink} rel="noreferrer">{children}</a> }}>
         {content}
       </ReactMarkdown>
     </div>
@@ -179,7 +121,7 @@ export function ClaudeMdEditor({ project, onClose }: ClaudeMdEditorProps) {
             Project
           </button>
           <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 4 }}>
-            {activeTab === 'project' ? project.path : '~/.claude/CLAUDE.md'}
+            {file?.path ?? project.path}
           </span>
           {dirty && <span style={{ fontSize: 11, color: 'var(--warning)' }}>Modified</span>}
         </div>
@@ -216,6 +158,7 @@ export function ClaudeMdEditor({ project, onClose }: ClaudeMdEditorProps) {
         </div>
       </div>
 
+      {error && <p role="alert" style={{ margin: 0, padding: '6px 12px', fontSize: 12, color: 'var(--error, #ff6b6b)' }}>{error}</p>}
       {/* Content area */}
       {loading ? (
         <div style={{ padding: 16, color: 'var(--text-muted)', textAlign: 'center' }}>Loading...</div>

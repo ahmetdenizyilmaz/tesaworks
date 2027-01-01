@@ -172,9 +172,11 @@ export function PreviewPanel({ instanceId }: { instanceId: string }) {
       <button type="button" title="Close" aria-label="Close find" onClick={closeFind}><X size={14} /></button>
     </form>}
     {problem && <div className="browser-error" role="alert">{problem}<button type="button" onClick={() => show(true)}>Retry</button></div>}
-    {!problem && !!status?.missing && status.project && <div className="preview-notice" role="status">
-      <span>Some files of this page are outside its folder.</span>
-      <button type="button" title={`Lets pages in ${status.project} use files of that project. Hidden files such as .env stay private.`} onClick={() => allowProject(status.project!)}>Allow project folder</button>
+    {!problem && !!status?.missing && (status.project || status.shallow) && <div className="preview-notice" role="status">
+      <span>{!status.shallow ? 'Some files of this page are outside its folder.'
+        : status.project ? 'This page asks for files in other folders here.' : 'This page can only use files next to it. To use more, move it to a folder of its own.'}</span>
+      {status.project && <button type="button" title={`Lets pages in ${status.project} use ${status.shallow ? 'everything in that folder' : 'files of that project'}. Hidden files such as .env stay private.`}
+        onClick={() => allowProject(status.project!)}>{status.shallow ? 'Allow this folder' : 'Allow project folder'}</button>}
     </div>}
     <div ref={stage} className="preview-stage">
       <div ref={surface} className="browser-surface" data-browser-surface={instanceId} data-fullscreen={fullscreen || undefined} style={wanted ? { maxWidth: wanted } : undefined}>

@@ -12,6 +12,7 @@ import { usePanelLockStore } from '../store/panelLockStore';
 import { useWorkspaceWindowStore } from '../store/workspaceWindowStore';
 import { closeWindowViewsForExit } from '../lib/workspaceWindows';
 import { flushOffice } from '../lib/officeStorage';
+import { panelsRestored } from '../lib/panelBus';
 import { cancelScheduledSave, restoreOnce, saveNow, scheduleSave } from '../lib/workspaceSerializer';
 
 const AUTOSAVE_INTERVAL = 30000; // 30 seconds
@@ -24,6 +25,7 @@ export function useAutoSave() {
   // against double-mount / StrictMode / App remount)
   useEffect(() => {
     restoreOnce();
+    panelsRestored();
   }, []);
 
   // Persist active sessions AND the workspace on window close

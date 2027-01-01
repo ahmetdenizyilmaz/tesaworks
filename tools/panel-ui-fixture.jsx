@@ -224,9 +224,6 @@ root.render(
       <ChatInput
         instanceId="claude-ui"
         isReady
-        onSend={(text, images) =>
-          window.calls.push({ command: "claude-send", args: { text, images } })
-        }
       />
     </div>
   </div>,

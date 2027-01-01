@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Loader2, Monitor, RefreshCw, Send } from 'lucide-react';
 import { type LanStatus, revealRemoteGroup, useLanStore } from '../../store/lanStore';
 import { useGroupStore } from '../../store/groupStore';
+import { LanFoundComputer } from './LanFoundComputer';
 
 interface LanConnectStepProps {
   /** Called once the other computer approved and its subgroup is in place. */
@@ -16,6 +17,7 @@ interface LanConnectStepProps {
 export function LanConnectStep({ onConnected }: LanConnectStepProps) {
   const status = useLanStore((s) => s.status);
   const outgoing = useLanStore((s) => s.outgoing);
+  const found = useLanStore((s) => s.found);
   const requestPair = useLanStore((s) => s.requestPair);
   const groups = useGroupStore((s) => s.groups);
   const [address, setAddress] = useState(outgoing ?? '');
@@ -33,7 +35,8 @@ export function LanConnectStep({ onConnected }: LanConnectStepProps) {
       onConnected();
       revealRemoteGroup(deviceId);
     } else {
-      setError(useLanStore.getState().error ?? 'The connection could not be made.');
+      // No error: it was cancelled here.
+      setError(useLanStore.getState().error);
     }
   };
 
@@ -66,7 +69,7 @@ export function LanConnectStep({ onConnected }: LanConnectStepProps) {
     <div className="nsw-step">
       <div className="nsw-step__label">2 · Other computer</div>
       <p className="form-hint" style={{ marginTop: 0, marginBottom: 8 }}>
-        Enter the LAN IP address of a computer running TesaWorks. The person there gets an approval prompt.
+        Enter the LAN IP address of a computer running TesaWorks. You see which computer answers, then the person there gets an approval prompt.
         Once they approve, their open Claude and Codex panels appear here as a subgroup.
       </p>
       <div className="form-row" style={{ gap: 8 }}>
@@ -88,7 +91,8 @@ export function LanConnectStep({ onConnected }: LanConnectStepProps) {
           {outgoing ? <><Loader2 size={14} className="spin" /> Waiting…</> : <><Send size={14} /> Send request</>}
         </button>
       </div>
-      {outgoing && (
+      <LanFoundComputer />
+      {outgoing && !found && (
         <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
           Waiting for someone on <strong>{outgoing}</strong> to click Approve (up to two minutes).
           {status?.fingerprint && <> Your fingerprint: <code>{status.fingerprint}</code></>}

@@ -286,6 +286,23 @@ try {
     expect((await offer({ target: 'site/pictures/2.gif' })).error).toBe(true);
     pass('agents: a card first, never taking the keyboard; direct and off as set');
 
+    // The main view may start programs, so no website may ever load in it.
+    const ownPage = ui.url();
+    stolen = null;
+    for (const address of [`${web}main`, `HTTP://127.0.0.1:${server.address().port}/main`, `//127.0.0.1:${server.address().port}/main?a=1`, 'file:///C:/Windows/win.ini', 'data:text/html,main']) {
+      await ui.evaluate(address => { window.stays = true; const a = document.createElement('a'); a.href = address; document.body.append(a); a.click(); a.remove(); }, address);
+      await ui.evaluate(address => { location.href = address; }, address);
+      await ui.evaluate(address => { window.open(address); }, address);
+      await ui.waitForTimeout(250);
+      expect([ui.url(), await ui.evaluate(() => window.stays)], address).toEqual([ownPage, true]);
+    }
+    await ui.goto(`${web}main`, { timeout: 3000 }).catch(() => {});
+    // Windows may ask the website for the page before it is refused, but no script of it may run.
+    await ui.waitForTimeout(1000);
+    expect([ui.url(), stolen]).toEqual([ownPage, null]);
+    expect(await ui.evaluate(() => window.fixture.invoke('preview_status', { id: window.fixture.previews()[0].id }).then(s => !!s.title))).toBe(true);
+    pass('no link, script or window can load a website into TesaWorks itself');
+
     await ui.evaluate(() => { const id = window.fixture.previews()[0].id; window.fixture.layout.getState().removePanel(id); window.fixture.plugins.getState().destroyInstance(id); });
     const last = port(profile);
     await expect.poll(async () => { try { return (await fetch(`http://127.0.0.1:${last}/json/version`)).ok; } catch { return false; } }, { timeout: 20000 }).toBe(false);

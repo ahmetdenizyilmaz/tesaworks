@@ -2,6 +2,17 @@
 
 What changed in TesaWorks, newest first. The app shows this after an update and in **Help → About TesaWorks**.
 
+## 0.7.1 - 2027-01-01
+
+- **Chats keep what you typed.** Queued messages and attached images in a Claude chat stay when you click another panel, and the queue is sent even while the panel is out of sight. Text you type while Codex takes a message is no longer erased, and a message that could not be sent comes back.
+- **Ctrl+Tab in separate windows** moves the keyboard too. Before, typing still went to the previous panel.
+- **The CLAUDE.md editor works.** It opens the file of the focused panel's folder and your own `~/.claude/CLAUDE.md`, shows errors, and does not overwrite changes an agent made meanwhile. Ctrl+S no longer opens **Save workspace** as well.
+- **Websites cannot replace the TesaWorks window.** Some links in chats could load a website into the app itself. They now always open in your browser.
+- **Safer connections between computers.** You see the other computer's name and fingerprint before a request is sent. **Decline** is selected when a request appears, so Enter cannot accept it by accident, and a computer you disconnected has to ask again.
+- **Preview in Downloads or your home folder** gives a page only the files next to it, not everything below.
+- **Screen control requests expire** ten minutes after the agent last asked, and reloading the window no longer takes control away from a working agent.
+- **Settings show only what works.** Pages that did nothing are gone. **Hooks** now lists your Claude hooks and opens the settings file, because saving from here wrote a wrong format.
+
 ## 0.7.0 - 2027-01-01
 
 - **New Preview panel.** Web pages, HTML files, video, sound, pictures, PDF and text open inside TesaWorks in the same browser engine as Edge and Chrome. Add it with **+ → Preview**, or click a file path in a chat or terminal. Ctrl+click still shows the file in its folder.

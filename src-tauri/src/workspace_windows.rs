@@ -3,10 +3,35 @@
 use serde::{Deserialize, Serialize};
 use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilder};
 
+/// A page of TesaWorks itself. Everything shown in the main view can start
+/// programs, so a website must never get there, whatever was clicked.
+pub fn own_page(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" if url.host_str() == Some("tauri.localhost") => true,
+        "http" => tauri::is_dev() && matches!(url.host_str(), Some("localhost" | "127.0.0.1")) && url.port() == Some(1420),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_our_own_pages_load_in_the_main_view() {
+        let own = |address: &str| super::own_page(&address.parse().unwrap());
+        for address in ["http://tauri.localhost/", "https://tauri.localhost/index.html?x#y", "tauri://localhost/", "http://localhost:1420/tools/x.html"] { assert!(own(address), "{address}"); }
+        for address in ["https://example.com/", "http://tauri.localhost.example.com/", "http://localhost:3000/", "https://localhost:1420/", "http://example.com:1420/",
+            "file:///C:/x.html", "data:text/html,x", "about:blank", "http://p1.localhost/", "http://preview.p1.localhost/", "http://ipc.localhost/", "tauri://example.com/"] {
+            assert!(!own(address), "{address}");
+        }
+    }
+}
+
 pub fn create_main(app: &tauri::AppHandle) -> tauri::Result<()> {
     let config = &app.config().app.windows[0];
     let handle = app.clone();
     let window = WebviewWindowBuilder::from_config(app, config)?
+        .on_navigation(own_page)
         .on_new_window(move |url, features| {
             let Some(main) = handle.get_webview("main") else { return NewWindowResponse::Deny; };
             let Ok(origin) = main.url() else { return NewWindowResponse::Deny; };

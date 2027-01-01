@@ -12,6 +12,7 @@ import { usePluginStore } from '../../store/pluginStore';
 import { detachedViews, ensureDetachedView, closeDetachedWorkspace, copyWindowStyles, beginWindowPanelDrag, endWindowPanelDrag, finishWindowTabDrag, detachPanel, movePanelToWindow, windowLabel, isExitingWindows } from '../../lib/workspaceWindows';
 import { useWindowDragStore } from '../../store/windowDragStore';
 import { closePanel } from '../../lib/panelCleanup';
+import { focusPanelInput } from '../../lib/goToPanel';
 import { notify } from '../../lib/toast';
 import { createGroupPanel, createPluginPanel, openNewSessionWizard } from '../../lib/newSessionActions';
 import { captureGroupSnapshot, getPanelLocations } from '../../store/groupStore';
@@ -111,6 +112,8 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
       }
       if (event.ctrlKey && event.key === 'Tab' && ids.length) {
         event.preventDefault(); layout.getState().cycleFocus(event.shiftKey ? -1 : 1);
+        const target = layout.getState().focusedId;
+        if (target) child.requestAnimationFrame(() => focusPanelInput(target, child.document));
       }
     };
     child.addEventListener('keydown', key);

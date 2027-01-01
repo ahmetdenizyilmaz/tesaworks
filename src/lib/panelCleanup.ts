@@ -1,3 +1,4 @@
+import { dropQueue } from './claudeChat';
 import { useCodexStore } from '../store/codexStore';
 import { stopOpenCodeWatch } from './opencodeBridge';
 import { stopAntigravityWatch } from './antigravityBridge';
@@ -91,6 +92,7 @@ async function closePanelContents(id: string): Promise<void> {
     useLlmChatStore.getState().removeConversation(id);
   } else {
     // terminal / computer / default
+    dropQueue(id);
     clearTerminalState(id);
     cleanupPty(id);
     destroyTerminal(id);

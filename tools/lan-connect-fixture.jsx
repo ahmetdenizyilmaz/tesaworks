@@ -32,6 +32,7 @@ mockIPC((command, args) => {
     nativeStatus = { ...nativeStatus, pendingRequests: [] };
     return snapshot();
   }
+  if (command === 'lan_identify') return { deviceId: 'other-pc', name: 'Other PC', address: '192.168.88.62', fingerprint: 'FACE-0001', known: window.known ?? 'new' };
   if (command === 'lan_request_pair' || command === 'lan_connect') {
     return new Promise((resolve, reject) => {
       window.completeConnection = outcome => outcome === 'error'

@@ -5,6 +5,7 @@ const errors = [];
 let page;
 const open = async scenario => {
   if (page) await page.close();
+  asked = 0;
   page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.on('pageerror', error => { if (!error.message.includes('WebSocket closed without opened')) errors.push(error.message); });
   await page.route('**/lan-connect-test*', route => route.fulfill({ contentType: 'text/html', body: `<div id="root"></div>
@@ -13,10 +14,18 @@ const open = async scenario => {
   await page.goto(`${process.argv[2] || 'http://127.0.0.1:1420'}/lan-connect-test?scenario=${scenario}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.getByRole('button', { name: 'Local PC', exact: false }).click({ timeout: 60000 });
 };
+// Requests that were really sent from this page.
+let asked = 0;
 const submit = async () => {
   await page.getByPlaceholder('192.168.1.20').fill('192.168.88.62');
   await page.getByRole('button', { name: 'Send request', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Waiting…', exact: true })).toBeDisabled();
+  const found = page.getByRole('group', { name: 'Computer found' });
+  await expect(found).toContainText('FACE-0001');
+  expect(await page.evaluate(() => window.calls.filter(call => call.command === 'lan_request_pair').length)).toBe(asked);
+  await found.getByRole('button', { name: 'It matches, send request' }).click();
+  await expect(found).toHaveCount(0);
+  asked++;
 };
 const expectGroup = async () => {
   await expect(page.locator('.nsw')).toHaveCount(0);
@@ -69,12 +78,26 @@ try {
   console.log('PASS unsuccessful connections leave the wizard open with an actionable error');
 
   await open('root');
+  await page.evaluate(() => { window.known = 'changed'; });
+  await page.getByPlaceholder('192.168.1.20').fill('192.168.88.62');
+  await page.keyboard.press('Enter');
+  const found = page.getByRole('group', { name: 'Computer found' });
+  await expect(found.getByRole('alert')).toContainText('not the computer you paired');
+  await found.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('button', { name: 'Send request', exact: true })).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate(() => window.calls.some(call => call.command === 'lan_request_pair'))).toBe(false);
+  console.log('PASS the computer that answers is shown first; Cancel asks nobody');
+
+  await open('root');
+  await page.getByPlaceholder('192.168.1.20').focus();
   await page.evaluate(() => window.receiveRequest());
   const prompt = page.getByRole('dialog', { name: 'Connection request' });
   await expect(prompt).toBeVisible();
   await expect(prompt).toContainText('Requesting PC');
   await expect(prompt).toContainText('ABCD-1234');
   expect(await page.evaluate(() => window.calls.filter(call => call.command === 'lan_respond_pair_request'))).toEqual([]);
+  await expect(prompt.getByRole('button', { name: 'Decline' })).toBeFocused();
   await page.evaluate(() => { window.failApproval = true; });
   await prompt.getByRole('button', { name: 'Approve' }).click();
   await expect(prompt.getByRole('alert')).toContainText('Could not answer');

@@ -305,7 +305,7 @@ try {
   await page.evaluate(() => { window.instances.setState(s => { const instances = new Map(s.instances); instances.delete('architect'); return { instances }; }); });
   await expect(page.locator('.office-chat')).toHaveCount(0);
   await expect(page.locator('.office-team--collapsed')).toHaveCount(0);
-  expect(await page.evaluate(() => window.officeCalls.filter(c => !['plugin:fs|exists', 'office_prices', 'resolve_path_smart', 'activity_list', 'session_load_history', 'codex_read_thread', 'opencode_snapshot', 'antigravity_snapshot', 'panel_send_text', 'open_path_smart'].includes(c.command)))).toEqual([]);
+  expect(await page.evaluate(() => window.officeCalls.filter(c => !['plugin:fs|exists', 'office_prices', 'resolve_path_smart', 'activity_list', 'session_load_history', 'codex_read_thread', 'opencode_snapshot', 'antigravity_snapshot', 'panel_send_text', 'preview_find', 'open_path_smart'].includes(c.command)))).toEqual([]);
   await page.locator('[data-office-agent="tester"]').click();
   await page.getByRole('button', { name: 'Open full chat' }).click();
   await expect(page.getByRole('button', { name: 'Return to office' })).toBeVisible();

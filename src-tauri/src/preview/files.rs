@@ -27,13 +27,18 @@ fn extension(path: &Path) -> String {
 /// `None`: not something a browser shows. Chrome has no AVI, WMV, HEIC, TIFF or PSD either.
 pub fn kind(path: &Path) -> Option<Kind> {
     if path.file_name()?.to_str()?.starts_with('.') { return None; }
+    by_name(path).or_else(|| is_text(path).then_some(Kind::Text))
+}
+
+/// Without opening the file: a folder can hold thousands.
+fn by_name(path: &Path) -> Option<Kind> {
     Some(match extension(path).as_str() {
         "html" | "htm" | "xhtml" => Kind::Html,
         "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "avif" | "bmp" | "ico" | "svg" | "apng" => Kind::Image,
         "mp4" | "m4v" | "webm" | "mov" | "mkv" | "ogv" => Kind::Video,
         "mp3" | "wav" | "ogg" | "oga" | "opus" | "flac" | "m4a" | "aac" | "weba" => Kind::Audio,
         "pdf" => Kind::Pdf,
-        _ => return is_text(path).then_some(Kind::Text),
+        _ => return None,
     })
 }
 
@@ -85,6 +90,9 @@ pub struct Local {
     /// A web origin of its own for each folder, so previews cannot read each other's storage.
     pub host: String,
     pub kind: Kind,
+    /// The folder is Downloads, the home folder or the like: a page there gets
+    /// the files beside it, and not everything below.
+    pub shallow: bool,
     /// Requests for files that are not in the folder.
     pub missing: usize,
     seen: BTreeMap<PathBuf, Option<Stamp>>,
@@ -98,8 +106,9 @@ impl Local {
         let kind = kind(&file).ok_or_else(|| format!("{} files cannot be previewed", match extension(&file) { e if e.is_empty() => "Such".into(), e => e.to_uppercase() }))?;
         let folder = file.parent().ok_or("The file has no folder")?.to_path_buf();
         let root = if whole_project { project(&file).unwrap_or(folder) } else { folder };
+        let shallow = broad(&root) && !(whole_project && may_allow(&root));
         let host = format!("p{}.localhost", &format!("{:x}", Sha256::digest(root.to_string_lossy().to_lowercase().as_bytes()))[..24]);
-        Ok(Self { file, root, host, kind, missing: 0, seen: BTreeMap::new(), last: BTreeMap::new() })
+        Ok(Self { file, root, host, kind, shallow, missing: 0, seen: BTreeMap::new(), last: BTreeMap::new() })
     }
 
     /// Where the panel goes: pages and PDFs as they are, the rest in our viewer.
@@ -110,6 +119,23 @@ impl Local {
         // `%` in a file name is not an escape.
         url.set_path(&path.replace('%', "%25"));
         url
+    }
+
+    /// A folder that would give the page what it asked for in vain.
+    pub fn more(&self) -> Option<PathBuf> {
+        if self.missing == 0 { return None; }
+        if self.shallow { return Some(self.root.clone()).filter(|root| may_allow(root)); }
+        project(&self.file).filter(|p| *p != self.root && self.root.starts_with(p))
+    }
+
+    /// Next to the page, or in the folder that a browser saves with it, such as
+    /// "Report_files" for "Report.html".
+    fn beside(&self, file: &Path) -> bool {
+        let Ok(rest) = file.strip_prefix(&self.root) else { return false };
+        if rest.components().count() < 2 { return true; }
+        let folder = rest.iter().next().unwrap_or_default().to_string_lossy();
+        self.file.file_stem().and_then(|page| page.to_str()).and_then(|page| folder.strip_prefix(page))
+            .is_some_and(|suffix| suffix.len() > 1 && suffix.starts_with(['_', '-']))
     }
 
     pub fn owns(&self, url: &tauri::Url) -> bool {
@@ -151,11 +177,12 @@ impl Local {
             Component::Normal(name) => name.to_str().map_or(true, |n| n.starts_with('.') && n != ".well-known"),
             _ => true,
         }) { return None; }
-        let found = plain(self.root.join(relative).canonicalize().ok()?);
+        let mut found = plain(self.root.join(relative).canonicalize().ok()?);
+        if found.is_dir() { found = plain(found.join("index.html").canonicalize().ok()?); }
         // A link inside the folder may point out of it.
         if !found.starts_with(&self.root) || hidden(&found, &self.root) { return None; }
-        if found.is_dir() { return Some(found.join("index.html")).filter(|f| f.is_file()); }
-        Some(found)
+        if self.shallow && !self.beside(&found) { return None; }
+        Some(found).filter(|file| file.is_file())
     }
 
     pub fn serve(&mut self, method: &str, path: &str, range: Option<&str>) -> Served {
@@ -190,10 +217,6 @@ impl Local {
     }
 }
 
-/// Without opening the file: a folder can hold thousands.
-fn by_name(path: &Path) -> Option<Kind> {
-    kind(path).filter(|k| *k != Kind::Text)
-}
 
 /// "2.png" before "10.png".
 fn natural(name: &str) -> Vec<(String, u64)> {
@@ -225,6 +248,23 @@ fn hidden(file: &Path, root: &Path) -> bool {
         let name = c.as_os_str().to_string_lossy();
         name.starts_with('.') && name != ".well-known"
     }))
+}
+
+/// Folders that hold much more than one page and its files.
+fn broad(folder: &Path) -> bool {
+    let places = [dirs::home_dir(), dirs::download_dir(), dirs::desktop_dir(), dirs::document_dir(), dirs::picture_dir(), dirs::video_dir(), dirs::audio_dir(),
+        dirs::public_dir(), dirs::data_dir(), dirs::data_local_dir(), Some(std::env::temp_dir()), std::env::var_os("OneDrive").map(PathBuf::from)];
+    folder.parent().is_none() || places.into_iter().flatten().any(|place| real(place).starts_with(folder))
+}
+
+/// Downloads may be opened up for pages in it. The home folder and a drive never.
+fn may_allow(folder: &Path) -> bool {
+    let places = [dirs::home_dir(), dirs::data_dir(), dirs::data_local_dir()];
+    folder.parent().is_some() && !places.into_iter().flatten().any(|place| real(place).starts_with(folder))
+}
+
+fn real(place: PathBuf) -> PathBuf {
+    place.canonicalize().map(plain).unwrap_or(place)
 }
 
 /// The project a file belongs to. Never a whole drive or the home folder.
@@ -331,6 +371,32 @@ mod tests {
         assert_eq!(page.address().path(), "/site/index.html");
         assert_eq!(get(&mut page, "/style.css"), (200, "css".into()));
         for path in ["/site/.env", "/../outside.txt", "/outside.txt"] { assert_eq!(get(&mut page, path).0, 404, "{path}"); }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_page_in_downloads_does_not_get_everything_below() {
+        for place in [dirs::home_dir(), dirs::download_dir(), dirs::data_local_dir()].into_iter().flatten().map(real) {
+            assert!(broad(&place), "{}", place.display());
+            assert!(!broad(&place.join("one-page")));
+        }
+        assert!(broad(Path::new(if cfg!(windows) { r"C:\" } else { "/" })));
+        assert!(!may_allow(&real(dirs::home_dir().unwrap())) && !may_allow(real(dirs::home_dir().unwrap()).parent().unwrap()));
+
+        let folder = folder();
+        for name in ["index_files/a.css", "index/private.txt", "other_files/a.css"] {
+            let file = folder.join("project/site").join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        }
+        let mut page = Local::open(&folder.join("project/site/index.html"), false).unwrap();
+        assert!(!page.shallow);
+        page.shallow = true;
+        for (path, status) in [("/index.html", 200), ("/a%20b%2520%C4%9F.html", 200), ("/index_files/a.css", 200), ("/", 200),
+            ("/sub/index.html", 404), ("/sub/", 404), ("/index/private.txt", 404), ("/other_files/a.css", 404)] {
+            assert_eq!(get(&mut page, path).0, status, "{path}");
+        }
+        assert_eq!(page.more(), Some(page.root.clone()), "somebody can still allow it");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

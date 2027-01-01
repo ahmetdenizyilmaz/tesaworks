@@ -50,6 +50,16 @@ pub fn main_view_commands<R: tauri::Runtime>(
             invoke.resolver.reject("Website panels cannot call TesaWorks commands");
             return true;
         }
+        // The view says who asks, this says which page is in it. Without an
+        // address (a fallback that Tauri rarely uses), ask the view itself.
+        let page = match invoke.message.headers().get("Origin").map(|origin| origin.to_str().unwrap_or_default().parse()) {
+            Some(origin) => origin.ok(),
+            None => view.url().ok(),
+        };
+        if command != "html_plugin_call" && !page.is_some_and(|page| workspace_windows::own_page(&page)) {
+            invoke.resolver.reject("Only TesaWorks itself can call its commands");
+            return true;
+        }
         handler(invoke)
     }
 }
@@ -296,6 +306,7 @@ pub fn run() {
             lan::lan_status,
             lan::lan_set_sharing,
             lan::lan_set_name,
+            lan::lan_identify,
             lan::lan_request_pair,
             lan::lan_respond_pair_request,
             lan::lan_connect,
@@ -396,6 +407,7 @@ pub fn run() {
             // File listing
             util::file_listing::list_project_files,
             util::open_path::open_path_smart,
+            util::open_path::open_claude_settings,
             util::open_path::resolve_path_smart,
             // Slash commands
             util::slash_commands::list_slash_commands,

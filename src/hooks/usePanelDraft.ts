@@ -9,9 +9,13 @@ export function hasPanelDraft(id: string): boolean {
   return Object.values(useDrafts.getState().panels[id] ?? {}).some(value =>
     value === true || (typeof value === 'string' ? value.trim().length > 0 : Array.isArray(value) && value.length > 0));
 }
-/** Legacy Claude composers also keep queued messages and attachments locally. */
-export function setPanelDraftProtection(id: string, pending: boolean) {
-  useDrafts.setState(state => ({ panels: { ...state.panels, [id]: { ...state.panels[id], pendingClaudeDraft: pending } } }));
+export function panelDraft<T>(id: string, field: string): T | undefined {
+  return useDrafts.getState().panels[id]?.[field] as T | undefined;
+}
+/** Only for panels that exist: a closed one must not keep text in memory. */
+export function setPanelDraft<T>(id: string, field: string, value: T) {
+  if (!useInstanceStore.getState().instances.has(id)) return;
+  useDrafts.setState(state => ({ panels: { ...state.panels, [id]: { ...state.panels[id], [field]: value } } }));
 }
 useInstanceStore.subscribe((state, previous) => {
   if (state.instances === previous.instances) return;
@@ -25,13 +29,8 @@ export function usePanelDraft<T>(instanceId: string, field: string, initial: T) 
   const fallback = useRef(initial);
   const value = useDrafts(s => (s.panels[instanceId]?.[field] ?? fallback.current) as T);
   const setValue = useCallback((update: SetStateAction<T>) => {
-    if (!useInstanceStore.getState().instances.has(instanceId)) return;
-    useDrafts.setState(state => {
-      const panel = state.panels[instanceId] ?? {};
-      const old = (panel[field] ?? fallback.current) as T;
-      const next = typeof update === 'function' ? (update as (value: T) => T)(old) : update;
-      return { panels: { ...state.panels, [instanceId]: { ...panel, [field]: next } } };
-    });
+    const old = panelDraft<T>(instanceId, field) ?? fallback.current;
+    setPanelDraft(instanceId, field, typeof update === 'function' ? (update as (value: T) => T)(old) : update);
   }, [instanceId, field]);
   return [value, setValue] as const;
 }

@@ -33,6 +33,10 @@ const MODE_INTRODUCE: u8 = 1;
 const MODE_RECONNECT: u8 = 2;
 /// How long the receiving computer keeps an unanswered request open.
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Requests shown to the user at a time, and one per computer.
+const MAX_APPROVALS: usize = 5;
+/// Connections that are still being set up, including unanswered requests.
+const MAX_ARRIVING: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,6 +87,18 @@ pub struct PairRequestInfo {
     pub address: String,
     pub fingerprint: String,
     pub received_at: u64,
+}
+
+/// The computer that answered at an address, for the person to check.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanIdentity {
+    pub device_id: String,
+    pub name: String,
+    pub address: String,
+    pub fingerprint: String,
+    /// "new", "paired", or "changed": another computer was paired at this address.
+    pub known: &'static str,
 }
 
 type PendingApprovals = HashMap<String, (PairRequestInfo, oneshot::Sender<bool>)>;
@@ -273,14 +289,17 @@ impl LanManager {
                 state.error = None;
             }
             manager.emit_state(&app);
+            let arriving = Arc::new(tokio::sync::Semaphore::new(MAX_ARRIVING));
             loop {
                 tokio::select! {
                     _ = &mut stop_rx => break,
                     accepted = listener.accept() => match accepted {
                         Ok((stream, addr)) if is_same_private_subnet(addr.ip()) => {
+                            let Ok(permit) = arriving.clone().try_acquire_owned() else { continue };
                             let child = manager.clone_refs();
                             let child_app = app.clone();
                             tauri::async_runtime::spawn(async move {
+                                let _permit = permit;
                                 if let Err(e) = child.accept_connection(stream, addr, child_app.clone()).await {
                                     let _ = child_app.emit("lan-error", e);
                                 }
@@ -383,18 +402,22 @@ impl LanManager {
         addr: SocketAddr,
         app: AppHandle,
     ) -> Result<(), String> {
-        let mut magic = [0u8; 8];
-        stream
-            .read_exact(&mut magic)
-            .await
-            .map_err(|e| format!("LAN header: {e}"))?;
-        if &magic != MAGIC {
-            return Err("Rejected an invalid LAN connection".into());
-        }
-        let mode = stream
-            .read_u8()
-            .await
-            .map_err(|e| format!("LAN mode: {e}"))?;
+        let mode = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut magic = [0u8; 8];
+            stream
+                .read_exact(&mut magic)
+                .await
+                .map_err(|e| format!("LAN header: {e}"))?;
+            if &magic != MAGIC {
+                return Err("Rejected an invalid LAN connection".to_string());
+            }
+            stream
+                .read_u8()
+                .await
+                .map_err(|e| format!("LAN mode: {e}"))
+        })
+        .await
+        .map_err(|_| "A LAN connection sent nothing".to_string())??;
         let state = match mode {
             MODE_INTRODUCE => transport::introduce_state(false, &self.private_key)?,
             MODE_RECONNECT => transport::reconnect_state(false, &self.private_key, None)?,
@@ -462,27 +485,27 @@ impl LanManager {
         .await
     }
 
+    /// Who is at this address? Nothing about this computer is sent, so nobody
+    /// there is asked anything yet.
+    async fn identify(&self, address: &str) -> Result<LanIdentity, String> {
+        let socket = validate_address(address)?;
+        let (node, remote_key) = who_answers(&self.private_key, socket).await?;
+        let device_id = node.device_id;
+        if device_id == self.device_id { return Err("This is the address of this computer.".into()); }
+        let ip = socket.ip().to_string();
+        let known = known_as(&self.config.lock().unwrap().peers, &device_id, &ip);
+        Ok(LanIdentity { device_id, name: node.name, address: ip, fingerprint: fingerprint(&remote_key), known })
+    }
+
     /// Open a first-contact connection to `address` and wait for the person
-    /// on that computer to approve it.
-    async fn request_outgoing(&self, address: String, app: AppHandle) -> Result<(), String> {
+    /// on that computer to approve it. Only the computer that the person here
+    /// agreed to is asked, and only that one is trusted afterwards.
+    async fn request_outgoing(&self, address: String, device_id: &str, app: AppHandle) -> Result<(), String> {
         let socket = validate_address(&address)?;
-        let hint = "Is TesaWorks running there with Share on local network enabled?";
-        let mut stream = tokio::time::timeout(Duration::from_secs(5), network::connect(socket))
-            .await
-            .map_err(|_| format!("{} did not answer. {hint}", socket.ip()))?
-            .map_err(|e| format!("Could not reach {}: {e}. {hint}", socket.ip()))?;
-        stream.write_all(MAGIC).await.map_err(|e| e.to_string())?;
-        stream
-            .write_u8(MODE_INTRODUCE)
-            .await
-            .map_err(|e| e.to_string())?;
-        let state = transport::introduce_state(true, &self.private_key)?;
-        let (noise, remote_key) = tokio::time::timeout(
-            Duration::from_secs(10),
-            transport::run_handshake(&mut stream, state, true),
-        )
-        .await
-        .map_err(|_| "The other computer did not complete the encrypted handshake".to_string())??;
+        let (stream, noise, remote_key) = introduce(&self.private_key, socket).await?;
+        if device_id_of(&remote_key) != device_id {
+            return Err("Another computer answered at this address. Check the address, then send the request again.".into());
+        }
         self.finish_connection(
             stream,
             noise,
@@ -511,10 +534,13 @@ impl LanManager {
         R: tokio::io::AsyncRead + Unpin,
     {
         let (decide, decision) = oneshot::channel();
-        self.approvals
-            .lock()
-            .unwrap()
-            .insert(info.request_id.clone(), (info.clone(), decide));
+        {
+            let mut approvals = self.approvals.lock().unwrap();
+            if !may_ask(approvals.values().map(|(waiting, _)| waiting), &info) {
+                return Err(format!("Ignored a connection request from {}: too many are waiting", info.address));
+            }
+            approvals.insert(info.request_id.clone(), (info.clone(), decide));
+        }
         self.emit_state(app);
         let _ = app.emit("lan-pair-request", &info);
         // The prompt is modal; make sure a minimized or backgrounded window
@@ -558,19 +584,13 @@ impl LanManager {
             node: self.node_info(),
         };
         write_wire(&mut writer, &noise, &hello).await?;
-        let peer_node = match tokio::time::timeout(Duration::from_secs(10), read_wire(&mut reader, &noise))
-            .await.map_err(|_| "The other computer did not identify itself in time".to_string())?? {
-            WireMessage::Hello { node } => node,
-            _ => return Err("Peer did not identify itself".into()),
+        let peer_node = match read_hello(&mut reader, &noise).await {
+            Ok(node) => node,
+            // It only looked who is here (`identify`).
+            Err(_) if pairing && !initiator => return Ok(()),
+            Err(error) => return Err(error),
         };
-        if peer_node.protocol_version != PROTOCOL_VERSION {
-            return Err(format!(
-                "Incompatible TesaWorks LAN protocol {}",
-                peer_node.protocol_version
-            ));
-        }
-        let digest = Sha256::digest(&remote_key);
-        let derived_id: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+        let derived_id = device_id_of(&remote_key);
         if derived_id != peer_node.device_id || derived_id == self.device_id {
             return Err("Peer identity does not match its encrypted key".into());
         }
@@ -604,13 +624,7 @@ impl LanManager {
                     _ => return Err("The other computer skipped the approval step".into()),
                 }
             } else {
-                let already_paired = self
-                    .config
-                    .lock()
-                    .unwrap()
-                    .peers
-                    .iter()
-                    .any(|p| p.device_id == derived_id && p.public_key == encoded_key);
+                let already_paired = trusted(&self.config.lock().unwrap().peers, &derived_id, &encoded_key);
                 if !already_paired {
                     let info = PairRequestInfo {
                         request_id: uuid::Uuid::new_v4().to_string(),
@@ -656,12 +670,7 @@ impl LanManager {
                 auto_connect: true,
             })?;
         } else {
-            let known = self.config.lock().unwrap().peers.iter().any(|p| {
-                p.device_id == derived_id
-                    && p.public_key == BASE64.encode(&remote_key)
-                    && p.auto_connect
-            });
-            if !known {
+            if !trusted(&self.config.lock().unwrap().peers, &derived_id, &BASE64.encode(&remote_key)) {
                 return Err("This computer is not paired".into());
             }
         }
@@ -1114,6 +1123,73 @@ async fn write_wire<W: tokio::io::AsyncWrite + Unpin>(
     transport::write_encrypted_packets(writer, &packets).await
 }
 
+/// An encrypted first-contact connection, and the key of whoever answered.
+async fn introduce(private_key: &[u8], socket: SocketAddr) -> Result<(TcpStream, snow::TransportState, Vec<u8>), String> {
+    let hint = "Is TesaWorks running there with Share on local network enabled?";
+    let mut stream = tokio::time::timeout(Duration::from_secs(5), network::connect(socket))
+        .await
+        .map_err(|_| format!("{} did not answer. {hint}", socket.ip()))?
+        .map_err(|e| format!("Could not reach {}: {e}. {hint}", socket.ip()))?;
+    stream.write_all(MAGIC).await.map_err(|e| e.to_string())?;
+    stream
+        .write_u8(MODE_INTRODUCE)
+        .await
+        .map_err(|e| e.to_string())?;
+    let state = transport::introduce_state(true, private_key)?;
+    let (noise, remote_key) = tokio::time::timeout(
+        Duration::from_secs(10),
+        transport::run_handshake(&mut stream, state, true),
+    )
+    .await
+    .map_err(|_| "The other computer did not complete the encrypted handshake".to_string())??;
+    Ok((stream, noise, remote_key))
+}
+
+/// What the computer at this address says about itself, checked against its key.
+async fn who_answers(private_key: &[u8], socket: SocketAddr) -> Result<(NodeInfo, Vec<u8>), String> {
+    let (mut stream, noise, remote_key) = introduce(private_key, socket).await?;
+    let node = read_hello(&mut stream, &Arc::new(tokio::sync::Mutex::new(noise))).await?;
+    if device_id_of(&remote_key) != node.device_id { return Err("Peer identity does not match its encrypted key".into()); }
+    Ok((node, remote_key))
+}
+
+fn device_id_of(public_key: &[u8]) -> String {
+    Sha256::digest(public_key)[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// May this computer come back without asking? Not after Disconnect: then the
+/// person here has to agree again.
+fn trusted(peers: &[PeerRecord], device_id: &str, public_key: &str) -> bool {
+    peers.iter().any(|p| p.device_id == device_id && p.public_key == public_key && p.auto_connect)
+}
+
+fn known_as(peers: &[PeerRecord], device_id: &str, ip: &str) -> &'static str {
+    if peers.iter().any(|p| p.device_id == device_id) { return "paired"; }
+    if peers.iter().any(|p| p.address.split(':').next() == Some(ip)) { "changed" } else { "new" }
+}
+
+fn may_ask<'a>(waiting: impl Iterator<Item = &'a PairRequestInfo>, new: &PairRequestInfo) -> bool {
+    let mut count = 0;
+    for request in waiting {
+        if request.address == new.address || request.device_id == new.device_id { return false; }
+        count += 1;
+    }
+    count < MAX_APPROVALS
+}
+
+async fn read_hello<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    noise: &Arc<tokio::sync::Mutex<snow::TransportState>>,
+) -> Result<NodeInfo, String> {
+    let message = tokio::time::timeout(Duration::from_secs(10), read_wire(reader, noise))
+        .await.map_err(|_| "The other computer did not identify itself in time".to_string())??;
+    let WireMessage::Hello { node } = message else { return Err("Peer did not identify itself".into()) };
+    if node.protocol_version != PROTOCOL_VERSION {
+        return Err(format!("Incompatible TesaWorks LAN protocol {}", node.protocol_version));
+    }
+    Ok(node)
+}
+
 async fn read_wire<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     noise: &Arc<tokio::sync::Mutex<snow::TransportState>>,
@@ -1338,21 +1414,33 @@ pub async fn lan_set_name(
     Ok(state.status())
 }
 
+/// Look who answers at `address`, before a connection request is sent.
+#[tauri::command]
+pub async fn lan_identify(address: String, state: tauri::State<'_, LanManager>) -> Result<LanIdentity, String> {
+    state.identify(&address).await
+}
+
 /// Ask the computer at `address` to connect. Resolves once its user approves
 /// (the peer is then paired and online) or fails with the decline reason.
+/// `device_id` is the computer that the person here agreed to.
 #[tauri::command]
 pub async fn lan_request_pair(
     address: String,
+    device_id: String,
     app: AppHandle,
     state: tauri::State<'_, LanManager>,
 ) -> Result<LanStatus, String> {
     let socket = validate_address(&address)?;
-    let ip = socket.ip().to_string();
     // Retry a failed listener even if sharing was already enabled or this
     // peer was paired earlier. Outgoing success alone says nothing about it.
     {
         let mut cfg = state.config.lock().unwrap();
         cfg.sharing = true;
+        // It may have a new address, or have been disconnected here.
+        if let Some(peer) = cfg.peers.iter_mut().find(|p| p.device_id == device_id) {
+            peer.address = socket.to_string();
+            peer.auto_connect = true;
+        }
         save_config(&cfg)?;
     }
     state.start_listener(app.clone());
@@ -1363,10 +1451,10 @@ pub async fn lan_request_pair(
         .unwrap()
         .peers
         .iter()
-        .find(|p| p.address.split(':').next() == Some(ip.as_str()))
+        .find(|p| p.device_id == device_id)
         .cloned();
     if let Some(existing) = existing {
-        // Already paired with that address: a plain reconnect needs no approval.
+        // Already paired with that computer: a plain reconnect needs no approval.
         if state
             .connections
             .lock()
@@ -1384,7 +1472,7 @@ pub async fn lan_request_pair(
             return Ok(state.status());
         }
     }
-    state.request_outgoing(address, app.clone()).await?;
+    state.request_outgoing(address, &device_id, app.clone()).await?;
     state.emit_state(&app);
     Ok(state.status())
 }
@@ -1649,6 +1737,78 @@ mod tests {
                     {"type":"data","sequence":12,"data":"\u{1b}[32mIncremental Ünye 漢字"}]})) };
         write_wire(&mut a, &a_noise, &delta).await.unwrap();
         assert_eq!(serde_json::to_value(read_wire(&mut b, &b_noise).await.unwrap()).unwrap(), serde_json::to_value(delta).unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_message_that_claims_to_be_huge_is_refused_at_its_first_packet() {
+        let (mut sender, mut receiver) = tokio::io::duplex(256 * 1024);
+        // Length, index 0 and "65535 packets follow".
+        let mut packet = vec![0u8; 100];
+        packet[2..4].copy_from_slice(&u16::MAX.to_be_bytes());
+        transport::write_encrypted_packets(&mut sender, &[packet]).await.unwrap();
+        let refused = tokio::time::timeout(Duration::from_secs(2), transport::read_encrypted_packets(&mut receiver)).await;
+        assert!(refused.expect("it waited for more").unwrap_err().contains("1 MiB"));
+    }
+
+    #[tokio::test]
+    async fn looking_who_answers_sends_nothing_and_notices_a_false_name() {
+        let (here, _) = transport::generate_keypair().unwrap();
+        let (there, there_public) = transport::generate_keypair().unwrap();
+        for honest in [true, false] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let other = async {
+                let mut stream = listener.accept().await.unwrap().0;
+                let mut header = [0u8; 9];
+                stream.read_exact(&mut header).await.unwrap();
+                assert_eq!((&header[..8], header[8]), (&MAGIC[..], MODE_INTRODUCE));
+                let (noise, _) = transport::run_handshake(&mut stream, transport::introduce_state(false, &there).unwrap(), false).await.unwrap();
+                let noise = Arc::new(tokio::sync::Mutex::new(noise));
+                let device_id = if honest { device_id_of(&there_public) } else { "somebody-else".into() };
+                let node = NodeInfo { device_id, name: "Other PC".into(), protocol_version: PROTOCOL_VERSION, listen_port: DEFAULT_PORT };
+                write_wire(&mut stream, &noise, &WireMessage::Hello { node }).await.unwrap();
+                read_wire(&mut stream, &noise).await
+            };
+            let (found, heard) = tokio::join!(who_answers(&here, address), other);
+            assert!(heard.is_err(), "it must not be asked anything yet");
+            match found {
+                Ok((node, key)) => assert!(honest && node.name == "Other PC" && key == there_public),
+                Err(error) => assert!(!honest && error.contains("does not match"), "{error}"),
+            }
+        }
+    }
+
+    fn peer(device_id: &str, address: &str, auto_connect: bool) -> PeerRecord {
+        PeerRecord { device_id: device_id.into(), name: "PC".into(), public_key: format!("key-{device_id}"),
+            address: address.into(), paired_at: 0, auto_connect }
+    }
+
+    #[test]
+    fn a_disconnected_computer_has_to_ask_again() {
+        let peers = [peer("a", "192.168.1.2:43721", true), peer("b", "192.168.1.3:43721", false)];
+        assert!(trusted(&peers, "a", "key-a"));
+        assert!(!trusted(&peers, "b", "key-b"));
+        assert!(!trusted(&peers, "a", "key-b"));
+        assert!(!trusted(&peers, "c", "key-c"));
+    }
+
+    #[test]
+    fn another_computer_at_a_known_address_is_noticed() {
+        let peers = [peer("a", "192.168.1.2:43721", true)];
+        assert_eq!(known_as(&peers, "a", "192.168.1.9"), "paired");
+        assert_eq!(known_as(&peers, "b", "192.168.1.2"), "changed");
+        assert_eq!(known_as(&peers, "b", "192.168.1.20"), "new");
+    }
+
+    #[test]
+    fn connection_requests_cannot_pile_up() {
+        let request = |id: usize, ip: &str| PairRequestInfo { request_id: id.to_string(), device_id: format!("device-{id}"),
+            name: "PC".into(), address: ip.into(), fingerprint: String::new(), received_at: 0 };
+        let waiting: Vec<_> = (0..MAX_APPROVALS).map(|n| request(n, &format!("192.168.1.{n}"))).collect();
+        assert!(may_ask(waiting[1..].iter(), &request(90, "192.168.1.90")));
+        assert!(!may_ask(waiting.iter(), &request(90, "192.168.1.90")));
+        assert!(!may_ask(waiting[..1].iter(), &request(90, "192.168.1.0")));
+        assert!(!may_ask(waiting[..1].iter(), &request(0, "192.168.1.90")));
     }
 
     #[test]

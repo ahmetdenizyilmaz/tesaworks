@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { initPanelBus, snapshot } from './panelBus';
+import { initPanelBus, panelsRestored, snapshot } from './panelBus';
 import { useInstanceStore } from '../store/instanceStore';
 import { useLayoutStore } from '../store/layoutStore';
 import { useGroupStore } from '../store/groupStore';
@@ -21,6 +21,7 @@ beforeEach(() => {
   useGroupStore.getState().restoreGroups(new Map());
   useGroupStore.setState({ groups: new Map() });
   cleanup = initPanelBus();
+  panelsRestored();
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const add = (name: string, view: 'terminal' | 'chat' = 'terminal', provider: 'claude' | 'codex' | 'opencode' | 'antigravity' = 'claude') => {
@@ -78,6 +79,17 @@ it('publishes within 250ms even while chat tokens arrive continuously', async ()
     useChatStore.setState({ sessions: new Map() });
     await vi.advanceTimersByTimeAsync(50);
   }
+  expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: snapshot() });
+});
+
+it('says nothing before the saved panels are back: an empty list means closed panels', async () => {
+  cleanup();
+  cleanup = initPanelBus();
+  add('Half restored');
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(invoke).not.toHaveBeenCalled();
+  panelsRestored();
+  await vi.advanceTimersByTimeAsync(300);
   expect(invoke).toHaveBeenCalledWith('panel_registry_sync', { panels: snapshot() });
 });
 

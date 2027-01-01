@@ -57,9 +57,20 @@ export interface LanStatus {
   pendingRequests: LanPairRequest[];
 }
 
+/** The computer that answered at an address. */
+export interface LanIdentity {
+  deviceId: string;
+  name: string;
+  address: string;
+  fingerprint: string;
+  known: 'new' | 'paired' | 'changed';
+}
+
 interface LanStoreState {
   status: LanStatus | null;
   error: string | null;
+  /** Waits for the person here to agree that this is the right computer. */
+  found: LanIdentity | null;
   /** Address of an outgoing connection request still waiting for approval. */
   outgoing: string | null;
   /** Viewer-only preferences. Never sent to the owning computer. */
@@ -68,10 +79,12 @@ interface LanStoreState {
   setStatus: (status: LanStatus) => void;
   setError: (error: string | null) => void;
   /**
-   * Ask the computer at `address` to connect. Resolves to the paired device
-   * id once its user approves, or null (with `error` set) otherwise.
+   * Ask the computer at `address` to connect, after showing who answered
+   * there (`found`). Resolves to the paired device id once its user approves,
+   * or null, with `error` set unless it was cancelled here.
    */
   requestPair: (address: string) => Promise<string | null>;
+  answerFound: (agreed: boolean) => void;
   respondPairRequest: (requestId: string, accept: boolean) => Promise<void>;
 }
 
@@ -84,12 +97,15 @@ export function splitRemotePanelId(id: string): { deviceId: string; panelId: str
   return { deviceId: id.slice(4, second), panelId: id.slice(second + 1) };
 }
 
+let decideFound: (agreed: boolean) => void = () => {};
+
 export const useLanStore = create<LanStoreState>()(
   persist(
     (set, get) => ({
       status: null,
       error: null,
       outgoing: null,
+      found: null,
       hiddenPanelIds: [],
       hiddenPeerIds: [],
       setStatus: (incoming) => {
@@ -117,12 +133,18 @@ export const useLanStore = create<LanStoreState>()(
         if (!trimmed || get().outgoing) return null;
         set({ outgoing: trimmed, error: null });
         try {
-          const status = await invoke<LanStatus>('lan_request_pair', { address: trimmed });
+          const found = await invoke<LanIdentity>('lan_identify', { address: trimmed });
+          if (found.known !== 'paired') {
+            set({ found });
+            const agreed = await new Promise<boolean>((resolve) => { decideFound = resolve; });
+            set({ found: null });
+            if (!agreed) return null;
+          }
+          const status = await invoke<LanStatus>('lan_request_pair', { address: trimmed, deviceId: found.deviceId });
           get().setStatus(status);
           // Build the subgroup now so the caller can reveal it immediately.
           flushWorkspaceSync();
-          const ip = trimmed.split(':')[0];
-          const peer = get().status?.peers.find((p) => p.address.split(':')[0] === ip && p.connected);
+          const peer = get().status?.peers.find((p) => p.deviceId === found.deviceId && p.connected);
           if (!peer) {
             set({ error: 'The computer is not connected. Check that TesaWorks is open there, then try again.' });
             return null;
@@ -135,6 +157,7 @@ export const useLanStore = create<LanStoreState>()(
           set({ outgoing: null });
         }
       },
+      answerFound: (agreed) => decideFound(agreed),
       respondPairRequest: async (requestId, accept) => {
         set({ error: null });
         try {

@@ -105,10 +105,10 @@ try {
   await page.getByRole('button', { name: 'View changes on GitHub main' }).click();
   await page.evaluate(async () => {
     const { useInstanceStore } = await import('/src/store/instanceStore.ts');
-    const { setPanelDraftProtection } = await import('/src/hooks/usePanelDraft.ts');
+    const { setPanelDraft } = await import('/src/hooks/usePanelDraft.ts');
     window.draftPanel = 'restart-draft';
     useInstanceStore.setState({ instances: new Map([['restart-draft', { id: 'restart-draft', name: 'Notes', status: 'idle', config: { cwd: 'C:/fixture', panelView: 'chat' } }]]) });
-    window.draft = pending => setPanelDraftProtection(window.draftPanel, pending);
+    window.draft = pending => setPanelDraft(window.draftPanel, 'text', pending ? 'unsent' : '');
     window.draft(true);
   });
   await about.getByRole('button', { name: 'Update & Restart' }).click();

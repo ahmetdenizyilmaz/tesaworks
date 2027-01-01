@@ -2,6 +2,13 @@
 
 What changed in TesaWorks, newest first. The app shows this after an update and in **Help → About TesaWorks**.
 
+## 0.9.1 - 2027-01-01
+
+- **Computer control is on by default.** Agents can ask to see the screen, click and type without a visit to the settings first. You still approve every request. If you switched it off yourself, it stays off: **Settings → Computer**.
+- **It says what open panels need.** When you switch computer control on, the settings tell you that panels which are already open need a restart, and how to do it.
+- **One request, one window.** A request to use your computer appeared twice while TesaWorks was in front. The small window now opens only when you are in another app, closes when you come back, and uses your colour theme.
+- **File paths that continue on the next row open again.** After a panel was resized, both halves of such a path could stop working in Codex terminals. Paths broken after a hyphen, or spread over three or more rows, work too.
+
 ## 0.9.0 - 2027-01-01
 
 - **Folders on the other computer.** A paired computer now shows your panels in your folders, with their names, colours and order, and follows when you move or rename something. Both computers need this version; otherwise you see one flat list as before.

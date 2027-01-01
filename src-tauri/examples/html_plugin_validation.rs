@@ -55,7 +55,7 @@ fn main() {
     context.config_mut().identifier="com.tessera.html-plugin-validation".into();
     let window=&mut context.config_mut().app.windows[0];
     window.url=tauri::WebviewUrl::External("http://localhost:1420/tools/html-plugin-fixture.html".parse().unwrap());
-    window.title="TesaWorks HTML app validation (synthetic)".into();window.width=1100.;window.height=800.;window.visible=false;window.maximized=false;window.create=false;
+    window.title="TesaWorks HTML app validation (synthetic)".into();window.width=1100.;window.height=800.;window.visible=false;window.focus=false;window.maximized=false;window.create=false;
     let handler=tesaworks_lib::main_view_commands(tauri::generate_handler![
         validation_exit,validation_secret,validation_eval,validation_info,validation_tool,validation_roster,media_fixture::validation_media,
         html_plugins::bundled::html_plugin_migrate_notes,

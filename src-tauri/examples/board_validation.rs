@@ -33,6 +33,7 @@ fn main() {
     window.url = tauri::WebviewUrl::App("tools/board-fixture.html".into());
     window.create = true;
     window.visible = false;
+    window.focus = false;
     window.maximized = false;
     window.width = 880.;
     window.height = 600.;

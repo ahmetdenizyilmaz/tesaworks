@@ -25,14 +25,37 @@ export function localTerminalLinkHandler(cwd: () => string | undefined) {
   };
 }
 
+const PATH_END = /[^\s"'`<>|()[\]{}]+$/u;
+const PATH_HEAD = /^(?:[\p{L}\p{N}_.~$%@+#\\/]|-[\p{L}\p{N}])/u;
+/** Where agent TUIs break a long name: after a separator or a hyphen. */
+const PATH_BREAK = /[\\/]$|[\p{L}\p{N}_]-$/u;
+
+/** Whether `row` really continues the row above. Codex writes rows by moving the
+ * cursor, and after a resize they keep the wrapped mark of whatever was there
+ * before. A row that xterm wrapped has no gap: the text runs to the last column
+ * and on from the first one, with at most a space of its own in between. */
+function isContinuation(terminal: Terminal, row: number) {
+  const buffer = terminal.buffer.active, line = buffer.getLine(row), above = buffer.getLine(row - 1);
+  if (!line?.isWrapped || !above) return false;
+  const blank = (at: typeof line, col: number) => !(at.getCell(col)?.getChars() ?? '').trim();
+  let gap = 0, last = Math.min(above.length, terminal.cols) - 1;
+  // The second cell of a wide character is empty as well.
+  while (last >= 0 && blank(above, last) && above.getCell(last)?.getWidth() !== 0) { last--; gap++; }
+  for (let col = 0; gap < 2 && col < 2 && blank(line, col); col++) gap++;
+  if (gap > 1) return false;
+  if (!gap || line.getCell(0)?.getWidth() === 2) return true;
+  const end = PATH_END.exec(above.translateToString(true))?.[0] ?? '';
+  return !(/[\\/]/.test(end) && PATH_BREAK.test(end));
+}
+
 /** Map UTF-16 text offsets to actual cells (wide/combining characters and
  * soft-wrapped paths cannot be mapped using string length / terminal.cols). */
 function logicalLine(terminal: Terminal, y: number) {
   const buffer = terminal.buffer.active;
   let first = y - 1, last = y - 1;
   if (!buffer.getLine(first)) return null;
-  while (first > 0 && buffer.getLine(first)?.isWrapped && (y - first) * terminal.cols < 4096) first--;
-  while (buffer.getLine(last + 1)?.isWrapped && (last - first + 1) * terminal.cols < 4096) last++;
+  while (first > 0 && isContinuation(terminal, first) && (y - first) * terminal.cols < 4096) first--;
+  while (isContinuation(terminal, last + 1) && (last - first + 1) * terminal.cols < 4096) last++;
   let text = '';
   const starts: IBufferCellPosition[] = [], ends: IBufferCellPosition[] = [];
   const cell = buffer.getNullCell();
@@ -58,16 +81,13 @@ function logicalLine(terminal: Terminal, y: number) {
 
 type LogicalLine = NonNullable<ReturnType<typeof logicalLine>>;
 
-const PATH_TAIL = /[^\s"'`<>|()[\]{}]*[\\/][^\s"'`<>|()[\]{}]*$/u;
-const PATH_HEAD = /^[\p{L}\p{N}_.~$%@+#\\/]/u;
-
-/** Agent TUIs (Codex, Claude Code) insert real line breaks: after a path
- * separator, or mid-name at the right margin. xterm doesn't mark those rows as
- * wrapped, so the file name lands on the next line without the folder. */
+/** Agent TUIs (Codex, Claude Code) insert real line breaks: after a separator
+ * or a hyphen, or mid-name at the right margin. xterm doesn't mark those rows
+ * as wrapped, so the file name lands on the next line without the folder. */
 function continuesPath(line: LogicalLine, next: LogicalLine) {
-  const end = line.text.trimEnd(), tail = PATH_TAIL.exec(end)?.[0];
-  if (!tail || !PATH_HEAD.test(next.text.trimStart())) return false;
-  return /[\\/]$/.test(tail) || line.ends[end.length - 1].x >= line.cols - 2;
+  const text = line.text.trimEnd(), end = PATH_END.exec(text)?.[0];
+  if (!end || !PATH_HEAD.test(next.text.trimStart())) return false;
+  return PATH_BREAK.test(end) || line.ends[text.length - 1].x >= line.cols - 2;
 }
 
 /** The logical line at `y`, joined with neighbours a path may continue into.
@@ -132,15 +152,23 @@ export function installTerminalPathLinks(terminal: Terminal, getCwd: () => strin
         const { start, end } = part(ref);
         return start < end && line.starts[start]?.y <= y && line.ends[end - 1]?.y >= y;
       };
-      const joined = findPathReferences(line.text).filter(ref =>
-        line.segments.some(s => s.start > 0 && ref.start < s.start && ref.end > s.start) && onRow(ref));
-      const own = findPathReferences(line.text.slice(segment.start, segment.end))
-        .map(ref => ({ ...ref, start: ref.start + segment.start, end: ref.end + segment.start })).filter(onRow);
+      const between = (start: number, end: number) => findPathReferences(line.text.slice(start, end))
+        .map(ref => ({ ...ref, start: ref.start + start, end: ref.end + start })).filter(onRow);
+      // The lines may hold several paths, so try each run of them around this
+      // row, and only a path that reaches from the first to the last of the run.
+      const at = line.segments.indexOf(segment), joined: PathReference[] = [];
+      line.segments.slice(0, at + 1).forEach((first, i) => line.segments.slice(Math.max(at, i + 1)).forEach(last =>
+        joined.push(...between(first.start, last.end).filter(ref => ref.start < first.end && ref.end > last.start))));
+      joined.sort((a, b) => (b.end - b.start) - (a.end - a.start));
+      const own = between(segment.start, segment.end);
       void Promise.all([...joined, ...own].slice(0, 32).map(async ref => ({ ref, target: await resolve(ref.path, cwd) })))
         .then(found => {
           // A joined path is used only when it exists. Otherwise the break was
           // not inside a path, and each line keeps its own references.
-          const whole = found.filter(({ ref, target }) => target && joined.includes(ref)).map(({ ref }) => ref);
+          const whole: PathReference[] = [];
+          for (const { ref, target } of found) {
+            if (target && joined.includes(ref) && !whole.some(w => w.start < ref.end && ref.start < w.end)) whole.push(ref);
+          }
           return found.filter(({ ref, target }) => target && (whole.includes(ref) ||
             !whole.some(w => w.start < ref.end && ref.start < w.end))).map(({ ref, target }) => {
             const title = pathHint(target!);

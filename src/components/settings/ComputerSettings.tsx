@@ -5,11 +5,17 @@ import { useComputerControl } from '../../store/computerControlStore';
 
 export function ComputerSettings() {
   const status = useComputerControl(s => s.status);
+  const turnedOn = useComputerControl(s => s.turnedOn);
   const [error, setError] = useState('');
   if (!status) return <div className="form-hint">Loading…</div>;
+  // A development build without the controller has nothing to switch on.
+  const on = status.enabled && (status.found || status.builtIn);
   const save = async (enabled: boolean, folder: string) => {
     setError('');
-    try { await invoke('computer_control_configure', { enabled, folder }); } catch (e) { setError(String(e)); }
+    try {
+      await invoke('computer_control_configure', { enabled, folder });
+      if (enabled !== on) useComputerControl.setState({ turnedOn: enabled });
+    } catch (e) { setError(String(e)); }
   };
   const choose = async () => {
     const folder = await open({ directory: true, title: 'Choose the desktop controller folder' });
@@ -19,13 +25,20 @@ export function ComputerSettings() {
     <div>
       <div className="form-group">
         <label className="form-checkbox-label">
-          <input type="checkbox" checked={status.enabled} onChange={e => void save(e.target.checked, status.folder)} />
+          <input type="checkbox" checked={on} onChange={e => void save(e.target.checked, status.folder)} />
           Let agents ask to use this computer
         </label>
+        {on && turnedOn && (
+          <div role="status" style={{ margin: '10px 0', padding: '10px 12px', borderLeft: '3px solid var(--accent)', borderRadius: 4, background: 'var(--bg-elevated)', fontSize: 13, lineHeight: 1.5 }}>
+            <strong>It is on. Panels that are already open need a restart to use it.</strong><br />
+            Click <strong>Restart</strong> at the top of the panel. In a Claude chat, choose <strong>☰ → Hibernate panel</strong>,
+            then <strong>Wake panel</strong>. The conversation continues. New panels can use it right away, and TesaWorks itself can stay open.
+          </div>
+        )}
         <div className="form-hint">
           Claude, Codex, OpenCode and Antigravity panels can then ask to see the screen, click and type. You approve every request,
           and only one panel has control at a time. If it needs something from you, such as a code from your phone, a small window asks for it.
-          The controller runs only while it is in use. Restart open panels to give them the new tools.
+          The controller runs only while it is in use.
         </div>
       </div>
       <div className="form-group">

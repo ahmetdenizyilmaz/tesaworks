@@ -109,6 +109,33 @@ try {
   }
   console.log('PASS Windows relative folder in full report and contraction-containing terminal line');
 
+  // Codex moves the cursor to the next row in the middle of a path. After a
+  // resize that row still has the "wrapped" mark of the text it replaces.
+  for (const [end, name] of [['/', 'Picture-03-Group.png'], ['/Picture-03-', 'Group.png']]) for (const empty of [0, 1, 4]) {
+    const { first, path } = await page.evaluate(async ({ end, name, empty }) => {
+      const term = window.terminals.get('codex-ui'), start = '  Preview (output/';
+      const first = start + 'p'.repeat(term.cols - start.length - end.length - empty) + end;
+      await new Promise(done => term.write(`\x1b[2J\x1b[H${'x'.repeat(term.cols * 2)}\x1b[1;1H${first.padEnd(term.cols)}\x1b[2;1H${`  ${name})`.padEnd(term.cols)}`, done));
+      if (!term.buffer.active.getLine(term.buffer.active.baseY + 1).isWrapped) throw new Error('The second row lost its mark');
+      const path = first.slice(first.indexOf('output/')) + name;
+      window.pathFixtures[`C:\\scratch|${path}`] = { path: `C:\\resolved\\${name}`, isDir: false, base: 'cwd' };
+      return { first, path };
+    }, { end, name, empty });
+    for (const [row, col] of [[0, first.length - 3], [1, 4]]) {
+      const size = await page.evaluate(() => { const { cols, rows } = window.terminals.get('codex-ui'); return { cols, rows }; });
+      const screen = await page.locator('[data-panel-id="codex-ui"] .xterm-screen').boundingBox();
+      const x = screen.x + (col + .5) * screen.width / size.cols, y = screen.y + (row + .5) * screen.height / size.rows;
+      await page.mouse.move(0, 0);
+      await page.mouse.move(x, y);
+      await expect(page.locator('[data-panel-id="codex-ui"] .xterm')).toHaveAttribute('title', `Show file in folder: C:\\resolved\\${name}`);
+      const count = (await pathOpens()).length;
+      await page.mouse.click(x, y);
+      await expect.poll(async () => (await pathOpens()).length).toBe(count + 1);
+      expect((await pathOpens()).at(-1).args).toEqual({ path, cwd: 'C:\\scratch' });
+    }
+  }
+  console.log('PASS both halves of a path open the whole path, also on rows with an outdated wrapped mark');
+
   const escapedReport = String.raw`C:/Users/DENIZYILMAZ/Desktop/Projects/mate\_health\_report/docs/JEV\_DECISION\_TREE.md`;
   const cleanReport = escapedReport.replace(/\\_/g, '_');
   const nativeReport = cleanReport.replaceAll('/', '\\');

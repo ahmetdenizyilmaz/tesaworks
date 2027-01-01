@@ -59,6 +59,7 @@ fn main() {
     win.url = tauri::WebviewUrl::App("tools/fastsh-fixture.html".into());
     win.create = true;
     win.visible = false;
+    win.focus = false;
     win.maximized = false;
     win.width = 1024.;
     win.height = 920.;

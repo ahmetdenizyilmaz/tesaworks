@@ -28,7 +28,9 @@ fn main() {
     let win = &mut ctx.config_mut().app.windows[0];
     win.url = tauri::WebviewUrl::App("tools/wrapped-fixture.html".into());
     win.create = true;
-    win.visible = false;
+    // Full screen needs a real window in front; only where nobody sees it.
+    win.visible = std::env::var_os("TESSERA_TEST_DESKTOP").is_some();
+    win.focus = win.visible;
     win.maximized = false;
     win.width = 1100.;
     win.height = 900.;

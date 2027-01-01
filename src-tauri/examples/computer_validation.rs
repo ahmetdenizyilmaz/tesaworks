@@ -20,6 +20,11 @@ fn fixture_peer(app: AppHandle, id: String) -> Result<serde_json::Value, String>
     Ok(serde_json::json!({"url":format!("http://127.0.0.1:{}/mcp/{id}",bus.port.unwrap()),"token":bus.token_for(&id)}))
 }
 #[tauri::command]
+fn fixture_front(app: AppHandle, front: bool) {
+    *tesaworks_lib::computer::popup::FRONT.lock().unwrap() = Some(front);
+    desk::focus_changed(&app);
+}
+#[tauri::command]
 fn fixture_exit(app: AppHandle) {
     app.state::<desk::Desk>().shutdown();
     app.exit(0);
@@ -28,6 +33,7 @@ fn fixture_exit(app: AppHandle) {
 fn main() {
     let folder = PathBuf::from(std::env::args_os().nth(1).expect("fixture folder"));
     tesaworks_lib::computer::popup::VISIBLE.store(std::env::var_os("SHOW_POPUP").is_some(), std::sync::atomic::Ordering::Relaxed);
+    *tesaworks_lib::computer::popup::FRONT.lock().unwrap() = Some(false);
     let conn = rusqlite::Connection::open(folder.join("board.db")).unwrap();
     board::create_tables(&conn).unwrap();
     let mut ctx = tauri::generate_context!();
@@ -36,6 +42,7 @@ fn main() {
     window.url = tauri::WebviewUrl::App("tools/computer-fixture.html".into());
     window.create = true;
     window.visible = false;
+    window.focus = false;
     window.maximized = false;
     window.width = 900.;
     window.height = 640.;
@@ -49,6 +56,7 @@ fn main() {
             desk::computer_question_answer,
             desk::computer_control_configure,
             fixture_peer,
+            fixture_front,
             fixture_exit
         ]))
         .setup(move |app| {

@@ -15,7 +15,11 @@ export interface ComputerControlStatus {
   request: (Panel & { id: number }) | null;
 }
 
-export const useComputerControl = create<{ status: ComputerControlStatus | null }>(() => ({ status: null }));
+export const useComputerControl = create<{
+  status: ComputerControlStatus | null;
+  /** Switched on since TesaWorks started, so older panels do not have the tools. */
+  turnedOn: boolean;
+}>(() => ({ status: null, turnedOn: false }));
 
 /** Follow the native state for as long as the app shell is mounted. */
 export function watchComputerControl() {

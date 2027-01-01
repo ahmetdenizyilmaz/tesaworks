@@ -1,4 +1,5 @@
-// Run Vite on localhost:1420 and build the wrapped_validation example first.
+// Run Vite on localhost:1420 and build the wrapped_validation example first. Then:
+//   node tools/on-test-desktop.mjs test-wrapped.mjs
 // Native WebView2, the actual Python collector and disk exports; only the save picker is substituted.
 import { chromium, expect } from '@playwright/test';
 import { spawn, execFileSync } from 'node:child_process';

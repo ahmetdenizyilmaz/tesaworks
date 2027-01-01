@@ -23,6 +23,8 @@ struct Shown {
 static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 /// Automatic tests keep the window off the screen of whoever is working there.
 pub static VISIBLE: AtomicBool = AtomicBool::new(true);
+/// Their hidden main window is never in front, so they say whether it is.
+pub static FRONT: Mutex<Option<bool>> = Mutex::new(None);
 
 fn shown() -> MutexGuard<'static, Option<Shown>> {
     let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -75,8 +77,15 @@ fn destroy(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label) { let _ = window.destroy(); }
 }
 
+/// Not `is_focused`: that is false while the keyboard is in the page itself,
+/// which is a window of its own inside ours.
 fn in_front(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false))
+    if let Some(front) = *FRONT.lock().unwrap_or_else(|e| e.into_inner()) { return front; }
+    let Some(main) = app.get_webview_window("main") else { return false };
+    #[cfg(windows)]
+    return main.hwnd().is_ok_and(|window| window == unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
+    #[cfg(not(windows))]
+    main.is_focused().unwrap_or(false)
 }
 
 fn height(data: &Value) -> f64 {

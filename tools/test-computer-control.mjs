@@ -83,7 +83,15 @@ try {
   await page.getByRole('checkbox').click();
   await expect(page.getByRole('checkbox')).toBeChecked();
   await expect.poll(() => toolNames('claude')).toHaveLength(14);
-  console.log('PASS the tools appear only after the setting is switched on');
+  const restartNotice = page.getByRole('status').filter({ hasText: 'already open need a restart' });
+  await expect(restartNotice).toContainText('choose ☰ → Hibernate panel, then Wake panel. The conversation');
+  await page.screenshot({ path: join(shots, 'settings-on.png') });
+  await page.getByRole('checkbox').click();
+  await expect(restartNotice).toHaveCount(0);
+  await expect.poll(() => toolNames('claude')).toEqual([]);
+  await page.getByRole('checkbox').click();
+  await expect.poll(() => toolNames('claude')).toHaveLength(14);
+  console.log('PASS the tools appear only after the setting is switched on, and it says what open panels need');
 
   let asked = call('claude', 'computer_start', { purpose: 'Fill the test form' });
   await expect(dialog).toContainText('Let Project claude use your computer?');
@@ -93,11 +101,28 @@ try {
   // TesaWorks is not in front here, so the request is also shown above the other apps.
   await (await popup('Let Project claude use your computer?')).screenshot({ path: join(shots, 'popup-request.png') });
   expect((await call('codex', 'computer_start', { purpose: 'me too' })).text).toContain('already waiting');
+  // Coming back to TesaWorks leaves only the request in the window itself.
+  const front = value => page.evaluate(front => window.fixture.invoke('fixture_front', { front }), value);
+  await front(true);
+  await noPopup();
+  await expect(dialog).toBeVisible();
+  await front(false);
+  await popup('Let Project claude use your computer?');
+  await front(true);
+  await noPopup();
   await page.keyboard.press('Escape');
   expect(await asked).toMatchObject({ error: true, text: expect.stringContaining('did not allow') });
   expect(events()).toEqual([]);
   await noPopup();
-  console.log('PASS declining starts nothing');
+  // A request while TesaWorks is in front never opens the small window.
+  asked = call('claude', 'computer_start', { purpose: 'Asked in front' });
+  await expect(dialog).toContainText('Asked in front');
+  await page.waitForTimeout(1500);
+  expect(popups()).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  expect(await asked).toMatchObject({ error: true });
+  await front(false);
+  console.log('PASS declining starts nothing, and a request is shown in one place only');
 
   asked = call('claude', 'computer_start', { purpose: 'Fill the test form' });
   await (await popup('Fill the test form')).getByRole('button', { name: 'Allow', exact: true }).click();

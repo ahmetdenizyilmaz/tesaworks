@@ -8,7 +8,7 @@ fn main() {
     let window=&mut context.config_mut().app.windows[0];
     window.url=tauri::WebviewUrl::External("http://127.0.0.1:1420/tools/web-app-native.html".parse().unwrap());
     window.title="TesaWorks web app validation (synthetic)".into();
-    window.width=900.0;window.height=650.0;window.visible=false;window.maximized=false;window.create=true;
+    window.width=900.0;window.height=650.0;window.visible=false;window.focus=false;window.maximized=false;window.create=true;
     tauri::Builder::default().plugin(tauri_plugin_shell::init()).manage(browser::BrowserPanels::default())
         .manage(html_plugins::HtmlPlugins::default()).manage(panelbus::PanelBus::new(None, String::new()))
         .invoke_handler(tauri::generate_handler![validation_exit,browser::browser_panel_create,browser::browser_panel_bounds,browser::browser_panel_action,browser::browser_panel_status,browser::browser_panel_close])

@@ -6,7 +6,7 @@ fn main() {
     let window = &mut context.config_mut().app.windows[0];
     window.url = tauri::WebviewUrl::External("http://localhost:1420/tools/window-fixture.html?native".parse().unwrap());
     window.title = "TesaWorks window validation".into();
-    window.width = 950.0; window.height = 700.0; window.visible = true; window.create = false;
+    window.width = 950.0; window.height = 700.0; window.visible = true; window.focus = false; window.create = false;
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .manage(browser::BrowserPanels::default())

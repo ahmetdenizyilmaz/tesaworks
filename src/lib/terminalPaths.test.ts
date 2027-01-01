@@ -6,10 +6,11 @@ import { installTerminalPathLinks, localTerminalLinkHandler, terminalSelectionFo
 vi.mock('./openPath', () => ({ openPath: vi.fn(), resolvePath: vi.fn(), pathHint: vi.fn(() => 'Open') }));
 vi.mock('./terminalLinks', () => ({ activateTerminalLink: vi.fn() }));
 
-/** Rows separated by real line breaks, as an agent TUI writes them. */
-function fixture(text: string | string[], cols = Math.max(80, ...[text].flat().map(row => row.length + 1))) {
+/** Rows separated by real line breaks, as an agent TUI writes them. `wrapped`
+ * lists the rows that xterm marks as continuing the row above. */
+function fixture(text: string | string[], cols = Math.max(80, ...[text].flat().map(row => row.length + 1)), wrapped: number[] = []) {
   let provider: ILinkProvider;
-  const lines = [text].flat().map(row => ({ isWrapped: false, length: cols, getCell: (x: number) => ({ getWidth: () => 1, getChars: () => row[x] ?? '' }) }));
+  const lines = [text].flat().map((row, y) => ({ isWrapped: wrapped.includes(y + 1), length: cols, translateToString: () => row.trimEnd(), getCell: (x: number) => ({ getWidth: () => 1, getChars: () => row[x] ?? '' }) }));
   const terminal = { cols, buffer: { active: { getLine: (y: number) => lines[y], getNullCell: () => ({}) } },
     onWriteParsed: () => ({ dispose() {} }), onScroll: () => ({ dispose() {} }),
     registerLinkProvider: (p: ILinkProvider) => { provider = p; return { dispose: vi.fn() }; },
@@ -102,6 +103,47 @@ describe('terminal filesystem links', () => {
     expect((await f.links(1))?.map(link => link.text)).toEqual([full]);
     expect((await f.links(2))?.map(link => link.text)).toEqual([full]);
     links.dispose();
+  });
+
+  const folder = 'output/Photos/Examples/', picture = `${folder}Picture-03-Group-with-tabs.png`;
+  const existing = (...paths: string[]) => vi.mocked(resolvePath).mockReset().mockImplementation(async path =>
+    paths.includes(path) ? { path: `C:/project/${path}`, isDir: path.endsWith('/'), base: 'cwd' } : null);
+  const texts = async (f: ReturnType<typeof fixture>, rows: number) => {
+    const links = installTerminalPathLinks(f.terminal, () => 'C:/project');
+    const found = [];
+    for (let y = 1; y <= rows; y++) found.push((await f.links(y))?.map(link => link.text));
+    links.dispose();
+    return found;
+  };
+
+  // Codex leaves old "wrapped" marks on its rows once the panel was resized.
+  it.each([0, 1, 2, 7])('joins rows with an outdated wrapped mark and %i empty cells before it', async gap => {
+    existing(picture, folder);
+    const first = `  Photo example (${folder}`;
+    expect(await texts(fixture([first, '  Picture-03-Group-with-tabs.png)'], first.length + gap, [2]), 2)).toEqual([[picture], [picture]]);
+    expect(await texts(fixture([`Preview ${folder}`, 'Picture-03-Group-with-tabs.png'], 8 + folder.length + gap, [2]), 2)).toEqual([[picture], [picture]]);
+  });
+
+  it('still joins rows that the terminal wrapped, also at a space in quotes', async () => {
+    existing(picture, 'C:/My Files/a b.png');
+    expect(await texts(fixture([`See ${picture.slice(0, 30)}`, picture.slice(30)], 34, [2]), 2)).toEqual([[picture], [picture]]);
+    for (const rows of [['Please open "C:/My', ' Files/a b.png"'], ['Please open "C:/My ', 'Files/a b.png"']]) {
+      expect(await texts(fixture(rows, rows[0].length, [2]), 2)).toEqual([['C:/My Files/a b.png'], ['C:/My Files/a b.png']]);
+    }
+  });
+
+  it('joins a path broken after a hyphen, and one that needs more than two rows', async () => {
+    existing(picture, folder);
+    expect(await texts(fixture([`  Photo example (${folder}Picture-03-`, '  Group-with-tabs.png) is new'], 60), 2)).toEqual([[picture], [picture]]);
+    expect(await texts(fixture(['  See output/Photos/', '  Examples/Picture-', '  03-Group-with-', '  tabs.png now'], 24), 4))
+      .toEqual([[picture], [picture], [picture], [picture]]);
+  });
+
+  it('keeps a joined path when the rows around it also look broken', async () => {
+    const long = `${folder}Picture-03-Group-with-tabs-and-more-names.png`;
+    existing(long, 'src/app.ts');
+    const rows = [`  ${folder}Picture-03-`, '  Group-with-tabs-and-more-names.png', '  src/app.ts'];
+    expect(await texts(fixture(rows, 36), 3)).toEqual([[long], [long], ['src/app.ts']]);
   });
 
   it('keeps each line\'s own links when the joined text is not an existing path', async () => {

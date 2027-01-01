@@ -2,6 +2,7 @@
 import { createRoot } from 'react-dom/client';
 import { AskWindow, type Asked } from './components/computer/AskWindow';
 import './styles/global.css';
+import './styles/themes.css';
 
 try {
   const saved = JSON.parse(localStorage.getItem('tessera-settings') ?? '{}');

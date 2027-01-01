@@ -440,6 +440,8 @@ pub fn run() {
             } else if matches!(&event, tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main") {
                 // Also after a display crash: the next wait for the answer opens it again.
                 computer::popup::close(app);
+            } else if matches!(&event, tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Focused(_), .. } if label == "main") {
+                computer::desk::focus_changed(app);
             } else if matches!(event, tauri::RunEvent::Exit) {
                 if shutdown.load(Ordering::Acquire) != 2 { stop_panel_processes(app); }
                 app_update::reopen_if_asked(app);

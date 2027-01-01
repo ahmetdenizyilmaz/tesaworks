@@ -47,14 +47,27 @@ Steps wait for their own target to appear, so add no waits between them.\n\
 For a code or password give window and field: it is typed in for you and not shown to you. Never ask for one in the chat.\n\
 10. Close a popup inside a web page with the escape key, not with a control called Close. When the action you are about to send completes the job, give it finish=true: it returns the computer to the user as soon as the action has worked, and its reply still shows the result. Otherwise call computer_stop when done.";
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
     enabled: bool,
     folder: String,
 }
 
+/// On until somebody switches it off: every use still needs the person's yes.
+impl Default for Settings {
+    fn default() -> Self { Self { enabled: true, folder: String::new() } }
+}
+
 impl Settings {
+    fn load(file: &std::path::Path) -> Self {
+        match std::fs::read(file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            // A damaged file may have said no.
+            read => read.ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Self { enabled: false, folder: String::new() }),
+        }
+    }
+
     /// The user's own copy of the controller. One that is gone is ignored: the
     /// built-in controller then does the work.
     fn own(&self) -> Option<PathBuf> {
@@ -157,8 +170,7 @@ enum Ask {
 
 impl Desk {
     pub fn load(file: PathBuf) -> Self {
-        let settings: Settings = std::fs::read(&file).ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let settings = Settings::load(&file);
         Self { state: Mutex::new(State { settings, ..Default::default() }), changed: Notify::new(), file }
     }
 
@@ -691,6 +703,18 @@ fn announce(app: &AppHandle) {
     popup::show(app, desk.popup());
 }
 
+/// The person came to the TesaWorks window or left it: a request is shown there
+/// or in the small window, never in both.
+pub fn focus_changed(app: &AppHandle) {
+    if app.try_state::<Desk>().is_none_or(|desk| desk.lock().request.is_none()) { return; }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Windows names the new front window a moment later.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        popup::show(&app, app.state::<Desk>().popup());
+    });
+}
+
 pub async fn call(app: &AppHandle, panel: &str, name: &str, args: Value) -> Result<Vec<Value>, String> {
     let desk = app.state::<Desk>();
     if name == "computer_stop" {
@@ -845,6 +869,16 @@ mod tests {
 
     fn desk() -> Desk {
         Desk { state: Mutex::default(), changed: Notify::new(), file: PathBuf::new() }
+    }
+    #[test]
+    fn it_is_on_until_somebody_switches_it_off() {
+        let file = std::env::temp_dir().join(format!("tesaworks-desk-{}.json", uuid::Uuid::new_v4()));
+        assert!(Settings::load(&file).enabled);
+        for (saved, on) in [(r#"{"enabled":false,"folder":""}"#, false), (r#"{"enabled":true,"folder":""}"#, true), ("damaged", false)] {
+            std::fs::write(&file, saved).unwrap();
+            assert_eq!(Settings::load(&file).enabled, on, "{saved}");
+        }
+        std::fs::remove_file(&file).unwrap();
     }
     fn grant(desk: &Desk, panel: &str) -> u64 {
         let Ask::Waiting(id) = desk.ask(panel, panel, "test").unwrap() else { panic!("already granted") };

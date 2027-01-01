@@ -8,6 +8,7 @@ fn main() {
     window.width = 1500.0;
     window.height = 1000.0;
     window.visible = false;
+    window.focus = false;
     window.maximized = false;
     window.create = true;
     tauri::Builder::default()

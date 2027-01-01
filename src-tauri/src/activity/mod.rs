@@ -41,6 +41,31 @@ fn save(conn: &Connection, record: &Record) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     Ok(())
 }
+/// Transcripts can be huge. After a restart reading goes on where it stopped.
+fn saved_position(conn: &Connection, session: &str) -> claude::Transcript {
+    conn.query_row("SELECT data FROM activity_counters WHERE id=?1", [format!("claude:{session}")], |r| r.get::<_, String>(0))
+        .ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+}
+fn save_position(conn: &Connection, session: &str, reader: &claude::Transcript) -> Result<(), String> {
+    conn.execute("INSERT INTO activity_counters(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+        rusqlite::params![format!("claude:{session}"), serde_json::to_string(reader).map_err(|e| e.to_string())?])
+        .map(|_| ()).map_err(|e| e.to_string())
+}
+/// Turns from before this start whose end was never seen. A turn that still
+/// goes on reports again with its next output.
+fn settle_old_turns(conn: &Connection, before: i64) -> Result<usize, String> {
+    let mut stmt = conn.prepare("SELECT data FROM activity_records WHERE kind='turn' AND started_at<?1 AND json_extract(data,'$.status')='running'").map_err(|e| e.to_string())?;
+    let old = stmt.query_map([before], |r| r.get::<_, String>(0)).and_then(|rows| rows.collect::<Result<Vec<_>, _>>()).map_err(|e| e.to_string())?;
+    let mut settled = 0;
+    for raw in old {
+        let Ok(mut record) = serde_json::from_str::<Record>(&raw) else { continue };
+        if record.updated_at >= before { continue; }
+        record.settle();
+        save(conn, &record)?;
+        settled += 1;
+    }
+    Ok(settled)
+}
 fn get(conn: &Connection, id: &str) -> Result<Option<Record>, String> {
     let raw: Option<String> = conn
         .query_row("SELECT data FROM activity_records WHERE id=?1", [id], |r| {
@@ -94,6 +119,10 @@ impl Recorder {
             let mut transcripts = HashMap::<String, claude::Transcript>::new();
             let mut active = HashMap::<String, String>::new();
             let mut scan_at = Instant::now();
+            let mut scan_failed = false;
+            if let Ok(conn) = app.state::<Database>().conn.lock() {
+                if let Err(error) = settle_old_turns(&conn, now() - 24 * 60 * 60 * 1000) { eprintln!("[activity] {error}"); }
+            }
             loop {
                 let received = rx.recv_timeout(Duration::from_millis(250));
                 if matches!(received, Err(mpsc::RecvTimeoutError::Disconnected)) {
@@ -103,14 +132,18 @@ impl Recorder {
                     let result = scan_claude(&app, &mut transcripts);
                     let mut h = worker_health.lock().unwrap_or_else(|e| e.into_inner());
                     h.last_scan = now();
-                    if let Err(error) = result {
-                        h.error = Some(error);
+                    match result {
+                        Err(error) => { h.error = Some(error); scan_failed = true; }
+                        // One unreadable moment must not end activity tracking.
+                        Ok(_) if scan_failed => { h.error = None; scan_failed = false; }
+                        Ok(_) => {}
                     }
                     scan_at = Instant::now();
                 }
                 if let Ok(command) = received {
                     if let Command::Flush(done) = command {
                         if let Err(error) = scan_claude(&app, &mut transcripts) {
+                            scan_failed = true;
                             worker_health
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
@@ -122,6 +155,7 @@ impl Recorder {
                     // Refresh Claude's current question before attaching an outgoing handoff.
                     if matches!(&command, Command::Handoff(_)) {
                         if let Err(error) = scan_claude(&app, &mut transcripts) {
+                            scan_failed = true;
                             worker_health
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
@@ -462,7 +496,14 @@ fn scan_claude(
         let Some(session) = session.filter(|s| !s.is_empty()) else {
             continue;
         };
-        let reader = transcripts.entry(session.clone()).or_default();
+        let reader = match transcripts.entry(session.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let db = app.state::<Database>();
+                let conn = db.conn.lock().map_err(|e| e.to_string())?;
+                entry.insert(saved_position(&conn, &session))
+            }
+        };
         let path = if reader.path.exists() {
             reader.path.clone()
         } else {
@@ -482,6 +523,7 @@ fn scan_claude(
                 for record in changed {
                     save(&tx, &record)?;
                 }
+                save_position(&tx, &session, reader)?;
                 tx.commit().map_err(|e| e.to_string())
             })();
             if let Err(error) = result {
@@ -719,6 +761,7 @@ pub async fn activity_list(
     limit: Option<usize>,
     refresh_ids: Option<Vec<String>>,
     live_sessions: Option<Vec<LiveSession>>,
+    brief: Option<bool>,
     app: AppHandle,
     db: tauri::State<'_, Database>,
 ) -> Result<Page, String> {
@@ -734,6 +777,7 @@ pub async fn activity_list(
             if !records.iter().any(|r| r.id == record.id) { records.push(record); }
         }
     }
+    if brief.unwrap_or(false) { records = records.into_iter().map(Record::brief).collect(); }
     let health = app
         .state::<Recorder>()
         .health

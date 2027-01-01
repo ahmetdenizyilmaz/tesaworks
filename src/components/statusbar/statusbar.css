@@ -18,6 +18,9 @@
 .memory-panel-hibernate>svg{flex-shrink:0}
 .memory-panel-count{margin-left:auto;padding:0 6px;border-radius:4px;background:var(--bg-surface);font-size:11px;font-variant-numeric:tabular-nums}
 .memory-panel-menu p{margin:10px 0 0;color:var(--text-secondary)}
+.memory-panel-awake{margin-top:10px;color:var(--text-secondary)}
+.memory-panel-awake ul{margin:4px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 12px}
+.memory-panel-awake strong{font-variant-numeric:tabular-nums;color:var(--text-primary)}
 .memory-panel-menu .memory-panel-menu-hint{margin-top:5px;font-size:11px;color:var(--text-muted)}
 .memory-panel-result{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);color:var(--text-secondary)}
 .memory-panel-result.is-error{color:var(--error, #ed8c81)}

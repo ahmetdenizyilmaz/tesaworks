@@ -91,6 +91,7 @@ const ChatView: React.FC<ChatViewProps> = ({ instanceId, isVisible }) => {
           sessionId: claudeSessionId || undefined,
           permissionMode: instance?.config?.permissionMode || undefined,
           allowedTools: instance?.config?.allowedTools,
+          claudeTools: instance?.config?.claudeTools,
           dangerouslySkipPermissions: instance?.config?.dangerouslySkipPermissions ?? false,
           env,
         }),

@@ -105,6 +105,7 @@ export async function switchSession(
         systemPrompt: inst.config.systemPrompt || null,
         sessionId: target.sessionId,
         mcpConfigPath: null,
+        claudeTools: inst.config.claudeTools ?? null,
         permissionMode: inst.config.permissionMode || null,
         allowedTools: inst.config.allowedTools.length > 0 ? inst.config.allowedTools : null,
         dangerouslySkipPermissions: inst.config.dangerouslySkipPermissions,

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { GeneralSettings } from '../settings/GeneralSettings';
 import { PerformanceSettings } from '../settings/PerformanceSettings';
 import { AdvancedSettings } from '../settings/AdvancedSettings';
+import { ClaudeToolsSettings } from '../settings/ClaudeToolsSettings';
 import { HooksSettings } from '../settings/HooksSettings';
 import { LlmProviderSettings } from '../settings/LlmProviderSettings';
 import { NetworkSettings } from '../settings/NetworkSettings';
@@ -19,6 +20,7 @@ interface SettingsDialogProps {
 const TABS = [
   { id: 'opencode', label: 'OpenCode', icon: '>_' },
   { id: 'antigravity', label: 'Antigravity', icon: '△' },
+  { id: 'claude-tools', label: 'Claude tools', icon: '⚒' },
   { id: 'network', label: 'Local Network', icon: '⇄' },
   { id: 'general', label: 'General', icon: '⚙' },
   { id: 'performance', label: 'Performance', icon: '⚡' },
@@ -41,6 +43,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose 
     switch (activeTab) {
       case 'opencode': return <OpenCodeSettings />;
       case 'antigravity': return <AntigravitySettings />;
+      case 'claude-tools': return <ClaudeToolsSettings />;
       case 'network': return <NetworkSettings />;
       case 'general': return <GeneralSettings />;
       case 'performance': return <PerformanceSettings />;

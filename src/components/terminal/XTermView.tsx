@@ -25,15 +25,11 @@ import { panelTerminalTheme, watchTerminalBackground } from '../../lib/terminalT
 import { terminalPasteData } from '../../lib/terminalPaste';
 import { withTerminalState } from '../../lib/terminalSnapshot';
 import { touchPanel } from '../../lib/panelActivityClock';
+import { forgetTerminalPace, setTerminalShown, terminalStarted } from '../../lib/terminalPace';
 
 // ─── Module-Level State (survives unmount/remount for group moves) ───────────
 
-/** Serialized terminal buffer content saved before unmount */
-const terminalBuffers: Map<string, string> =
-  (globalThis as Record<string, unknown>).__termBuffers as Map<string, string> ??
-  ((globalThis as Record<string, unknown>).__termBuffers = new Map<string, string>());
 const terminalScrollStates = new Map<string, TerminalScrollState>();
-const terminalSizes = new Map<string, { cols: number; rows: number }>();
 // A slow path lookup must not overwrite a newer copy from another terminal.
 let terminalCopyRequest = 0;
 
@@ -57,68 +53,35 @@ function routeOutput(instanceId: string, receive: (data: string, replay?: boolea
   return stream.ready;
 }
 
-/** Output buffered while the component is unmounted. */
-type BackgroundBuffer = { chunks: string[]; bytes: number; cancel: () => void; snapshot: () => { cols: number; rows: number; data: string } };
-const bgPtyBuffers: Map<string, BackgroundBuffer> =
-  (globalThis as Record<string, unknown>).__bgPtyBuffers as Map<string, BackgroundBuffer> ??
-  ((globalThis as Record<string, unknown>).__bgPtyBuffers = new Map());
+/** Parsers of panels that are not on screen. They keep reading the output. */
+type Snapshot = { cols: number; rows: number; data: string };
+type HiddenTerminal = { cancel: () => void; snapshot: () => Snapshot };
+const hiddenTerminals: Map<string, HiddenTerminal> =
+  (globalThis as Record<string, unknown>).__hiddenTerminals as Map<string, HiddenTerminal> ??
+  ((globalThis as Record<string, unknown>).__hiddenTerminals = new Map());
 
-/** Cap for output buffered while a panel is unmounted — Claude's TUI redraws
- *  can produce KB/s per instance and an hour in another view must not hold
- *  hundreds of MB of strings. On overflow the oldest chunks are dropped and a
- *  trim marker is prepended on replay. */
-const BG_BUFFER_MAX_BYTES = 1024 * 1024;
-const BG_TRIM_MARKER = '\r\n\x1b[2m[… output trimmed while panel was hidden …]\x1b[0m\r\n';
-
-function startBackgroundBuffering(instanceId: string, release: () => void, snapshot: BackgroundBuffer['snapshot']) {
-  if (bgPtyBuffers.has(instanceId)) { release(); return; }
-  const chunks: string[] = [];
-  bgPtyBuffers.set(instanceId, { chunks, bytes: 0, cancel: release, snapshot });
+function keepHidden(instanceId: string, release: () => void, snapshot: HiddenTerminal['snapshot']) {
+  if (hiddenTerminals.has(instanceId)) { release(); return; }
+  hiddenTerminals.set(instanceId, { cancel: release, snapshot });
 }
 
-function bufferBackgroundOutput(instanceId: string, data: string) {
-  const bg = bgPtyBuffers.get(instanceId);
-  if (!bg) return;
-  bg.chunks.push(data);
-  bg.bytes += data.length;
-  let trimmed = false;
-  while (bg.bytes > BG_BUFFER_MAX_BYTES && bg.chunks.length > 1) {
-    bg.bytes -= bg.chunks.shift()!.length;
-    trimmed = true;
-  }
-  if (trimmed && bg.chunks[0] !== BG_TRIM_MARKER) {
-    bg.chunks.unshift(BG_TRIM_MARKER);
-    bg.bytes += BG_TRIM_MARKER.length;
-  }
-}
-
-function consumeBackgroundBuffer(instanceId: string, preserve: boolean): string[] {
-  const bg = bgPtyBuffers.get(instanceId);
-  if (!bg) return [];
-  let chunks = bg.chunks;
-  if (preserve) {
-    // The retained parser may have been resized by a LAN client while hidden.
-    // Restore its current geometry and state, not an old-size buffer plus a
-    // tail whose cursor coordinates belong to a different grid.
-    const snapshot = bg.snapshot();
-    terminalSizes.set(instanceId, { cols: snapshot.cols, rows: snapshot.rows });
-    terminalBuffers.set(instanceId, snapshot.data);
-    chunks = [];
-  }
-  bg.cancel();
-  bgPtyBuffers.delete(instanceId);
-  return preserve ? chunks : [];
+/** Its current size and screen: a LAN viewer may have resized it meanwhile. */
+function takeHidden(instanceId: string, preserve: boolean): Snapshot | undefined {
+  const hidden = hiddenTerminals.get(instanceId);
+  if (!hidden) return undefined;
+  const snapshot = preserve ? hidden.snapshot() : undefined;
+  hidden.cancel();
+  hiddenTerminals.delete(instanceId);
+  return snapshot;
 }
 
 /** Call on explicit panel close to clean up saved state */
 export function clearTerminalState(instanceId: string) {
   outputStreams.get(instanceId)?.stop();
   outputStreams.delete(instanceId);
-  terminalBuffers.delete(instanceId);
   terminalScrollStates.delete(instanceId);
-  terminalSizes.delete(instanceId);
-  const bg = bgPtyBuffers.get(instanceId);
-  if (bg) { bg.cancel(); bgPtyBuffers.delete(instanceId); }
+  takeHidden(instanceId, false);
+  forgetTerminalPace(instanceId);
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -176,6 +139,14 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
   }, [isVisible, isActive]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    const doc = containerRef.current?.ownerDocument ?? document, view = {};
+    const update = () => setTerminalShown(instanceId, view, isVisible !== false && !doc.hidden);
+    update();
+    doc.addEventListener('visibilitychange', update);
+    return () => { doc.removeEventListener('visibilitychange', update); setTerminalShown(instanceId, view, false); };
+  }, [instanceId, isVisible]);
+
+  useEffect(() => {
     let mounted = true;
     let disposed = false;
     const container = containerRef.current;
@@ -185,18 +156,19 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
 
     const settings = useSettingsStore.getState().settings;
     const freshMount = consumeFreshMount(instanceId);
-    const bgChunks = consumeBackgroundBuffer(instanceId, !freshMount);
-    if (freshMount) {
-      terminalScrollStates.delete(instanceId);
-      terminalSizes.delete(instanceId);
-    }
+    // A restart/fresh-start marks this id so we DON'T replay the previous
+    // conversation's scrollback (the old view's unmount kept it after
+    // restartPty ran).
+    const saved = takeHidden(instanceId, !freshMount);
+    const savedSize = saved && { cols: saved.cols, rows: saved.rows };
+    if (freshMount) terminalScrollStates.delete(instanceId);
 
     const getCwd = () => useInstanceStore.getState().instances.get(instanceId)?.config.cwd;
     const activateLink = localTerminalLinkHandler(getCwd);
     // Create Terminal
     const terminal = new Terminal({
       ...platform,
-      ...terminalSizes.get(instanceId),
+      ...savedSize,
       theme: panelTerminalTheme(instanceId),
       fontFamily: settings.fontFamily,
       fontSize: settings.fontSize,
@@ -350,9 +322,6 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
 
     // ─── Restore saved state from previous mount (group move) ──────────
 
-    // A restart/fresh-start marks this id so we DON'T replay the previous
-    // conversation's scrollback (the old view's unmount re-saved it after
-    // restartPty ran). Clear it and start clean.
     const pendingWrites: { data: string }[] = [];
     const writeOutput = (data: string, done?: () => void) => {
       const pending = { data };
@@ -363,20 +332,7 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
         if (index >= 0) pendingWrites.splice(index, 1);
       });
     };
-    if (freshMount) {
-      terminalBuffers.delete(instanceId);
-    } else {
-      const savedBuffer = terminalBuffers.get(instanceId);
-      if (savedBuffer) {
-        writeOutput(savedBuffer);
-        terminalBuffers.delete(instanceId);
-      }
-    }
-
-    // Replay any PTY output buffered while component was unmounted
-    for (const chunk of bgChunks) {
-      writeOutput(chunk);
-    }
+    if (saved?.data) writeOutput(saved.data);
     // Serialized escape sequences describe the old terminal dimensions.
     // Fitting before xterm has parsed them can leave a TUI partially redrawn.
     const restored = new Promise<void>(resolve => terminal.write('', () => {
@@ -410,7 +366,6 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
         if (disposed) return;
         // A replay is the whole story: clear whatever was shown before it.
         if (replay) data = '\x1bc' + data;
-        if (!mounted) bufferBackgroundOutput(instanceId, data);
         if (replay) { replaying = true; writeOutput(data, () => { replaying = false; }); }
         else writeOutput(data);
     });
@@ -420,6 +375,7 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
       await listening;
       if (!mounted) return;
       await spawn(cols, rows);
+      terminalStarted(instanceId);
       resizeCoordinator.ready({ cols, rows });
     };
 
@@ -510,7 +466,7 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
         await listening;
         if (!mounted) return;
         try {
-          resizeCoordinator.ready(terminalSizes.get(instanceId));
+          resizeCoordinator.ready(savedSize);
           resizeCoordinator.fitNow();
         } catch {
           // Ignore fit errors
@@ -544,21 +500,8 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
       view.removeEventListener('focus', repaintAfterMove);
       view.removeEventListener('resize', repaintAfterMove);
 
-      // Save terminal buffer content before disposing. SerializeAddon
-      // preserves colors/attributes and avoids the O(scrollback) manual
-      // line-by-line extraction.
-      try {
-        terminalScrollStates.set(instanceId, scrollGuard.snapshot());
-        terminalSizes.set(instanceId, { cols: terminal.cols, rows: terminal.rows });
-        // xterm parses writes asynchronously. Preserve the queued tail as well
-        // as the parsed screen; a move must not drop the TUI's latest repaint.
-        const serialized = snapshotter.serialize() + pendingWrites.map(p => p.data).join('');
-        if (serialized.trim()) {
-          terminalBuffers.set(instanceId, serialized);
-        }
-      } catch {
-        // Serialization is best-effort — worse case the remount starts blank
-      }
+      try { terminalScrollStates.set(instanceId, scrollGuard.snapshot()); }
+      catch { /* worst case the remount starts at the bottom */ }
 
       // Retain the parser for hidden/stopped panels, but release closed ones.
       terminal.options.cursorBlink = false;
@@ -579,7 +522,10 @@ export function XTermView({ instanceId, isVisible }: XTermViewProps) {
       scrollGuard.dispose();
       renderer.dispose();
       if (useInstanceStore.getState().instances.has(instanceId) && !useInstanceStore.getState().instances.get(instanceId)?.hibernation?.sleeping) {
-        startBackgroundBuffering(instanceId, release, () => ({ cols: terminal.cols, rows: terminal.rows,
+        // Read only when the panel is shown again. xterm parses writes
+        // asynchronously: add the queued tail to the parsed screen, a move
+        // must not drop the TUI's latest repaint.
+        keepHidden(instanceId, release, () => ({ cols: terminal.cols, rows: terminal.rows,
           data: snapshotter.serialize() + pendingWrites.map(p => p.data).join('') }));
       } else {
         release();

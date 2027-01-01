@@ -76,6 +76,16 @@ try {
   }
   console.log('PASS Ctrl+Tab in a separate window moves the keyboard as well');
 
+  await child.locator('textarea').first().fill('typed before F5');
+  for (let again = 0; again < 2; again++) {
+    await child.reload();
+    await expect(child.locator('.mosaic-tile')).toHaveCount(2);
+    await expect(child.locator('textarea').first()).toHaveValue('typed before F5');
+    await expect.poll(() => child.evaluate(() => document.documentElement.dataset.workspaceWindow ?? '')).not.toBe('');
+  }
+  await expect(page.locator('[data-panel-id="codex"]')).toBeVisible();
+  console.log('PASS a separate window that loads again shows its panels and their text');
+
   await page.evaluate(() => window.openDialog('claude-md', 'C:\\work\\one'));
   const project = page.getByRole('textbox', { name: 'Project CLAUDE.md' }), dialog = page.locator('.dialog');
   await expect(project).toHaveValue('project rules');

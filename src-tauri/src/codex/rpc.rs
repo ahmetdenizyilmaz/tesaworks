@@ -144,6 +144,7 @@ impl Client {
                     return Err(format!("Cannot start Codex: {e}"));
                 }
             };
+            crate::util::proc::end_with_us(&child);
             let stdin = child.stdin.take().unwrap();
             let stdout = child.stdout.take().unwrap();
             let (tx, rx) = mpsc::unbounded_channel();

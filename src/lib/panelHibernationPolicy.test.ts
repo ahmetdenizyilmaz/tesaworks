@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { canAutoHibernate, elapsedAppTime, normalizeHibernation } from './panelHibernationPolicy';
-import { forgetPanelActivity, hasTerminalDraft, isPanelViewed, noteTerminalInput, panelActivityRevision, setPanelViewed } from './panelActivityClock';
+import { forgetPanelActivity, idleTime, idleTimeToSave, isPanelViewed, noteTerminalInput, panelActivityRevision, setIdleTime, setPanelViewed, touchPanel } from './panelActivityClock';
 
 const idle = { enabledMinutes: 60, idleMs: 3600_000, focused: false, busy: false,
   knownIdle: true, hasDraft: false, starting: false, sleeping: false };
@@ -16,6 +16,8 @@ describe('safe idle policy', () => {
   });
   it('never interprets missing provider activity as idle', () => {
     expect(canAutoHibernate({ ...idle, knownIdle: false })).toBe(false);
+    // The screen of a terminal can still tell; Rust is asked about it.
+    expect(canAutoHibernate({ ...idle, knownIdle: false, terminal: true })).toBe(true);
   });
   it('counts normal app ticks and ignores computer suspend / timer suspension', () => {
     expect(elapsedAppTime(1000, 16000)).toBe(15000);
@@ -35,17 +37,29 @@ describe('safe idle policy', () => {
 
 describe('input and focus tracking', () => {
   beforeEach(() => forgetPanelActivity('p'));
-  it('keeps unsent terminal text and multiline paste awake until submitted', () => {
-    noteTerminalInput('p', 'draft'); expect(hasTerminalDraft('p')).toBe(true);
-    noteTerminalInput('p', '\r'); expect(hasTerminalDraft('p')).toBe(false);
-    noteTerminalInput('p', '\x1b[200~first\nsecond\x1b[201~'); expect(hasTerminalDraft('p')).toBe(true);
-    noteTerminalInput('p', '\x03'); expect(hasTerminalDraft('p')).toBe(false);
-    noteTerminalInput('p', '\x1b[A'); expect(hasTerminalDraft('p')).toBe(true);
+  it('counts typing, pasting, clicks on keys and history browsing as use', () => {
+    for (const data of ['d', '\r', '\x1b[200~first\nsecond\x1b[201~', '\x03', '\x1b[A', '\x1b', '\x1b[1;5C', 'ğ']) {
+      const before = panelActivityRevision('p');
+      noteTerminalInput('p', data); expect(panelActivityRevision('p'), JSON.stringify(data)).toBe(before + 1);
+    }
   });
-  it('does not mistake terminal query replies or focus reports for user input', () => {
-    for (const data of ['\x1b[12;5R', '\x1b[?1;2c', '\x1b]10;rgb:ffff/ffff/ffff\x07', '\x1b[I', '\x1b[O']) noteTerminalInput('p', data);
-    expect(hasTerminalDraft('p')).toBe(false);
+  it('does not mistake terminal replies, focus reports or mouse movement for use', () => {
+    for (const data of ['\x1b[12;5R', '\x1b[?1;2c', '\x1b[>0;276;0c', '\x1b[0n', '\x1b[?2026;2$y', '\x1b]10;rgb:ffff/ffff/ffff\x07', '\x1b]11;rgb:0/0/0\x1b\\',
+      '\x1b[I', '\x1b[O', '\x1bP>|xterm.js(6.0.0)\x1b\\', '\x1b[<35;10;5M', '\x1b[<0;10;5m', '\x1b[M !!', '\x1b[?1;2c\x1b[12;5R']) noteTerminalInput('p', data);
     expect(panelActivityRevision('p')).toBe(0);
+  });
+  it('saves a resting time that changes rarely, and never one from before the last use', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      idleTimeToSave('p', true); // start of a new five minutes
+      setIdleTime('p', 15_000); const first = idleTimeToSave('p', true);
+      setIdleTime('p', 30_000); vi.advanceTimersByTime(15_000);
+      expect([first, idleTimeToSave('p'), idleTimeToSave('p', true)]).toEqual([15_000, 15_000, 30_000]);
+      touchPanel('p'); expect(idleTime('p')).toBe(0);
+      expect(idleTimeToSave('p')).toBe(0);
+      setIdleTime('p', 15_000); expect(idleTimeToSave('p')).toBe(0);
+      vi.advanceTimersByTime(301_000); expect(idleTimeToSave('p')).toBe(15_000);
+    } finally { vi.useRealTimers(); }
   });
   it('keeps office focus protection when its terminal view unmounts', () => {
     setPanelViewed('p', true); setPanelViewed('p', true, 'office');

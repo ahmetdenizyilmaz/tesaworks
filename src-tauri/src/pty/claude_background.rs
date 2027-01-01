@@ -29,12 +29,18 @@ pub struct Owner {
     pub ids: Arc<Mutex<HashSet<String>>>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct BackgroundSession {
     id: String,
     session_id: String,
     started_at: Option<u64>,
 }
+
+/// One list for panels that start together: each query is a Claude start of
+/// its own. Whoever comes first asks, the others wait for that answer.
+type Shared = Arc<Mutex<Option<(Instant, Option<Vec<BackgroundSession>>)>>>;
+const SHARED_FOR: Duration = Duration::from_secs(5);
+static SHARED: std::sync::LazyLock<Mutex<HashMap<(PathBuf, BTreeMap<String, String>), Shared>>> = std::sync::LazyLock::new(Default::default);
 
 fn parse_sessions(bytes: &[u8]) -> Result<Vec<BackgroundSession>, String> {
     let records: Vec<serde_json::Value> = serde_json::from_slice(bytes)
@@ -103,12 +109,28 @@ impl Client {
         Ok(sessions)
     }
 
+    fn shared(&self) -> Option<Shared> {
+        Some(SHARED.lock().ok()?.entry((self.exe.clone(), self.env.clone())).or_default().clone())
+    }
+
+    fn recent_sessions(&self) -> Option<Vec<BackgroundSession>> {
+        let shared = self.shared()?;
+        let mut list = shared.lock().ok()?;
+        if list.as_ref().is_none_or(|(at, _)| at.elapsed() >= SHARED_FOR) {
+            let sessions = self.sessions().ok();
+            *list = Some((Instant::now(), sessions));
+        }
+        // No answer counts for the others too, or each would wait for its own.
+        let sessions = list.as_ref()?.1.clone()?;
+        self.agents_supported.store(true, Ordering::Release);
+        Some(sessions)
+    }
+
     pub fn attachment(&self, session_id: &str) -> Option<String> {
         let id = uuid::Uuid::parse_str(session_id).ok()?.to_string();
         // Older CLIs have no agents command. Keep their existing --resume path.
         let session = self
-            .sessions()
-            .ok()?
+            .recent_sessions()?
             .into_iter()
             .find(|s| s.session_id == id)?;
         if let Some(started_at) = session.started_at {
@@ -130,7 +152,10 @@ impl Client {
     }
 
     fn stop(&self, id: &str) -> Result<(), String> {
-        run(self.command(&["stop", id]), Duration::from_secs(5)).map(|_| ())
+        let result = run(self.command(&["stop", id]), Duration::from_secs(5)).map(|_| ());
+        // A panel that starts now must not attach to the worker just stopped.
+        if let Some(mut list) = self.shared().as_ref().and_then(|shared| shared.lock().ok()) { *list = None; }
+        result
     }
 }
 
@@ -375,6 +400,9 @@ mod tests {
             client.attachment("11111111-1111-4111-8111-111111111112"),
             None
         );
+        // Two panels that start together ask once.
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().filter(|s| *s == "agents --json").count(), 1);
+        assert!(client.recent_sessions().is_some_and(|sessions| sessions.len() == 3));
         // The attached worker switches to a different conversation. Its old
         // hook settings need not belong to this app run, so job identity matters.
         records[0]["sessionId"] = "55555555-5555-4555-8555-555555555555".into();
@@ -387,6 +415,7 @@ mod tests {
             "22222222-2222-4222-8222-222222222222".into(),
             "33333333-3333-4333-8333-333333333333".into(),
         ])));
+        let shared = client.shared().unwrap();
         let owner = Owner { client, ids };
         stop_owned(vec![owner.clone(), owner]).unwrap();
         let mut calls = String::new();
@@ -397,6 +426,7 @@ mod tests {
                 std::fs::remove_file(entry.path()).unwrap();
             }
         }
+        assert!(shared.lock().unwrap().is_none(), "the list is asked again after a worker stopped");
         assert_eq!(calls.lines().filter(|s| *s == "agents --json").count(), 1);
         assert_eq!(calls.lines().filter(|s| *s == "stop 11111111").count(), 1);
         assert_eq!(calls.lines().filter(|s| *s == "stop 22222222").count(), 1);

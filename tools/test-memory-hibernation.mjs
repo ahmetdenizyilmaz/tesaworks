@@ -15,8 +15,10 @@ try {
   const old = page.locator('.mosaic-tile').filter({ has: page.locator('.instance-name', { hasText: /^Old terminal$/ }) });
   await expect(old.locator('.xterm')).toBeVisible();
   await expect(current.getByLabel('Message Codex')).toBeEnabled();
-  await page.clock.fastForward(1000);
   const oldId = await old.getAttribute('data-panel-id');
+  // Its first output is use. Let the clock see that before the test begins.
+  await page.waitForFunction(id => window.panelActivityRevision(id) > 0, oldId);
+  await page.clock.fastForward(16000);
   await page.evaluate(() => window.settings.getState().updateSettings({ panelHibernationMinutes: 0 }));
   const ram = page.getByRole('button', { name: 'Memory usage and panel hibernation' });
   const menu = page.getByRole('dialog', { name: 'Memory', exact: true });
@@ -25,7 +27,7 @@ try {
   await ram.click();
   await expect(menu).toBeVisible();
   await expect(action).toBeDisabled();
-  await expect(menu).toContainText('No panels idle for 30+ minutes.');
+  await expect(menu).toContainText('No panels to hibernate after 30+ minutes without use.');
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(ram).toBeFocused();
@@ -34,12 +36,21 @@ try {
   await page.evaluate(id => window.markOld(id, 30), oldId);
   await ram.click();
   await expect(action).toBeEnabled();
-  await expect(menu).toContainText('1 panel idle for 30+ minutes.');
+  await expect(menu).toContainText('1 panel unused for 30+ minutes.');
+  await expect(menu.getByRole('listitem')).toHaveText(['1 used recently']);
   await page.evaluate(id => window.codex.setState(s => ({ sessions: { ...s.sessions, [id]: { ...s.sessions[id], busy: true } } })), oldId);
-  await page.clock.fastForward(1100);
+  await page.clock.fastForward(5100);
   await expect(action).toBeDisabled();
+  await expect(menu.getByRole('listitem')).toHaveText(['1 working', '1 used recently']);
+  await expect(menu.getByRole('listitem').first()).toHaveAttribute('title', 'Old terminal');
   await page.evaluate(id => window.codex.setState(s => ({ sessions: { ...s.sessions, [id]: { ...s.sessions[id], busy: false } } })), oldId);
-  await page.clock.fastForward(1100);
+  // Its work was use. Now let it rest for half an hour again.
+  await page.evaluate(id => { window.markOld(id, 30); window.awake = { [id]: 'server' }; }, oldId);
+  await page.clock.fastForward(5100);
+  await expect(menu.getByRole('listitem')).toHaveText(['1 with a running server', '1 used recently']);
+  await expect(action).toBeDisabled();
+  await page.evaluate(() => { window.awake = {}; });
+  await page.clock.fastForward(5100);
   await expect(action).toBeEnabled();
   await mkdir('.tmp/hibernation', { recursive: true });
   await page.screenshot({ path: '.tmp/hibernation/memory-menu.png' });

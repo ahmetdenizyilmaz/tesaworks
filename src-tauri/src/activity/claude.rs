@@ -1,22 +1,28 @@
 //! Incremental transcript reader, shared by Claude chat and terminal panels.
 use super::model::*;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Transcript {
     pub path: PathBuf,
+    #[serde(skip)]
     pub actor: Option<Actor>,
     offset: u64,
     current: Option<Record>,
     usage: HashMap<String, Usage>,
     parts: Vec<(String, String)>,
+    #[serde(skip)]
     caught_up: bool,
 }
 
 impl Transcript {
+    /// Where reading goes on, also after a restart.
+    pub fn position(&self) -> u64 { self.offset }
     pub fn current_id(&self) -> Option<String> {
         if self.caught_up {
             self.current.as_ref().map(|r| r.id.clone())
@@ -30,13 +36,19 @@ impl Transcript {
         actor: &Actor,
         session: &str,
     ) -> Result<Vec<Record>, String> {
-        let file = match std::fs::File::open(path) {
+        let mut file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
             Err(e) => return Err(e.to_string()),
         };
         let size = file.metadata().map_err(|e| e.to_string())?.len();
-        if self.path != path || size < self.offset {
+        // The saved position follows a line. If it does not, this is another file.
+        let moved = self.offset > 0 && self.offset <= size && {
+            let mut last = [0u8];
+            file.seek(SeekFrom::Start(self.offset - 1)).and_then(|_| file.read_exact(&mut last)).map_err(|e| e.to_string())?;
+            last != *b"\n"
+        };
+        if self.path != path || size < self.offset || moved {
             *self = Self {
                 path: path.into(),
                 ..Self::default()
@@ -129,7 +141,10 @@ impl Transcript {
                 return vec![];
             }
             let mut previous = vec![];
-            if let Some(record) = self.current.take() {
+            if let Some(mut record) = self.current.take() {
+                // Claude does not always write down how a turn ended. A new
+                // question means that the last one is over.
+                record.settle();
                 previous.push(record);
             }
             let mut record = Record::turn(id, actor.clone(), session.into(), at);

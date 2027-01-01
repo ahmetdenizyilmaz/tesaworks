@@ -14,7 +14,7 @@ import { GeneralSettings } from '../src/components/settings/GeneralSettings';
 import { StatusBar } from '../src/components/statusbar/StatusBar';
 import { useSystemStore } from '../src/store/systemStore';
 import { serializeWorkspace, deserializeWorkspace } from '../src/lib/workspaceSerializer';
-import { isPanelViewed } from '../src/lib/panelActivityClock';
+import { idleTime, isPanelViewed, noteTerminalInput, panelActivityRevision, setIdleTime, touchPanel } from '../src/lib/panelActivityClock';
 import { ensureCodex } from '../src/lib/codexBridge';
 import { hibernatePanel } from '../src/lib/panelHibernation';
 import '../src/styles/global.css';
@@ -23,6 +23,7 @@ import '../src/styles/codex.css';
 import '../src/styles/mosaic.css';
 
 mockWindows('main'); window.calls = [];
+window.awake = {}; // what Rust would find out about quiet panels
 mockIPC(async (command, args) => {
   window.calls.push({ command, args });
   if (command === 'codex_discover') return { models: [], account: { account: null } };
@@ -37,6 +38,7 @@ mockIPC(async (command, args) => {
     setTimeout(() => emit(`pty-data-${args.id}`, '\x1b[2J\x1b[HCompleted work\r\n\r\nAll tests passed. Your terminal content stays visible here.\r\n\r\n› Ask Codex to do anything'), 40);
     return;
   }
+  if (command === 'panels_keeping_awake') return Object.fromEntries(Object.entries(window.awake).filter(([id]) => args.ids.includes(id)));
   if (command === 'panel_hibernate') {
     if (window.failSleep) throw new Error('Preview could not be saved');
     localStorage.setItem(`preview:${args.previewId}`, JSON.stringify(args.preview)); return;
@@ -64,9 +66,9 @@ else {
 Object.assign(window, {
   instances: useInstanceStore, codex: useCodexStore, hibernation: usePanelHibernationStore,
   settings: useSettingsStore,
-  ensureCodex, hibernatePanel, isPanelViewed,
+  ensureCodex, hibernatePanel, idleTime, isPanelViewed, noteTerminalInput, panelActivityRevision, touchPanel,
   saveWorkspace: () => localStorage.setItem('hibernation-test-workspace', JSON.stringify(serializeWorkspace())),
-  markOld: (id, minutes = 60) => useInstanceStore.getState().updateInstance(id, { hibernation: { sleeping: false, idleMs: minutes * 60_000 } }),
+  markOld: (id, minutes = 60) => setIdleTime(id, minutes * 60_000),
 });
 function Fixture() {
   usePanelHibernation();

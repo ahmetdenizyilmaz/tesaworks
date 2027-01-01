@@ -594,9 +594,15 @@ it('protects a corrupt startup snapshot, cancels queued saves and reports failed
     vi.advanceTimersByTime(500);
     expect(setItem).not.toHaveBeenCalled();
     // A restart brings the same panels back, so it saves regardless.
-    saveNow(true);
+    saveNow('restart');
     expect(setItem).toHaveBeenCalledWith('tessera-autosave', expect.any(String));
     settings.updateSettings({ autoSave: true });
+    // Nothing new: nothing to write, neither to disk nor for a display crash.
+    setItem.mockClear(); vi.mocked(invoke).mockClear();
+    saveNow();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    useInstanceStore.getState().addInstance(config, 'New');
     setItem.mockImplementationOnce(() => { throw new Error('quota exceeded'); });
     saveNow();
     expect(useStorageStatus.getState().workspace).toContain('autosave failed');

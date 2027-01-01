@@ -14,21 +14,33 @@ function load(): RecentPanel[] {
   } catch { return []; }
 }
 
+/** Shares its space with the saved workspace, which must always fit. */
+const MAX_STORED_CHARS = 1_000_000;
+let stored = '';
 function save(entries: RecentPanel[]) {
   if (typeof localStorage === 'undefined') return;
   // History must never prevent a panel closing if storage is full. Retain the
   // newest entries that fit; the full bounded list stays available in memory.
-  for (let count = entries.length; count > 0; count--) {
-    try {
-      localStorage.setItem(RECENT_PANELS_KEY, JSON.stringify({ version: 1, entries: entries.slice(0, count) }));
-      return;
-    } catch { /* retry with less old history */ }
+  const fitting: string[] = [];
+  let length = 0;
+  for (const entry of entries) {
+    const text = JSON.stringify(entry);
+    if (length + text.length > MAX_STORED_CHARS) break;
+    fitting.push(text); length += text.length;
+  }
+  for (let count = fitting.length; count > 0; count = Math.floor(count / 2)) {
+    const text = `{"version":1,"entries":[${fitting.slice(0, count).join(',')}]}`;
+    if (text === stored) return;
+    try { localStorage.setItem(RECENT_PANELS_KEY, text); stored = text; return; }
+    catch { /* retry with less old history */ }
   }
 }
 
 export const useRecentPanelStore = create<{
   entries: RecentPanel[];
   remember: (saved: ClosedPanel, touch?: boolean) => void;
+  /** Several at once, with a single write. */
+  rememberAll: (panels: { saved: ClosedPanel; touch: boolean }[]) => void;
   remap: (idMap: Map<string, string>) => void;
 }>((set, get) => ({
   entries: load(),
@@ -59,12 +71,16 @@ export const useRecentPanelStore = create<{
     });
     set({ entries }); save(entries);
   },
-  remember: (saved, touch = true) => {
-    const key = recentPanelKey(saved.panel);
-    const previous = get().entries.find(entry => entry.key === key || entry.saved.panel.id === saved.panel.id);
-    const next = { key, lastUsed: touch ? Date.now() : previous?.lastUsed ?? Date.now(), saved };
-    const entries = [next, ...get().entries.filter(entry => entry !== previous && entry.key !== key)]
-      .sort((a, b) => b.lastUsed - a.lastUsed).slice(0, RECENT_PANEL_LIMIT);
+  remember: (saved, touch = true) => get().rememberAll([{ saved, touch }]),
+  rememberAll: panels => {
+    let entries = get().entries;
+    for (const { saved, touch } of panels) {
+      const key = recentPanelKey(saved.panel);
+      const previous = entries.find(entry => entry.key === key || entry.saved.panel.id === saved.panel.id);
+      const next = { key, lastUsed: touch ? Date.now() : previous?.lastUsed ?? Date.now(), saved };
+      entries = [next, ...entries.filter(entry => entry !== previous && entry.key !== key)];
+    }
+    entries = [...entries].sort((a, b) => b.lastUsed - a.lastUsed).slice(0, RECENT_PANEL_LIMIT);
     set({ entries });
     save(entries);
   },

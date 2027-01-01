@@ -88,6 +88,24 @@ fn remembers_the_panel_after_the_parent_exits_but_not_for_a_reused_pid() {
 }
 
 #[test]
+fn knows_which_panels_hold_a_server_or_program() {
+    let (mut list, tcp, roots) = workspace();
+    let held = |list: &[Raw]| held_by_panels(&classify(list, &tcp, 10, &roots, &mut HashMap::new()));
+    assert_eq!(held(&list), HashMap::from([("claude-panel".into(), Kind::Server), ("codex-panel".into(), Kind::Server), ("shell-panel".into(), Kind::Server)]));
+    // Without its dev servers Claude still has tools, which do not count, and a quiet script, which does.
+    list.retain(|p| ![22, 26, 31].contains(&p.pid));
+    assert_eq!(held(&list).get("claude-panel"), Some(&Kind::Process));
+    list.retain(|p| p.pid != 21);
+    assert_eq!(held(&list).get("claude-panel"), None);
+    // A tool server without "mcp" in its name starts with the agent; the same command later is the agent's work.
+    list.push(Raw { started: 1022, ..raw(29, 20, "cmd.exe", "cmd /c npx @playwright/tools") });
+    list.push(Raw { started: 1060, ..raw(33, 29, "node.exe", "node cli.js") });
+    assert_eq!(held(&list).get("claude-panel"), None);
+    list.iter_mut().find(|p| p.pid == 29).unwrap().started = 1050;
+    assert_eq!(held(&list).get("claude-panel"), Some(&Kind::Process));
+}
+
+#[test]
 fn counts_visitors_but_not_the_built_in_preview() {
     let (list, mut tcp, roots) = workspace();
     tcp.established = vec![(22, 4401, 60001, true), (12, 60001, 4401, true)];

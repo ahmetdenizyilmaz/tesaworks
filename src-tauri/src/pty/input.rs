@@ -164,6 +164,9 @@ impl TerminalInput {
 
     pub fn waiting(&self) -> usize { self.waiting.load(Ordering::Acquire) }
 
+    /// The keystrokes suggest text that was not sent. Ask the screen first.
+    pub fn typed(&self) -> bool { self.writer.lock().is_ok_and(|writer| writer.typed.unsent > 0) }
+
     /// The person does not want to wait: deliver although the box looks used.
     pub fn deliver_now(&self) {
         if self.waiting() > 0 { self.deliver_now.store(true, Ordering::Release); }

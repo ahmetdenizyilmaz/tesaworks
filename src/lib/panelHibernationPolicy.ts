@@ -28,12 +28,13 @@ export function supportsHibernation(instance: ClaudeInstance): boolean {
   return !instance.config.llmConfig;
 }
 
+/** Whether it is worth asking Rust, which has the last word on terminals. */
 export function canAutoHibernate(input: {
   enabledMinutes: number; idleMs: number; focused: boolean; busy: boolean;
-  knownIdle: boolean; hasDraft: boolean; starting: boolean; sleeping: boolean;
+  knownIdle: boolean; terminal?: boolean; hasDraft: boolean; starting: boolean; sleeping: boolean;
 }): boolean {
   return Number.isFinite(input.enabledMinutes) && input.enabledMinutes > 0
     && input.idleMs >= input.enabledMinutes * 60_000
-    && input.knownIdle && !input.busy && !input.focused && !input.hasDraft
+    && (input.knownIdle || !!input.terminal) && !input.busy && !input.focused && !input.hasDraft
     && !input.starting && !input.sleeping;
 }

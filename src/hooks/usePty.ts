@@ -178,6 +178,7 @@ export function usePty(instanceId: string) {
         permissionMode: instance.config.permissionMode || null,
         allowedTools: instance.config.allowedTools.length > 0 ? instance.config.allowedTools : null,
         systemPrompt: instance.config.systemPrompt || null,
+        claudeTools: instance.config.claudeTools ?? null,
         env,
       });
       spawnedPtys.set(instanceId, 'running');

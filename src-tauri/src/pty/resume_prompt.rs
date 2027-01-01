@@ -59,6 +59,12 @@ pub(super) fn terminal_report(data: &str) -> bool {
             rest = &rest[3..];
             continue;
         }
+        // Name, version and setting reports, e.g. DCS > | xterm.js(6.0.0) ST.
+        if let Some(dcs) = rest.strip_prefix("\x1bP") {
+            let Some(end) = dcs.find("\x1b\\").filter(|end| dcs[..*end].bytes().all(|b| (0x20..0x7f).contains(&b))) else { return false };
+            rest = &dcs[end + 2..];
+            continue;
+        }
         if let Some(csi) = rest.strip_prefix("\x1b[") {
             let Some(end) = csi.bytes().position(|b| (0x40..=0x7e).contains(&b)) else { return false };
             // DECRPM replies to mode queries (e.g. ?2026;2$y) are emitted

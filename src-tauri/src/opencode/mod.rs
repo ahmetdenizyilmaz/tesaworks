@@ -460,6 +460,7 @@ async fn launch_server(
     let child = command
         .spawn()
         .map_err(|e| format!("Cannot start OpenCode: {e}"))?;
+    crate::util::proc::end_with_us(&child);
     let server = Arc::new(Server {
         child: Mutex::new(child),
         stopped: AtomicBool::new(false),

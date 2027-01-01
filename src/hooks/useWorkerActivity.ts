@@ -9,7 +9,7 @@ import { useLlmChatStore } from '../store/llmChatStore';
 import { useOfficeGameStore } from '../store/officeGameStore';
 import { applyPendingOfficeReset } from '../lib/officeReset';
 import { useLayoutStore } from '../store/layoutStore';
-import { interactionTile, workerDestination } from '../lib/officeSpace';
+import { blockedCells, interactionTile, workerDestination } from '../lib/officeSpace';
 import { antigravitySignal, claudeSignal, codexSignal, openCodeSignal, recordedSignal, cleanTask, type WorkSignal } from '../lib/officeActivity';
 import type { ActivityPage, ActivityRecord } from '../types/activity';
 import { recordPanelWorkState } from '../lib/panelWorkState';
@@ -17,6 +17,15 @@ import { recordPanelWorkState } from '../lib/panelWorkState';
 /** Stable record IDs make polling, replay, and reopening the office idempotent. */
 export function ingestOfficeRecords(records: ActivityRecord[]) {
   useOfficeGameStore.getState().settleUsageBatch(records);
+}
+
+let officeViews = 0;
+const officeOpened = new Set<() => void>();
+/** The office is on screen, and its characters follow at once. */
+export function officeShown(): () => void {
+  officeViews++;
+  for (const update of officeOpened) update();
+  return () => { officeViews--; };
 }
 
 /** App-wide: characters and rewards keep updating while panels are visible. */
@@ -42,6 +51,7 @@ export function useWorkerActivity(): void {
         if (!instances.has(id)) { useOfficeGameStore.getState().removeWorker(id); }
       }
       const occupied = new Set<string>();
+      const blocked = blockedCells(useOfficeGameStore.getState().layout);
       let index = 0;
       for (const [id, instance] of instances) {
         const store = useOfficeGameStore.getState();
@@ -72,13 +82,13 @@ export function useWorkerActivity(): void {
         if (instance.hibernation?.sleeping) state = { activity: 'idle', task: '', detail: 'Hibernating — wake the panel to resume' };
         let worker = useOfficeGameStore.getState().workers[id];
         if (!worker) {
-          store.addWorker(id, workerDestination(store.layout, 'new', index, occupied));
+          store.addWorker(id, workerDestination(store.layout, 'new', index, occupied, blocked));
           worker = useOfficeGameStore.getState().workers[id];
         }
         const desk = store.layout.furniture.find(f=>f.workstationFor===id && f.type==='desk');
         const assigned = desk ? interactionTile(desk) : worker.assignedDesk;
         const keepIdleTarget = state.activity==='idle' && worker.activity==='idle';
-        const target = keepIdleTarget ? worker.targetPosition : ['responding','editing_file','writing_file','using_tool'].includes(state.activity) ? assigned : workerDestination(store.layout, state.activity, index, occupied);
+        const target = keepIdleTarget ? worker.targetPosition : ['responding','editing_file','writing_file','using_tool'].includes(state.activity) ? assigned : workerDestination(store.layout, state.activity, index, occupied, blocked);
         index++;
         if (worker.assignedDesk.gridX!==assigned.gridX || worker.assignedDesk.gridY!==assigned.gridY) useOfficeGameStore.setState(s=>({workers:{...s.workers,[id]:{...s.workers[id],assignedDesk:assigned}}}));
         occupied.add(`${target.gridX},${target.gridY}`);
@@ -87,7 +97,9 @@ export function useWorkerActivity(): void {
           store.updateWorker(id, state.activity, state.task, state.detail, target);
       }
     }
-    function schedule() { if (!timer && !disposed && initialized) timer = setTimeout(sync, 60); }
+    function schedule() { if (!timer && !disposed && initialized) timer = setTimeout(sync, officeViews ? 60 : 1000); }
+    const update = () => { clearTimeout(timer); sync(); };
+    officeOpened.add(update);
     async function poll() {
       if (disposed) return;
       try {
@@ -115,7 +127,7 @@ export function useWorkerActivity(): void {
           const refreshOnly = before === null && refreshOffset > 0;
           const page: ActivityPage = await invoke('activity_list', {
             since: refreshOnly ? Number.MAX_SAFE_INTEGER : scanSince, before, limit: 500, refreshIds,
-            liveSessions: refreshOffset === 0 ? liveSessions : [],
+            liveSessions: refreshOffset === 0 ? liveSessions : [], brief: true,
           });
           if (disposed) return;
           if (page.health.error) throw new Error(page.health.error);
@@ -162,6 +174,6 @@ export function useWorkerActivity(): void {
       initialized = true; since = useOfficeGameStore.getState().startedAt;
       sync(); void poll();
     });
-    return () => { disposed = true; clearTimeout(timer); clearTimeout(pollTimer); clearInterval(activityTimer); unsubscribe.forEach(unsub => unsub()); };
+    return () => { disposed = true; officeOpened.delete(update); clearTimeout(timer); clearTimeout(pollTimer); clearInterval(activityTimer); unsubscribe.forEach(unsub => unsub()); };
   }, []);
 }

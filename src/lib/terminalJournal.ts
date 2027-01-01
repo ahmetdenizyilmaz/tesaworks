@@ -11,15 +11,23 @@ export class TerminalJournal {
   private entries: { event: TerminalEvent; bytes: number }[] = [];
   private bytes = 0;
   private listeners = new Set<() => void>();
+  private recording = true;
   constructor(private budget = 512 * 1024) {}
+  /** Without a reader only the position moves on, so that an old cursor asks
+   * for a new checkpoint. */
+  record(on: boolean) {
+    this.recording = on;
+    if (!on) { this.entries = []; this.bytes = 0; }
+  }
+  get active() { return this.recording; }
   private append(event: TerminalEvent) {
     const bytes = new TextEncoder().encode(JSON.stringify(event)).length;
     this.entries.push({ event, bytes }); this.bytes += bytes;
     while (this.bytes > this.budget && this.entries.length) this.bytes -= this.entries.shift()!.bytes;
     for (const listener of this.listeners) listener();
   }
-  data(data: string) { if (data) this.append({ type: 'data', sequence: ++this.sequence, data }); }
-  resize(cols: number, rows: number) { this.append({ type: 'resize', sequence: ++this.sequence, cols, rows }); }
+  data(data: string) { if (!this.recording) this.sequence++; else if (data) this.append({ type: 'data', sequence: ++this.sequence, data }); }
+  resize(cols: number, rows: number) { if (!this.recording) this.sequence++; else this.append({ type: 'resize', sequence: ++this.sequence, cols, rows }); }
   read(cursor?: TerminalCursor): TerminalEvent[] | null {
     if (!cursor || cursor.streamId !== this.streamId || !Number.isSafeInteger(cursor.sequence)
       || cursor.sequence > this.sequence || cursor.sequence < 0

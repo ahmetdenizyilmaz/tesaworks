@@ -132,6 +132,37 @@ mod windows_trees {
     }
 }
 
+/// End this server when TesaWorks ends in any way, a crash included. Only the
+/// server itself: what it starts, such as a dev server, is not tied to us.
+pub fn end_with_us(child: &std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::*;
+        // Windows closes the job, and with it the servers, together with our
+        // process. The handle is therefore never closed here.
+        static JOB: std::sync::LazyLock<Option<isize>> = std::sync::LazyLock::new(|| {
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+            // SAFETY: the job is ours, and `limits` has the type and size that this information class asks for.
+            unsafe {
+                let job = CreateJobObjectW(None, windows::core::PCWSTR::null()).ok()?;
+                SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of_val(&limits) as u32).ok()?;
+                Some(job.0 as isize)
+            }
+        });
+        if let Some(job) = *JOB {
+            // SAFETY: both handles are open; `child` keeps its own for the whole call.
+            if let Err(error) = unsafe { AssignProcessToJobObject(HANDLE(job as _), HANDLE(child.as_raw_handle())) } {
+                eprintln!("[process] a server will not end with TesaWorks by itself: {error}");
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = child;
+}
+
 pub fn stop_children(mut children: Vec<std::process::Child>) {
     let roots: Vec<_> = children
         .iter_mut()
@@ -145,6 +176,47 @@ pub fn stop_children(mut children: Vec<std::process::Child>) {
         }
         let _ = child.wait();
     }
+}
+
+/// The test starts itself once more as the app that gets killed.
+#[cfg(all(test, windows))]
+#[test]
+fn a_server_ends_with_a_killed_app_but_its_own_programs_do_not() {
+    use std::io::{BufRead, BufReader};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const ROLE: &str = "TESAWORKS_TEST_APP";
+    if std::env::var_os(ROLE).is_some() {
+        let mut server = Command::new("powershell.exe").creation_flags(0x0800_0000).stdin(Stdio::piped()).stdout(Stdio::piped())
+            .args(["-NoProfile", "-Command", "$null = [Console]::In.ReadLine(); $p = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; [Console]::WriteLine($p.Id); Start-Sleep 60"])
+            .spawn().unwrap();
+        end_with_us(&server);
+        use std::io::Write;
+        writeln!(server.stdin.as_mut().unwrap()).unwrap();
+        let mut program = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut program).unwrap();
+        println!("PIDS {} {}", server.id(), program.trim());
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return;
+    }
+    let mut app = Command::new(std::env::current_exe().unwrap()).creation_flags(0x0800_0000).env(ROLE, "1").stdout(Stdio::piped())
+        .args(["--exact", "--nocapture", "util::proc::a_server_ends_with_a_killed_app_but_its_own_programs_do_not"]).spawn().unwrap();
+    let line = BufReader::new(app.stdout.take().unwrap()).lines().map_while(Result::ok).find(|line| line.contains("PIDS ")).unwrap();
+    let pids: Vec<u32> = line.split("PIDS ").nth(1).unwrap().split(' ').map(|pid| pid.trim().parse().unwrap()).collect();
+    let alive = |pid: u32| {
+        let (pid, mut system) = (sysinfo::Pid::from_u32(pid), sysinfo::System::new());
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+        system.process(pid).is_some()
+    };
+    assert!(alive(pids[0]) && alive(pids[1]));
+    // Only the app itself, as a crash or the Task Manager would.
+    app.kill().unwrap();
+    app.wait().unwrap();
+    let ended = (0..100).any(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); !alive(pids[0]) });
+    let program_lives = alive(pids[1]);
+    for pid in pids { kill_tree(pid); }
+    assert!(ended, "the server outlived the app");
+    assert!(program_lives, "a program of the server must not be tied to the app");
 }
 
 #[cfg(all(test, windows))]

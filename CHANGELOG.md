@@ -2,6 +2,18 @@
 
 What changed in TesaWorks, newest first. The app shows this after an update and in **Help → About TesaWorks**.
 
+## 0.8.0 - 2027-01-01
+
+- **Unused panels really go to sleep.** Moving the mouse over a terminal no longer counts as unsent text, an old turn that never ended no longer keeps a panel awake, and Antigravity terminals sleep too. The time is still one hour, and waking continues the same conversation.
+- **Panels with something running stay awake.** A panel that runs a server, a tunnel or another program is not put to sleep, because that would end it.
+- **See why panels are awake.** Click **RAM** in the status bar: it lists what keeps them from sleeping, such as unsent text or a server.
+- **Claude tools only where you need them.** Claude starts each of its tool servers in every panel. In **Settings → Claude tools** you can keep one to the panels you choose, and put it back at any time.
+- **Less work in the background.** A chat that is being written redraws only its last part, hidden terminals send their output less often, and the closed office, browser panels and autosave rest more. In our test with 26 agents, the window needed less than half the processor time.
+- **Faster usage numbers.** After the first look, Analytics reads only the new lines of your conversations instead of whole files again.
+- **Nothing left behind.** Closing a panel always ends its agent, and the Codex and OpenCode servers end with TesaWorks even after a crash.
+- **Antigravity's questions are left to you.** A message from another panel waits while Antigravity asks something, such as whether you trust a folder. Before, it could have answered the question.
+- **F5 in a separate window** no longer leaves it empty.
+
 ## 0.7.1 - 2027-01-01
 
 - **Chats keep what you typed.** Queued messages and attached images in a Claude chat stay when you click another panel, and the queue is sent even while the panel is out of sight. Text you type while Codex takes a message is no longer erased, and a message that could not be sent comes back.

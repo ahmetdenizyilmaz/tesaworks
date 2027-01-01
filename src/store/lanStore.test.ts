@@ -61,7 +61,7 @@ it('rechecks native status when an event is missed and preserves operation error
     const request = { requestId: 'missed-event', deviceId: 'new-pc', name: 'New PC', address: '192.168.1.3', fingerprint: '1234', receivedAt: 1 };
     vi.mocked(invoke).mockResolvedValue({ ...status([{ ...panel, terminalInput: true }]), revision: 2, pendingRequests: [request] });
     useLanStore.getState().setError('The previous request was declined');
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(useLanStore.getState().status?.pendingRequests).toEqual([request]);
     expect(useLanStore.getState().status?.peers[0].registryReady).toBe(true);
     expect(useLanStore.getState().error).toBe('The previous request was declined');
@@ -357,4 +357,17 @@ it('persists group-level closes and removes a stale group restored by the worksp
   expect(useLayoutStore.getState().tabOrder).toEqual([]);
   expect(useLanStore.getState().hiddenPeerIds).toEqual(['peer']);
   expect(invoke).not.toHaveBeenCalled();
+});
+
+it('does not draw or store the same status again, but still orders later ones', () => {
+  const changed = vi.fn();
+  useLanStore.getState().setStatus({ ...status([panel]), revision: 5 });
+  const stop = useLanStore.subscribe(changed);
+  useLanStore.getState().setStatus({ ...status([panel]), revision: 9 });
+  expect(changed).not.toHaveBeenCalled();
+  useLanStore.getState().setStatus({ ...status([]), revision: 7 });
+  expect(useLanStore.getState().status?.peers[0].panels).toHaveLength(1);
+  useLanStore.getState().setStatus({ ...status([{ ...panel, busy: !panel.busy }]), revision: 10 });
+  expect(changed).toHaveBeenCalledTimes(1);
+  stop();
 });

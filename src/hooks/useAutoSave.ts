@@ -62,9 +62,7 @@ export function useAutoSave() {
             panelView: inst.config.panelView === 'terminal' ? 'terminal' : 'chat',
           });
         });
-        if (useSettingsStore.getState().settings.autoSave) {
-          saveNow();
-        }
+        saveNow('close');
       } catch (err) {
         console.error('Save on close failed:', err);
       }
@@ -96,13 +94,9 @@ export function useAutoSave() {
     };
   }, []);
 
-  // Debounced save on every workspace mutation
+  // Debounced save on every workspace mutation. With autosave off, this keeps
+  // only the copy for a display crash, which is never written to disk.
   useEffect(() => {
-    if (!autoSave) {
-      cancelScheduledSave();
-      return;
-    }
-
     const unsubs = [
       useInstanceStore.subscribe(scheduleSave),
       useLayoutStore.subscribe(scheduleSave),
@@ -118,13 +112,13 @@ export function useAutoSave() {
 
     return () => {
       for (const unsub of unsubs) unsub();
+      cancelScheduledSave();
     };
-  }, [autoSave]);
+  }, []);
 
-  // Auto-save on interval (safety net)
+  // Auto-save on interval (safety net), and at once when it is turned on
   useEffect(() => {
-    if (!autoSave) return;
-
+    if (autoSave) scheduleSave();
     const timer = setInterval(() => saveNow(), AUTOSAVE_INTERVAL);
     return () => clearInterval(timer);
   }, [autoSave]);

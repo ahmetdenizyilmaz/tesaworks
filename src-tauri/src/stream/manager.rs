@@ -31,6 +31,8 @@ pub struct StreamConfig {
     pub model: Option<String>,
     pub system_prompt: Option<String>,
     pub mcp_config_path: Option<String>,
+    /// Limited tool servers that this panel may use.
+    pub claude_tools: Vec<String>,
     pub permission_mode: Option<String>,
     pub allowed_tools: Option<Vec<String>>,
     pub dangerously_skip_permissions: bool,
@@ -83,6 +85,15 @@ pub struct StreamInstance {
     open_requests: Vec<(String, String)>,
 }
 
+impl StreamInstance {
+    /// The process ended, and its turns and questions with it. Otherwise the
+    /// panel would count as working until the next start.
+    fn nothing_open(&mut self) {
+        self.pending_turns = 0;
+        self.open_requests.clear();
+    }
+}
+
 struct TurnWatcher {
     sender: tokio::sync::oneshot::Sender<TurnOutcome>,
     /// Results remaining before this watcher's own turn is the one that ends.
@@ -132,8 +143,7 @@ fn teardown_process(instance: &mut StreamInstance, graceful: bool) {
     for w in std::mem::take(&mut instance.turn_watchers) {
         let _ = w.sender.send(TurnOutcome::ProcessDied);
     }
-    instance.pending_turns = 0;
-    instance.open_requests.clear();
+    instance.nothing_open();
     let stdin = instance.stdin.take();
     let child = instance.child.take();
     drop(stdin); // closes the pipe → CLI sees EOF and exits cleanly
@@ -351,6 +361,7 @@ fn ensure_process(
                 // exited on its own — clean the stale handles
                 instance.child = None;
                 instance.stdin = None;
+                instance.nothing_open();
             }
         }
     }
@@ -405,7 +416,7 @@ fn ensure_process(
     // panel tools. Deliberately NOT --strict-mcp-config: that would switch off
     // the user's own ~/.claude.json servers.
     let panel_cfg = crate::panelbus::spawn_config::write_for_panel(app, id, &cfg.cwd,
-        crate::fastsh::claude_access(cfg.dangerously_skip_permissions,cfg.permission_mode.as_deref()));
+        crate::fastsh::claude_access(cfg.dangerously_skip_permissions,cfg.permission_mode.as_deref()), &cfg.claude_tools);
     if let Some(ref path) = panel_cfg {
         cmd.arg("--mcp-config").arg(path);
     }
@@ -665,6 +676,7 @@ fn ensure_process(
             let child_opt = match instances_arc.lock() {
                 Ok(mut instances) => match instances.get_mut(&reader_id) {
                     Some(inst) if inst.generation == my_gen => {
+                        inst.nothing_open();
                         inst.stdin = None;
                         inst.child.take()
                     }
@@ -739,6 +751,7 @@ pub async fn stream_configure(
     system_prompt: Option<String>,
     session_id: Option<String>,
     mcp_config_path: Option<String>,
+    claude_tools: Option<Vec<String>>,
     permission_mode: Option<String>,
     allowed_tools: Option<Vec<String>>,
     dangerously_skip_permissions: Option<bool>,
@@ -753,6 +766,7 @@ pub async fn stream_configure(
         instance.config.model = model;
         instance.config.system_prompt = system_prompt;
         instance.config.mcp_config_path = mcp_config_path;
+        instance.config.claude_tools = claude_tools.unwrap_or_default();
         instance.config.permission_mode = permission_mode;
         instance.config.allowed_tools = allowed_tools;
         instance.config.dangerously_skip_permissions =
@@ -770,6 +784,7 @@ pub async fn stream_configure(
                     model,
                     system_prompt,
                     mcp_config_path,
+                    claude_tools: claude_tools.unwrap_or_default(),
                     permission_mode,
                     allowed_tools,
                     dangerously_skip_permissions: dangerously_skip_permissions.unwrap_or(false),

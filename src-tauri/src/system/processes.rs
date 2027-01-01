@@ -104,7 +104,7 @@ fn is_mcp(raw: &Raw) -> bool {
 }
 
 /// Command lines can carry credentials, and this text ends up on screen.
-fn redact(args: &[String]) -> String {
+pub(crate) fn redact(args: &[String]) -> String {
     let secret = |text: &str| {
         let text = text.to_ascii_lowercase();
         ["token", "secret", "password", "passwd", "api-key", "api_key", "apikey", "authorization"].iter().any(|k| text.contains(k))
@@ -179,12 +179,20 @@ fn classify(raw: &[Raw], tcp: &Tcp, me: u32, roots: &HashMap<u32, String>, seen:
 
         // The steps between this process and the agent that started it.
         let steps: Vec<&Raw> = path.iter().copied().take_while(|q| q.pid != me && (!is_agent(&q.name) || is_shell(&q.name))).collect();
-        let from_agent = path.get(steps.len()).is_some_and(|q| q.pid != me);
+        let agent = path.get(steps.len()).filter(|q| q.pid != me);
+        let from_agent = agent.is_some();
+        // "cmd /c npx …" that came up together with its agent is a tool from the
+        // agent's settings. Commands of a conversation come later.
+        let first = steps.last().copied().unwrap_or(p);
+        let from_settings = stem(&first.name) == "cmd" && agent.is_some_and(|agent| first.started.saturating_sub(agent.started) <= 10);
         let kind = if is_agent(&p.name) || roots.contains_key(&p.pid) || holds_agent.contains(&p.pid) {
             Kind::Agent
-        } else if from_agent && (is_mcp(p) || steps.iter().any(|q| is_mcp(q)) || !(is_shell(&p.name) || steps.iter().any(|q| is_shell(&q.name)))) {
+        } else if is_tunnel(&p.name) {
+            // Also one that the agent started without a shell: it serves somebody.
+            Kind::Server
+        } else if from_agent && (from_settings || is_mcp(p) || steps.iter().any(|q| is_mcp(q)) || !(is_shell(&p.name) || steps.iter().any(|q| is_shell(&q.name)))) {
             Kind::Tool
-        } else if !ports.is_empty() || is_tunnel(&p.name) {
+        } else if !ports.is_empty() {
             Kind::Server
         } else {
             Kind::Process
@@ -321,6 +329,19 @@ fn scan(app: &AppHandle) -> Vec<ProcessInfo> {
     let state = app.state::<Processes>();
     let mut scanner = state.0.lock().unwrap_or_else(|e| e.into_inner());
     scanner.scan(std::process::id(), &roots)
+}
+
+/// Servers and other programs that would end together with their panel.
+pub fn ending_with_panels(app: &AppHandle) -> HashMap<String, Kind> { held_by_panels(&scan(app)) }
+
+fn held_by_panels(list: &[ProcessInfo]) -> HashMap<String, Kind> {
+    let mut held = HashMap::new();
+    for p in list.iter().filter(|p| !p.detached && matches!(p.kind, Kind::Server | Kind::Process)) {
+        if let Some(panel) = &p.panel_id {
+            if p.kind == Kind::Server || !held.contains_key(panel) { held.insert(panel.clone(), p.kind); }
+        }
+    }
+    held
 }
 
 #[tauri::command]

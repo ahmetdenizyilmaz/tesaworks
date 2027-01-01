@@ -55,7 +55,9 @@ export const useInstanceStore = create<InstanceState>((set, get) => ({
   updateInstance: (id: string, partial: Partial<ClaudeInstance>) => {
     set((state) => {
       const existing = state.instances.get(id);
-      if (!existing) return state;
+      // Agents report the same values again and again. Each change here draws
+      // the tabs anew and saves the workspace.
+      if (!existing || (Object.keys(partial) as (keyof ClaudeInstance)[]).every(key => Object.is(existing[key], partial[key]))) return state;
       const next = new Map(state.instances);
       next.set(id, { ...existing, ...partial });
       return { instances: next };
@@ -65,7 +67,7 @@ export const useInstanceStore = create<InstanceState>((set, get) => ({
   setStatus: (id: string, status: ClaudeInstance['status']) => {
     set((state) => {
       const existing = state.instances.get(id);
-      if (!existing) return state;
+      if (!existing || existing.status === status) return state;
       const next = new Map(state.instances);
       next.set(id, { ...existing, status });
       return { instances: next };

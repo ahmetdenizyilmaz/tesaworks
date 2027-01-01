@@ -188,7 +188,7 @@ pub fn run() {
             app_update::pending_app_update,
             app_update::download_app_update,
             app_update::restart_when_closed,
-            hibernation::panel_hibernate,
+            hibernation::panel_hibernate, hibernation::panels_keeping_awake, pty::manager::pty_hidden,
             hibernation::panel_wake,
             hibernation::panel_hibernation_restore,
             hibernation::panel_preview_read,
@@ -337,6 +337,8 @@ pub fn run() {
             stream::manager::stream_set_model,
             stream::manager::stream_set_thinking,
             // MCP commands
+            mcp::claude_tools::claude_tools_list,
+            mcp::claude_tools::claude_tools_limit,
             mcp::config::mcp_list_servers,
             mcp::config::mcp_check_status,
             mcp::config::mcp_add_server,

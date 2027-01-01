@@ -1,9 +1,11 @@
+import { memo } from "react";
 import { MarkdownRenderer } from "../chat/MarkdownRenderer";
 import { ProviderIcon } from "../icons/ProviderIcons";
 import { stripForkPreamble } from "../../lib/forkTranscript";
 import type { CodexItem } from "../../types/codex";
 
-export function CodexItemView({ item }: { item: CodexItem }) {
+/** A streamed answer changes one item; the others keep their view. */
+export const CodexItemView = memo(function CodexItemView({ item }: { item: CodexItem }) {
   if (item.type === "userMessage")
     return (
       <article className="msg msg--user codex-message-user">
@@ -84,4 +86,4 @@ export function CodexItemView({ item }: { item: CodexItem }) {
       <pre>{JSON.stringify(item, null, 2)}</pre>
     </details>
   );
-}
+});

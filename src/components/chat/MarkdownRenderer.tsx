@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import AnsiToHtml from 'ansi-to-html';
 import { followLink } from '../../lib/openLink';
 import type { Components } from 'react-markdown';
+import { markdownBlocks } from '../../lib/markdownBlocks';
 import { looksLikePath, openPath, pathHint, resolvePath, PATH_SCHEME, remarkPaths, useChatCwd, type OpenedPath } from '../../lib/openPath';
 
 const ansiConverter = new AnsiToHtml({
@@ -52,10 +53,31 @@ function LocalPathLink({ path, cwd, inline, children }: {
   </Tag>;
 }
 
-export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, className }: MarkdownRendererProps) {
-  const cwd = useChatCwd();
+/** At most 8 redraws a second while text streams in. Any other text at once. */
+const REDRAW_MS = 125;
+function usePaced(content: string): string {
+  const [shown, setShown] = useState(content);
+  const latest = useRef(content);
+  latest.current = content;
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const drawn = useRef(0);
+  const streaming = content !== shown && content.startsWith(shown);
+  useEffect(() => {
+    if (content === shown) return;
+    timer.current ??= setTimeout(() => {
+      timer.current = undefined;
+      drawn.current = performance.now();
+      setShown(latest.current);
+    }, Math.max(0, drawn.current + REDRAW_MS - performance.now()));
+  }, [content, shown]);
+  useEffect(() => () => { clearTimeout(timer.current); timer.current = undefined; }, []);
+  return streaming ? shown : content;
+}
 
-  const components: Components = {
+/** New functions would be new element types: React would build the whole text
+ * again for every word, and a selection in it would be lost. */
+function markdownComponents(cwd: string | null | undefined): Components {
+  return {
     // pre: render a fragment to avoid nesting issues; code handles the wrapper
     pre({ children }) {
       return <>{children}</>;
@@ -143,19 +165,30 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, 
       return <blockquote className="md-blockquote">{children}</blockquote>;
     },
   };
+}
+// Made once: it registers 37 languages.
+const highlight = rehypeHighlight();
+const remarkPlugins = [remarkGfm, remarkPaths], rehypePlugins = [() => highlight];
+const urlTransform = (url: string, key: string) => key === 'href' && !url.startsWith('#') && (url.startsWith(PATH_SCHEME) || looksLikePath(url, true))
+  ? url.startsWith(PATH_SCHEME) ? url : PATH_SCHEME + encodeURIComponent(url)
+  : defaultUrlTransform(url);
+
+/** Finished parts of a growing text are not parsed again. */
+const MarkdownBlock = React.memo(function MarkdownBlock({ text, components }: { text: string; components: Components }) {
+  return <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} urlTransform={urlTransform} components={components}>
+    {text}
+  </ReactMarkdown>;
+});
+
+export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, className }: MarkdownRendererProps) {
+  const cwd = useChatCwd();
+  const components = useMemo(() => markdownComponents(cwd), [cwd]);
+  const shown = usePaced(content);
+  const blocks = useMemo(() => markdownBlocks(shown), [shown]);
 
   return (
     <div className={`markdown-content ${className ?? ''}`}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkPaths]}
-        rehypePlugins={[rehypeHighlight]}
-        urlTransform={(url, key) => key === 'href' && !url.startsWith('#') && (url.startsWith(PATH_SCHEME) || looksLikePath(url, true))
-          ? url.startsWith(PATH_SCHEME) ? url : PATH_SCHEME + encodeURIComponent(url)
-          : defaultUrlTransform(url)}
-        components={components}
-      >
-        {content}
-      </ReactMarkdown>
+      {blocks.map((text, i) => <React.Fragment key={i}>{i > 0 && '\n'}<MarkdownBlock text={text} components={components} /></React.Fragment>)}
     </div>
   );
 });

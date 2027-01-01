@@ -18,8 +18,8 @@ use crate::db::Database;
 
 /// Write the merged config (the user's enabled servers from McpManager, plus
 /// this panel's bus endpoint) and return its path. `None` when there is
-/// nothing to declare.
-pub fn write_for_panel(app: &AppHandle, panel_id: &str, cwd: &str, full_access: bool) -> Option<String> {
+/// nothing to declare. `tools`: the limited tool servers this panel was chosen for.
+pub fn write_for_panel(app: &AppHandle, panel_id: &str, cwd: &str, full_access: bool, tools: &[String]) -> Option<String> {
     let mut servers = app
         .try_state::<Database>()
         .and_then(|db| match crate::mcp::config::enabled_servers_json(&db) {
@@ -30,6 +30,7 @@ pub fn write_for_panel(app: &AppHandle, panel_id: &str, cwd: &str, full_access: 
             }
         })
         .unwrap_or_default();
+    servers.extend(crate::mcp::claude_tools::servers_for(tools));
 
     if let Some(bus) = app.try_state::<PanelBus>() {
         if let Some(url) = crate::fastsh::register(app, panel_id, cwd, crate::fastsh::Provider::Claude,

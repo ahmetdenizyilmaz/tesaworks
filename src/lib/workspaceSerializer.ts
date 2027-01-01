@@ -23,6 +23,7 @@ import { useAppearanceStore } from '../store/appearanceStore';
 import type { PanelBackground } from './panelBackground';
 import { usePanelLockStore } from '../store/panelLockStore';
 import { normalizeHibernation, type PanelHibernation } from './panelHibernationPolicy';
+import { idleTimeToSave } from './panelActivityClock';
 
 // ─── Keys ────────────────────────────────────────────────────────────────────
 
@@ -117,7 +118,8 @@ interface NormalizedSnapshot {
 
 // ─── Serialize ───────────────────────────────────────────────────────────────
 
-export function serializeWorkspace(): WorkspaceSnapshotV3 {
+/** `exactIdle`: with each panel's idle time of this moment, not of a few minutes ago. */
+export function serializeWorkspace(exactIdle = true): WorkspaceSnapshotV3 {
   const instances = useInstanceStore.getState().instances;
   const pluginInstances = usePluginStore.getState().instances;
   const ls = useLayoutStore.getState();
@@ -158,7 +160,7 @@ export function serializeWorkspace(): WorkspaceSnapshotV3 {
       name: inst.name,
       color: inst.color,
       config: inst.config,
-      hibernation: inst.hibernation,
+      hibernation: { ...normalizeHibernation(inst.hibernation), idleMs: idleTimeToSave(inst.id, exactIdle) },
       llmConversationId: inst.config.llmConfig ? (useLlmChatStore.getState().identities[inst.id] ?? inst.id) : undefined,
       claudeSessionId: inst.claudeSessionId,
       // Older empty chats have no rollout. Named empty terminals do: retain
@@ -637,17 +639,28 @@ export function cancelScheduledSave(): void {
   }
 }
 
+// What was written last. Most changes of the stores change nothing in here.
+let kept = '';
+let saved = '';
+
 /** Synchronously write the current workspace to localStorage. A restart saves it
  *  even with autosave off: the same panels are expected back a moment later. */
-export function saveNow(forRestart = false): void {
+export function saveNow(moment: 'change' | 'close' | 'restart' = 'change'): void {
   cancelScheduledSave();
   if (!restored || restoreBlocked) return;
   try {
-    const snapshot = JSON.stringify(serializeWorkspace());
+    const snapshot = JSON.stringify(serializeWorkspace(moment !== 'change'));
     // Survives a display crash, also when nothing may be saved to disk.
-    void invoke('workspace_keep', { snapshot }).catch(() => {});
-    if (!forRestart && !useSettingsStore.getState().settings.autoSave) return;
-    localStorage.setItem(AUTOSAVE_KEY, snapshot);
+    if (snapshot !== kept) {
+      kept = snapshot;
+      void invoke('workspace_keep', { snapshot }).catch(() => { kept = ''; });
+    }
+    if (moment !== 'restart' && !useSettingsStore.getState().settings.autoSave) return;
+    if (snapshot !== saved || localStorage.getItem(AUTOSAVE_KEY) === null) {
+      saved = '';
+      localStorage.setItem(AUTOSAVE_KEY, snapshot);
+      saved = snapshot;
+    }
     reportStorageError('workspace');
   } catch (err) {
     reportStorageError('workspace', 'Workspace autosave failed. Save a copy before closing TesaWorks.');

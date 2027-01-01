@@ -1,6 +1,7 @@
 import { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Minus, Plus, Scan, Users } from 'lucide-react';
+import { officeShown } from '../../hooks/useWorkerActivity';
 import { IsometricEngine } from '../../engine/IsometricEngine';
 import { OfficeWander } from '../../engine/OfficeWander';
 import { insideOffice, placementError } from '../../lib/officeSpace';
@@ -22,6 +23,7 @@ import { EditModeOverlay } from './EditModeOverlay';
 import '../../styles/office.css';
 
 export function OfficeView({ onBack }: { onBack: () => void }) {
+  useEffect(() => officeShown(), []);
   const canvasRef = useRef<HTMLDivElement>(null);
   const storageRef = useRef<HTMLButtonElement>(null);
   const [storageHovered,setStorageHovered]=useState(false);

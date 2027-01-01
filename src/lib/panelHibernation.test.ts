@@ -3,8 +3,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { useInstanceStore } from '../store/instanceStore';
 import { useChatStore } from '../store/chatStore';
 import { usePanelHibernationStore } from '../store/panelHibernationStore';
-import { hibernatePanel, hibernateUnusedPanels, idlePanelIds, wakePanel } from './panelHibernation';
-import { forgetPanelActivity, noteTerminalInput, setPanelViewed, touchPanel } from './panelActivityClock';
+import { hibernatePanel, hibernateUnusedPanels, idlePanelIds, keepingAwake, panelRest, wakePanel } from './panelHibernation';
+import { forgetPanelActivity, idleTime, setIdleTime, setPanelViewed, touchPanel } from './panelActivityClock';
+import { setHeldMessages } from './heldMessages';
 import { setPanelDraft } from '../hooks/usePanelDraft';
 import { useLayoutStore } from '../store/layoutStore';
 import { useSettingsStore } from '../store/settingsStore';
@@ -96,16 +97,21 @@ it('keeps sleeping on a failed wake so the user can retry', async () => {
 
 function oldPanel(minutes = 30) {
   const id = idlePanel();
-  useInstanceStore.getState().updateInstance(id, { hibernation: { sleeping: false, idleMs: minutes * 60_000 } });
+  setIdleTime(id, minutes * 60_000);
   return id;
 }
+/** What Rust answers about quiet panels; panel_hibernate is counted apart. */
+function awake(reasons: Record<string, string>) {
+  vi.mocked(invoke).mockImplementation(async command => command === 'panels_keeping_awake' ? reasons : undefined);
+}
+const slept = () => vi.mocked(invoke).mock.calls.filter(c => c[0] === 'panel_hibernate').map(c => (c[1] as { id: string }).id);
 
 it('bulk hibernation uses a 30-minute threshold even when automatic hibernation is disabled', async () => {
   useSettingsStore.setState(s => ({ settings: { ...s.settings, panelHibernationMinutes: 0 } }));
   const fresh = oldPanel(29.999), eligible = oldPanel();
   expect(idlePanelIds()).toEqual([eligible]);
   expect(await hibernateUnusedPanels()).toEqual({ hibernated: 1, skipped: 0, failed: 0 });
-  expect(useInstanceStore.getState().instances.get(fresh)?.hibernation?.sleeping).toBe(false);
+  expect(useInstanceStore.getState().instances.get(fresh)?.hibernation?.sleeping).not.toBe(true);
   expect(useSettingsStore.getState().settings.panelHibernationMinutes).toBe(0);
 });
 
@@ -114,9 +120,7 @@ it('bulk cleanup protects tasks, focus, drafts, unknown activity and non-agent p
   const focused = oldPanel(); setPanelViewed(focused, true);
   const starting = oldPanel(); useInstanceStore.getState().setStatus(starting, 'starting');
   const draft = oldPanel(); setPanelDraft(draft, 'text', 'unsent');
-  const terminalDraft = oldPanel(); noteTerminalInput(terminalDraft, 'unsent');
-  // Seed an old timer too: the draft itself must protect the panel.
-  useInstanceStore.getState().updateInstance(terminalDraft, { hibernation: { sleeping: false, idleMs: 3600_000 } });
+  const message = oldPanel(); setHeldMessages(message, 1);
   const sleeping = oldPanel(); useInstanceStore.getState().updateInstance(sleeping, { hibernation: { sleeping: true, idleMs: 3600_000 } });
   const waking = oldPanel(); usePanelHibernationStore.setState({ phases: { [waking]: 'waking' } });
   const unknown = oldPanel(); useChatStore.getState().destroySession(unknown);
@@ -138,28 +142,67 @@ it('immediately resets old idle time on interaction and a brief focus, without w
   expect(idlePanelIds()).toEqual([]);
   expect(await hibernateUnusedPanels()).toEqual({ hibernated: 0, skipped: 0, failed: 0 });
   expect(invoke).not.toHaveBeenCalled();
-  expect(useInstanceStore.getState().instances.get(touched)?.hibernation?.idleMs).toBe(0);
+  expect(idleTime(touched)).toBe(0);
 });
 
 it('rechecks queued panels when new activity arrives and deduplicates repeated bulk clicks', async () => {
   const firstId = oldPanel(), touched = oldPanel(), busy = oldPanel();
   let finish!: () => void;
-  vi.mocked(invoke).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  vi.mocked(invoke).mockImplementation(command => command === 'panels_keeping_awake' ? Promise.resolve({})
+    : new Promise<void>(resolve => { finish = resolve; }));
   const first = hibernateUnusedPanels(), second = hibernateUnusedPanels();
   expect(second).toBe(first);
-  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(slept()).toHaveLength(1));
   touchPanel(touched); useChatStore.getState().setStreaming(busy, true);
   finish();
   expect(await first).toEqual({ hibernated: 1, skipped: 2, failed: 0 });
-  expect(invoke).toHaveBeenCalledWith('panel_hibernate', expect.objectContaining({ id: firstId }));
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(slept()).toEqual([firstId]);
 });
 
 it('keeps failed panels alive, continues the batch and permits a retry', async () => {
   const failed = oldPanel(), success = oldPanel();
-  vi.mocked(invoke).mockRejectedValueOnce(new Error('Preview could not be saved'));
+  let failures = 1;
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === 'panel_hibernate' && failures-- > 0) throw new Error('Preview could not be saved');
+  });
   expect(await hibernateUnusedPanels()).toEqual({ hibernated: 1, skipped: 0, failed: 1 });
-  expect(useInstanceStore.getState().instances.get(failed)?.hibernation?.sleeping).toBe(false);
+  expect(useInstanceStore.getState().instances.get(failed)?.hibernation?.sleeping).not.toBe(true);
   expect(useInstanceStore.getState().instances.get(success)?.hibernation?.sleeping).toBe(true);
   expect(await hibernateUnusedPanels()).toEqual({ hibernated: 1, skipped: 0, failed: 0 });
+});
+
+function oldTerminal(provider: 'claude' | 'codex' | 'antigravity', conversation?: string) {
+  const id = useInstanceStore.getState().addInstance({ ...config, agentProvider: provider, panelView: 'terminal' }, provider);
+  useInstanceStore.getState().updateInstance(id, { status: 'running', antigravityConversationId: conversation });
+  setIdleTime(id, 3600_000);
+  return id;
+}
+
+it('lets quiet terminals sleep unless Rust names a reason, and says which', async () => {
+  const empty = oldTerminal('antigravity', 'saved'), draft = oldTerminal('antigravity', 'saved'), server = oldTerminal('claude');
+  // Nothing could be resumed without a saved conversation.
+  const unsaved = oldTerminal('antigravity');
+  const recent = oldTerminal('claude'); setIdleTime(recent, 60_000);
+  awake({ [draft]: 'draft', [server]: 'server' });
+  expect(await panelRest()).toEqual({ ready: [empty], awake: { [draft]: 'draft', [server]: 'server', [recent]: 'recent' } });
+  await hibernateUnusedPanels();
+  expect(slept()).toEqual([empty]);
+  expect(useInstanceStore.getState().instances.get(unsaved)?.hibernation?.sleeping).not.toBe(true);
+});
+
+it('trusts an unreadable screen only when the agent itself reports that it rests', async () => {
+  const chat = oldPanel(), terminal = oldTerminal('antigravity', 'saved');
+  awake({ [chat]: 'unclear', [terminal]: 'unclear' });
+  expect(await keepingAwake([chat, terminal], 30)).toEqual({ [terminal]: 'unclear' });
+  // No look at the programs of this PC for nothing.
+  vi.mocked(invoke).mockClear();
+  expect(await keepingAwake([], 30)).toEqual({});
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it('sleeps nothing when Rust cannot answer', async () => {
+  const id = oldPanel();
+  vi.mocked(invoke).mockRejectedValue(new Error('gone'));
+  await expect(hibernateUnusedPanels()).rejects.toThrow('gone');
+  expect(useInstanceStore.getState().instances.get(id)?.hibernation?.sleeping).not.toBe(true);
 });

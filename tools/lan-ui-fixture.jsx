@@ -54,7 +54,7 @@ useInstanceStore.setState({ instances: new Map(panels.map(panel => [panel.id, {
 panels.push({ ...panels[0], id: 'host-chat', name: 'Chat', kind: 'chat', terminalInput: false });
 const setStatus = connected => useLanStore.getState().setStatus({
   sharing: true, deviceId: 'viewer', name: 'Viewer', fingerprint: '', port: 43721, addresses: [], pendingRequests: [],
-  peers: [{ deviceId: 'owner', name: 'Host PC', address: '192.168.1.2', connected, registryReady: true, panels }],
+  peers: [{ deviceId: 'owner', name: 'Host PC', address: '192.168.1.2', connected, registryReady: true, panels: structuredClone(panels) }],
 });
 setStatus(true);
 const root = createRoot(document.getElementById('root'));

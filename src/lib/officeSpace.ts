@@ -158,10 +158,9 @@ const ROOM_FOR: Partial<Record<WorkerActivity, string>> = {
   reading_file: 'archive', searching_files: 'archive', running_command: 'server_room', searching_web: 'computer_lab',
   awaiting_permission: 'manager_office', error: 'maintenance',
 };
-export function workerDestination(layout: OfficeLayout, activity: WorkerActivity, index: number, occupied: Set<string> = new Set()): GridPosition {
+export function workerDestination(layout: OfficeLayout, activity: WorkerActivity, index: number, occupied: Set<string> = new Set(), blocked = blockedCells(layout)): GridPosition {
   const roomType = ROOM_FOR[activity] ?? 'open_floor';
   const room = layout.rooms.find(r => r.type === roomType);
-  const blocked = blockedCells(layout);
   const b = room?.bounds ?? { x: 0, y: 0, w: layout.width, h: layout.height };
   const candidates: GridPosition[] = [];
   // Walk to a free tile near a station, never into the furniture itself.

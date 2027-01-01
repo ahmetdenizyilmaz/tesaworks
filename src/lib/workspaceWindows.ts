@@ -29,7 +29,30 @@ export function panelWorkspace(panelId: string): DetachedWorkspace | undefined {
   }
 }
 
+const pageListeners = new Set<() => void>();
+/** Called when a separate window has a new, empty page to draw in. */
+export function onDetachedPage(listener: () => void): () => void {
+  pageListeners.add(listener);
+  return () => { pageListeners.delete(listener); };
+}
+/** F5 gives the window a new page. Without this it would stay empty. */
+function followPage(id: string, child: Window) {
+  child.addEventListener('pagehide', () => {
+    const old = child.document;
+    const wait = () => {
+      if (child.closed || detachedViews.get(id) !== child) return;
+      if (child.document === old || !child.document.getElementById('detached-root')) { setTimeout(wait, 30); return; }
+      copyWindowStyles(child.document);
+      child.document.documentElement.dataset.workspaceWindow = windowLabel(id);
+      followPage(id, child);
+      for (const listener of pageListeners) listener();
+    };
+    setTimeout(wait, 30);
+  }, { once: true });
+}
+
 export function copyWindowStyles(target: Document) {
+  if (!target.head || !target.documentElement) return; // just being replaced
   target.querySelectorAll('[data-tessera-style]').forEach(node => node.remove());
   for (const node of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
     const clone = node.cloneNode(true) as HTMLElement;
@@ -64,6 +87,7 @@ export function ensureDetachedView(workspace: DetachedWorkspace): Promise<Window
     detachedViews.set(workspace.id, child);
     copyWindowStyles(child.document);
     child.document.documentElement.dataset.workspaceWindow = windowLabel(workspace.id);
+    followPage(workspace.id, child);
     const native = new NativeWindow(windowLabel(workspace.id));
     const saveBounds = async () => {
       if (disposing.has(workspace.id) || exiting) return;

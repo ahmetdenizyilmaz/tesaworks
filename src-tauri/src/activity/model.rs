@@ -139,6 +139,20 @@ pub struct Prompt {
     pub at: i64,
 }
 impl Record {
+    /// A turn that nothing reports about any more.
+    pub fn settle(&mut self) {
+        if self.status != "running" { return; }
+        self.status = if self.response.is_empty() { "interrupted" } else { "completed" }.into();
+        self.current_tool = None;
+    }
+    /// Without the conversation: for lists that only show what is going on.
+    pub fn brief(mut self) -> Self {
+        if let Some((end, _)) = self.prompt.char_indices().nth(400) { self.prompt.truncate(end); }
+        self.response.clear();
+        self.response_parts.clear();
+        self.prompt_parts.clear();
+        self
+    }
     pub fn turn(id: String, actor: Actor, session_id: String, at: i64) -> Self {
         Self {
             id,

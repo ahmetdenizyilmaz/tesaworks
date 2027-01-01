@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Terminal, ITerminalOptions } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
+import { setTerminalWatched } from './terminalPace';
 import { TerminalJournal, type TerminalCursor, type TerminalEvent } from './terminalJournal';
 
 export interface TerminalViewport { cols: number; rows: number; inputSession: string; controlId: string }
@@ -26,15 +27,26 @@ const sources = new Map<string, (options?: TerminalReadOptions) => Promise<Termi
 const previews = new Map<string, () => { text: string; terminal: boolean; fontSize: number; fontFamily: string }>();
 export function readTerminalPreview(id: string) { return previews.get(id)?.(); }
 const MAX_SNAPSHOT_BYTES = 800 * 1024;
+/** A viewer asks again at least every second. Longer gaps are network trouble. */
+const FOLLOW_MS = 15_000;
 
 /** Share the rendered VT state, never a truncated tail of raw PTY output. */
 export function registerSharedTerminal(id: string, terminal: Terminal, serializer: Pick<SerializeAddon, 'serialize'>,
   sizing?: { setRemoteSize(size: TerminalViewport): Promise<void>; releaseRemoteSize(): void }) {
   let alive = true;
+  // Recorded only while another computer follows this terminal.
   const journal = new TerminalJournal();
+  journal.record(false);
+  let following: ReturnType<typeof setTimeout> | undefined;
+  const unfollow = () => { clearTimeout(following); journal.record(false); setTerminalWatched(id, false); };
+  const follow = () => {
+    clearTimeout(following);
+    if (!journal.active) { journal.record(true); setTerminalWatched(id, true); }
+    following = setTimeout(unfollow, FOLLOW_MS);
+  };
   const originalWrite = terminal.write;
   terminal.write = (data, callback) => originalWrite.call(terminal, data, () => {
-    journal.data(typeof data === 'string' ? data : new TextDecoder().decode(data));
+    journal.data(typeof data === 'string' ? data : journal.active ? new TextDecoder().decode(data) : ' ');
     callback?.();
   });
   const resized = terminal.onResize(size => journal.resize(size.cols, size.rows));
@@ -50,6 +62,7 @@ export function registerSharedTerminal(id: string, terminal: Terminal, serialize
     if (hadOwner) terminal.write('', () => { if (alive && !owner) sizing?.releaseRemoteSize(); });
   };
   const snapshot = async (options?: TerminalReadOptions): Promise<TerminalSnapshot> => {
+    if (options?.stream && alive) follow();
     if (options?.viewport && sizing) {
       const viewport = options.viewport;
       if (!retired.has(viewport.controlId)) {
@@ -116,7 +129,7 @@ export function registerSharedTerminal(id: string, terminal: Terminal, serialize
   previews.set(id, preview);
   const dispose = () => {
     alive = false;
-    clearTimeout(expiry); resized.dispose(); journal.dispose();
+    clearTimeout(expiry); if (journal.active) unfollow(); resized.dispose(); journal.dispose();
     terminal.write = originalWrite;
     if (sources.get(id) === snapshot) sources.delete(id);
     if (previews.get(id) === preview) previews.delete(id);

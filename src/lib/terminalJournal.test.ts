@@ -34,3 +34,16 @@ describe('shared terminal output journal', () => {
     const closing = log.wait(idle); log.dispose(); await closing;
   });
 });
+
+it('keeps nothing without a reader, and then asks an old cursor to start over', () => {
+  const journal = new TerminalJournal();
+  const cursor = { streamId: journal.streamId, sequence: journal.sequence };
+  journal.record(false);
+  expect(journal.read(cursor)).toEqual([]);
+  journal.data('missed');
+  journal.record(true);
+  expect(journal.read(cursor)).toBeNull();
+  const fresh = { streamId: journal.streamId, sequence: journal.sequence };
+  journal.data('seen');
+  expect(journal.read(fresh)).toMatchObject([{ data: 'seen' }]);
+});

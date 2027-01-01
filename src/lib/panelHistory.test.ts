@@ -334,6 +334,22 @@ it('remaps live recent panels across workspace reload and clears obsolete undo h
   expect(JSON.parse(localStorage.getItem(RECENT_PANELS_KEY)!).entries[0].saved.panel.id).toBe(saved.panel.id);
 });
 
+it('writes many panels once, skips unchanged ones and leaves room for the workspace', () => {
+  const saved = captureClosedPanel(agent())!;
+  const named = (i: number, name = 'x') => ({ saved: { ...saved, panel: { ...saved.panel, id: `p${i}`, name, instance: undefined } }, touch: false });
+  const write = vi.spyOn(localStorage, 'setItem');
+  const writes = () => write.mock.calls.filter(c => c[0] === RECENT_PANELS_KEY).length;
+  const many = [1, 2, 3].map(i => named(i));
+  recents.getState().rememberAll(many); recents.getState().rememberAll(many);
+  expect(writes()).toBe(1);
+  recents.getState().rememberAll([1, 2, 3].map(i => named(i, 'y'.repeat(400_000))));
+  expect(recents.getState().entries.length).toBeGreaterThanOrEqual(3);
+  const text = localStorage.getItem(RECENT_PANELS_KEY)!;
+  expect(text.length).toBeLessThan(1_001_000);
+  expect(JSON.parse(text).entries).toHaveLength(2);
+  write.mockRestore();
+});
+
 it('bounds the persistent recent list and refreshes provider identity without duplicating a panel', () => {
   const id = agent(); const saved = captureClosedPanel(id)!;
   for (let i = 0; i < 55; i++) recents.getState().remember({ ...saved,

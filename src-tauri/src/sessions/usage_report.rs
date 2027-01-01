@@ -10,8 +10,8 @@
 //!   turns made through TesaWorks since recording began.
 //!
 //! Every `.jsonl` under each Claude home's `projects/` is parsed once and kept
-//! in memory keyed by its modification time and size, so a report after the
-//! first one only re-reads files that changed. Assistant messages are
+//! in memory. Agents only add lines to these files, which can hold gigabytes:
+//! a report after the first one reads just the new lines. Assistant messages are
 //! de-duplicated by `message.id` + `requestId`: the CLI appends a new line for
 //! the same message as content streams in, and counting each line would
 //! multiply the totals (on this machine more than half of the lines are such
@@ -21,9 +21,9 @@ use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::{BufRead, Read};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 /// USD per million tokens. Cache writes are 5-minute / 1-hour ephemeral entries.
@@ -112,20 +112,29 @@ impl Tokens {
 pub struct Entry {
     pub at: DateTime<Local>,
     /// claude | codex | antigravity | …
-    pub provider: String,
-    pub model: String,
-    pub session_id: String,
-    pub project: String,
+    pub provider: Arc<str>,
+    // Shared: there are hundreds of thousands of entries, but few sessions.
+    pub model: Arc<str>,
+    pub session_id: Arc<str>,
+    pub project: Arc<str>,
     pub tokens: Tokens,
-    key: Option<String>,
+    key: Option<Arc<str>>,
 }
 
-#[derive(Clone)]
+/// What is known about one file, and how to go on reading it.
 struct FileData {
     modified: Option<SystemTime>,
     len: u64,
+    /// After the last line that was read.
+    offset: u64,
+    /// Its first bytes. Another start means that it is another file.
+    head: Vec<u8>,
+    reader: Reader,
     entries: Vec<Entry>,
+    seen: HashSet<Arc<str>>,
 }
+
+enum Reader { Claude { session: Arc<str>, project: Arc<str> }, Codex(Box<CodexReader>) }
 
 static CACHE: Mutex<Option<HashMap<PathBuf, FileData>>> = Mutex::new(None);
 
@@ -133,19 +142,71 @@ fn file_stamp(path: &Path) -> (Option<SystemTime>, u64) {
     std::fs::metadata(path).map(|m| (m.modified().ok(), m.len())).unwrap_or((None, 0))
 }
 
-fn cached_file<'a>(cache: &'a mut HashMap<PathBuf, FileData>, path: &Path, codex: bool) -> &'a FileData {
-    let (modified, len) = file_stamp(path);
-    let parse = || FileData { modified, len, entries: if codex { parse_codex_file(path) } else { parse_file(path) } };
-    match cache.entry(path.to_path_buf()) {
-        std::collections::hash_map::Entry::Occupied(e) => {
-            let old = e.into_mut();
-            if modified.is_none() || modified != old.modified || len != old.len {
-                *old = parse();
-            }
-            old
-        }
-        std::collections::hash_map::Entry::Vacant(e) => e.insert(parse()),
+impl FileData {
+    fn new(path: &Path, codex: bool) -> Self {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let reader = if codex { Reader::Codex(Box::new(CodexReader::new(stem))) } else {
+            Reader::Claude { session: stem.into(), project: path.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or("").into() }
+        };
+        Self { modified: None, len: 0, offset: 0, head: vec![], reader, entries: vec![], seen: HashSet::new() }
     }
+
+    fn update(&mut self, path: &Path) {
+        let (modified, len) = file_stamp(path);
+        if modified.is_some() && modified == self.modified && len == self.len { return; }
+        if self.read(path).is_none() { *self = Self::new(path, matches!(self.reader, Reader::Codex(_))); }
+        (self.modified, self.len) = (modified, len);
+    }
+
+    /// The lines that are new. `None`: the file is gone or cannot be read.
+    fn read(&mut self, path: &Path) -> Option<()> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut head = vec![];
+        file.by_ref().take(256).read_to_end(&mut head).ok()?;
+        if file.metadata().ok()?.len() < self.offset || !head.starts_with(&self.head) {
+            *self = Self::new(path, matches!(self.reader, Reader::Codex(_)));
+        }
+        file.seek(SeekFrom::Start(self.offset)).ok()?;
+        let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
+        let mut bytes = vec![];
+        loop {
+            bytes.clear();
+            if reader.read_until(b'\n', &mut bytes).ok()? == 0 { break; }
+            // The agent may still be writing the last line.
+            if !bytes.ends_with(b"\n") && serde_json::from_slice::<serde::de::IgnoredAny>(&bytes).is_err() { break; }
+            self.offset += bytes.len() as u64;
+            self.line(&String::from_utf8_lossy(&bytes));
+        }
+        head.truncate(self.offset.min(256) as usize);
+        self.head = head;
+        Some(())
+    }
+
+    fn line(&mut self, line: &str) {
+        let entry = match &mut self.reader {
+            Reader::Claude { session, project } => entry_from_line(line, session, project),
+            Reader::Codex(codex) => {
+                let found = codex.line(line);
+                // Records say more than the older counters; never add up both.
+                if found.as_ref().is_some_and(|(_, record)| *record) && !codex.has_records { codex.has_records = true; self.entries.clear(); }
+                found.filter(|(_, record)| *record || !codex.has_records).map(|(entry, _)| entry)
+            }
+        };
+        let Some(mut entry) = entry else { return };
+        if let Some(key) = &entry.key { if !self.seen.insert(key.clone()) { return; } }
+        if let Some(last) = self.entries.last() {
+            for (new, old) in [(&mut entry.provider, &last.provider), (&mut entry.model, &last.model), (&mut entry.session_id, &last.session_id), (&mut entry.project, &last.project)] {
+                if new == old { *new = old.clone(); }
+            }
+        }
+        self.entries.push(entry);
+    }
+}
+
+fn cached_file<'a>(cache: &'a mut HashMap<PathBuf, FileData>, path: &Path, codex: bool) -> &'a FileData {
+    let data = cache.entry(path.to_path_buf()).or_insert_with(|| FileData::new(path, codex));
+    data.update(path);
+    data
 }
 
 pub fn entry_from_line(line: &str, fallback_session: &str, fallback_project: &str) -> Option<Entry> {
@@ -179,38 +240,18 @@ pub fn entry_from_line(line: &str, fallback_session: &str, fallback_project: &st
         None => tokens.unpriced = tokens.total(),
     }
     let key = match (message["id"].as_str(), value["requestId"].as_str()) {
-        (Some(id), Some(request)) => Some(format!("{id}:{request}")),
+        (Some(id), Some(request)) => Some(format!("{id}:{request}").into()),
         _ => None,
     };
     Some(Entry {
         at,
         provider: "claude".into(),
-        model,
-        session_id: value["sessionId"].as_str().unwrap_or(fallback_session).to_string(),
-        project: value["cwd"].as_str().unwrap_or(fallback_project).to_string(),
+        model: model.into(),
+        session_id: value["sessionId"].as_str().unwrap_or(fallback_session).into(),
+        project: value["cwd"].as_str().unwrap_or(fallback_project).into(),
         tokens,
         key,
     })
-}
-
-fn lines(path: &Path) -> impl Iterator<Item = String> {
-    let file = std::fs::File::open(path).ok();
-    let mut reader = file.map(std::io::BufReader::new);
-    let mut bytes = Vec::new();
-    std::iter::from_fn(move || {
-        let reader = reader.as_mut()?;
-        bytes.clear();
-        match reader.read_until(b'\n', &mut bytes) {
-            Ok(0) | Err(_) => None,
-            Ok(_) => Some(String::from_utf8_lossy(&bytes).into_owned()),
-        }
-    })
-}
-
-fn parse_file(path: &Path) -> Vec<Entry> {
-    let session = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-    let project = path.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or("").to_string();
-    lines(path).filter_map(|line| entry_from_line(&line, &session, &project)).collect()
 }
 
 pub fn codex_sessions_dir() -> PathBuf {
@@ -239,65 +280,57 @@ fn codex_tokens(usage: &Value) -> Option<Tokens> {
 /// The session is the first `session_meta`'s `session_id`: a sub-agent rollout
 /// names the thread that spawned it there (and appends that thread's meta
 /// later), so its usage counts under the panel's thread; a fork names itself.
-pub fn parse_codex_file(path: &Path) -> Vec<Entry> {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let mut session = stem.rsplit('-').next().unwrap_or(stem).to_string();
-    let mut session_known = false;
-    let mut project = String::new();
-    let mut model = String::new();
-    let mut records = vec![];
-    let mut counts = vec![];
-    let mut last_total: Option<Value> = None;
-    for line in lines(path) {
+struct CodexReader {
+    session: Arc<str>,
+    session_known: bool,
+    project: Arc<str>,
+    model: Arc<str>,
+    last_total: Option<Value>,
+    has_records: bool,
+}
+impl CodexReader {
+    fn new(stem: &str) -> Self {
+        Self { session: stem.rsplit('-').next().unwrap_or(stem).into(), session_known: false, project: "".into(), model: "".into(), last_total: None, has_records: false }
+    }
+    /// An entry, and whether it comes from a `token_usage_record`.
+    fn line(&mut self, line: &str) -> Option<(Entry, bool)> {
         if !line.contains("token_usage_record") && !line.contains("token_count") && !line.contains("turn_context") && !line.contains("session_meta") {
-            continue;
+            return None;
         }
-        let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
+        let value: Value = serde_json::from_str(line).ok()?;
         let payload = &value["payload"];
         let at = value["timestamp"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Local));
-        match value["type"].as_str() {
-            Some("session_meta") => {
-                if !session_known {
+        let entry = |reader: &Self, usage: &Value, key: Option<Arc<str>>| Some(Entry { at: at?, provider: "codex".into(), model: reader.model.clone(),
+            session_id: reader.session.clone(), project: reader.project.clone(), tokens: codex_tokens(usage)?, key });
+        match value["type"].as_str()? {
+            kind @ ("session_meta" | "turn_context") => {
+                if kind == "session_meta" && !self.session_known {
                     if let Some(id) = payload["session_id"].as_str().or(payload["id"].as_str()) {
-                        session = id.into();
-                        session_known = true;
+                        self.session = id.into();
+                        self.session_known = true;
                     }
                 }
-                if let Some(cwd) = payload["cwd"].as_str() {
-                    project = cwd.into();
-                }
-                if let Some(m) = payload["model"].as_str() {
-                    model = m.into();
-                }
+                if let Some(cwd) = payload["cwd"].as_str() { self.project = cwd.into(); }
+                if let Some(model) = payload["model"].as_str() { self.model = model.into(); }
+                None
             }
-            Some("turn_context") => {
-                if let Some(m) = payload["model"].as_str() {
-                    model = m.into();
-                }
-                if let Some(cwd) = payload["cwd"].as_str() {
-                    project = cwd.into();
-                }
-            }
-            Some("token_usage_record") => {
-                if let (Some(at), Some(tokens)) = (at, codex_tokens(&payload["usage"])) {
-                    records.push(Entry { at, provider: "codex".into(), model: model.clone(), session_id: session.clone(), project: project.clone(), tokens,
-                        key: payload["response_id"].as_str().map(|r| format!("codex:{r}")) });
-                }
-            }
-            Some("event_msg") if payload["type"] == "token_count" => {
+            "token_usage_record" => Some((entry(self, &payload["usage"], payload["response_id"].as_str().map(|r| format!("codex:{r}").into()))?, true)),
+            "event_msg" if payload["type"] == "token_count" => {
                 let total = &payload["info"]["total_token_usage"];
-                if total.is_null() || last_total.as_ref() == Some(total) {
-                    continue;
-                }
-                last_total = Some(total.clone());
-                if let (Some(at), Some(tokens)) = (at, codex_tokens(&payload["info"]["last_token_usage"])) {
-                    counts.push(Entry { at, provider: "codex".into(), model: model.clone(), session_id: session.clone(), project: project.clone(), tokens, key: None });
-                }
+                if total.is_null() || self.last_total.as_ref() == Some(total) { return None; }
+                self.last_total = Some(total.clone());
+                Some((entry(self, &payload["info"]["last_token_usage"], None)?, false))
             }
-            _ => {}
+            _ => None,
         }
     }
-    if records.is_empty() { counts } else { records }
+}
+
+#[cfg(test)]
+fn parse_codex_file(path: &Path) -> Vec<Entry> {
+    let mut data = FileData::new(path, true);
+    data.update(path);
+    data.entries
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -408,7 +441,7 @@ fn group_periods(entries: &[&Entry], key: impl Fn(&Entry) -> String) -> Vec<Peri
     let mut rows: BTreeMap<String, (BTreeSet<String>, u64, Tokens)> = BTreeMap::new();
     for entry in entries {
         let row = rows.entry(key(entry)).or_default();
-        row.0.insert(entry.model.clone());
+        row.0.insert(entry.model.to_string());
         row.1 += 1;
         row.2.add(&entry.tokens);
     }
@@ -420,10 +453,10 @@ fn group_periods(entries: &[&Entry], key: impl Fn(&Entry) -> String) -> Vec<Peri
 pub fn build_report(entries: &[Entry], start: &str, end: &str) -> Report {
     let day = |entry: &Entry| entry.at.format("%Y-%m-%d").to_string();
     let selected: Vec<&Entry> = entries.iter().filter(|e| { let d = day(e); d.as_str() >= start && d.as_str() <= end }).collect();
-    let mut models: BTreeMap<(String, String), (u64, Tokens)> = BTreeMap::new();
-    let mut providers: BTreeMap<String, (BTreeSet<String>, u64, Tokens)> = BTreeMap::new();
+    let mut models: BTreeMap<(Arc<str>, Arc<str>), (u64, Tokens)> = BTreeMap::new();
+    let mut providers: BTreeMap<Arc<str>, (BTreeSet<Arc<str>>, u64, Tokens)> = BTreeMap::new();
     let mut sessions: BTreeMap<String, SessionRow> = BTreeMap::new();
-    let mut projects: BTreeMap<String, (BTreeSet<String>, u64, Tokens)> = BTreeMap::new();
+    let mut projects: BTreeMap<Arc<str>, (BTreeSet<Arc<str>>, u64, Tokens)> = BTreeMap::new();
     let mut totals = Tokens::default();
     for entry in &selected {
         totals.add(&entry.tokens);
@@ -436,10 +469,10 @@ pub fn build_report(entries: &[Entry], start: &str, end: &str) -> Report {
         provider.2.add(&entry.tokens);
         let at = entry.at.timestamp_millis();
         let session = sessions.entry(format!("{}:{}", entry.provider, entry.session_id)).or_insert_with(|| SessionRow {
-            provider: entry.provider.clone(), session_id: entry.session_id.clone(), project: entry.project.clone(), models: vec![], first_at: at, last_at: at, messages: 0, tokens: Tokens::default(),
+            provider: entry.provider.to_string(), session_id: entry.session_id.to_string(), project: entry.project.to_string(), models: vec![], first_at: at, last_at: at, messages: 0, tokens: Tokens::default(),
         });
-        if !session.models.contains(&entry.model) {
-            session.models.push(entry.model.clone());
+        if !session.models.iter().any(|m| **m == *entry.model) {
+            session.models.push(entry.model.to_string());
         }
         session.first_at = session.first_at.min(at);
         session.last_at = session.last_at.max(at);
@@ -454,17 +487,17 @@ pub fn build_report(entries: &[Entry], start: &str, end: &str) -> Report {
     sessions.sort_by_key(|s| std::cmp::Reverse(s.last_at));
     let mut models: Vec<ModelRow> = models
         .into_iter()
-        .map(|((provider, model), (messages, tokens))| ModelRow { priced: tokens.unpriced == 0 && tokens.total() > 0, provider, model, messages, tokens })
+        .map(|((provider, model), (messages, tokens))| ModelRow { priced: tokens.unpriced == 0 && tokens.total() > 0, provider: provider.to_string(), model: model.to_string(), messages, tokens })
         .collect();
     models.sort_by(|a, b| b.tokens.cost.partial_cmp(&a.tokens.cost).unwrap_or(std::cmp::Ordering::Equal).then(b.tokens.total().cmp(&a.tokens.total())));
     let mut projects: Vec<ProjectRow> = projects
         .into_iter()
-        .map(|(project, (sessions, messages, tokens))| ProjectRow { project, sessions: sessions.len() as u64, messages, tokens })
+        .map(|(project, (sessions, messages, tokens))| ProjectRow { project: project.to_string(), sessions: sessions.len() as u64, messages, tokens })
         .collect();
     projects.sort_by(|a, b| b.tokens.cost.partial_cmp(&a.tokens.cost).unwrap_or(std::cmp::Ordering::Equal).then(b.tokens.total().cmp(&a.tokens.total())));
     let providers = providers
         .into_iter()
-        .map(|(provider, (sessions, messages, tokens))| ProviderRow { provider, sessions: sessions.len() as u64, messages, tokens })
+        .map(|(provider, (sessions, messages, tokens))| ProviderRow { provider: provider.to_string(), sessions: sessions.len() as u64, messages, tokens })
         .collect();
     Report {
         daily: group_periods(&selected, day),
@@ -510,9 +543,9 @@ fn activity_entries(db: &crate::db::Database) -> Result<Vec<Entry>, String> {
             provider: value["actor"]["provider"].as_str().unwrap_or("unknown").into(),
             model: value["actor"]["model"].as_str().unwrap_or("").into(),
             session_id: value["sessionId"].as_str().unwrap_or("").into(),
-            project: value["actor"]["name"].as_str().map(|n| format!("(panel) {n}")).unwrap_or_default(),
+            project: value["actor"]["name"].as_str().map(|n| format!("(panel) {n}")).unwrap_or_default().into(),
             tokens,
-            key: value["id"].as_str().map(|id| format!("activity:{id}")),
+            key: value["id"].as_str().map(|id| format!("activity:{id}").into()),
         });
     }
     Ok(entries)
@@ -562,15 +595,15 @@ fn codex_totals(root: &Path, ids: &[String], cache: &mut HashMap<PathBuf, FileDa
     for path in files {
         if rollout_owner(&path).is_some_and(|id| !totals.contains_key(&id)) { continue; }
         for entry in &cached_file(cache, &path, true).entries {
-            let Some(info) = totals.get_mut(&entry.session_id) else { continue };
+            let Some(info) = totals.get_mut(&*entry.session_id) else { continue };
             if entry.key.as_ref().is_some_and(|key| !seen.insert(key.clone())) { continue; }
             info.input_tokens += entry.tokens.input;
             info.output_tokens += entry.tokens.output;
             info.cache_read_tokens += entry.tokens.cache_read;
             info.cache_write_tokens += entry.tokens.cache_write;
             info.message_count += 1;
-            if !entry.model.is_empty() && !info.models.contains(&entry.model) {
-                info.models.push(entry.model.clone());
+            if !entry.model.is_empty() && !info.models.iter().any(|m| **m == *entry.model) {
+                info.models.push(entry.model.to_string());
             }
         }
     }
@@ -612,7 +645,7 @@ pub fn session_totals(path: &Path) -> super::usage_parser::UsageInfo {
         info.total_cost_usd += entry.tokens.cost;
         info.message_count += 1;
         info.priced = info.priced || entry.tokens.unpriced == 0;
-        models.insert(entry.model.clone());
+        models.insert(entry.model.to_string());
     }
     info.models = models.into_iter().collect();
     info
@@ -692,6 +725,53 @@ mod tests {
     }
 
     #[test]
+    fn a_growing_file_is_read_on_from_where_it_ended() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("tesaworks-usage-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let add = |path: &Path, text: &str| std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
+        let same = |path: &Path, data: &mut FileData, codex: bool| {
+            let before = data.offset;
+            data.update(path);
+            let mut whole = FileData::new(path, codex);
+            whole.update(path);
+            let list = |d: &FileData| d.entries.iter().map(|e| (e.at, e.model.to_string(), e.session_id.to_string(), e.tokens.clone(), e.key.clone())).collect::<Vec<_>>();
+            assert_eq!(list(data), list(&whole));
+            (data.offset - before.min(data.offset), data.entries.len())
+        };
+        let usage = || json!({"input_tokens": 10, "output_tokens": 5});
+        let at = "2026-10-02T19:35:45.947Z";
+        let (one, two, three) = (line("m1", "r1", "claude-opus-5-5", at, usage()), line("m2", "r2", "claude-opus-5-5", at, usage()), line("m3", "r3", "claude-opus-5-5", at, usage()));
+
+        let path = dir.join("session.jsonl");
+        add(&path, &format!("{one}\n{one}\n"));
+        let mut data = FileData::new(&path, false);
+        assert_eq!(same(&path, &mut data, false).1, 1);
+        // Only the new lines, and a repeat of an old message still counts once.
+        add(&path, &format!("{two}\n{one}\n{}", &three[..40]));
+        assert_eq!(same(&path, &mut data, false), ((two.len() + one.len() + 2) as u64, 2));
+        // The line that was still being written, now complete but without its end.
+        add(&path, &three[40..]);
+        assert_eq!(same(&path, &mut data, false).1, 3);
+        add(&path, "\n");
+        assert_eq!(same(&path, &mut data, false), (1, 3));
+        // Another, longer file under the same name.
+        std::fs::write(&path, format!("{{\"type\":\"summary\",\"text\":\"{}\"}}\n{three}\n", "x".repeat(4000))).unwrap();
+        assert_eq!(same(&path, &mut data, false).1, 1);
+
+        // Codex: once real records appear, the older counters no longer count.
+        let path = dir.join("rollout-abc.jsonl");
+        let count = |n: u64| json!({"timestamp": at, "type":"event_msg", "payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":n},"last_token_usage":{"input_tokens":n,"output_tokens":1}}}});
+        add(&path, &format!("{}\n{}\n", json!({"timestamp": at,"type":"session_meta","payload":{"session_id":"s-1","cwd":"C:/w","model":"gpt-6-astra"}}), count(5)));
+        let mut data = FileData::new(&path, true);
+        assert_eq!(same(&path, &mut data, true).1, 1);
+        add(&path, &format!("{}\n{}\n", json!({"timestamp": at,"type":"token_usage_record","payload":{"response_id":"a","usage":{"input_tokens":7,"output_tokens":2}}}), count(9)));
+        assert_eq!(same(&path, &mut data, true).1, 1);
+        assert!(data.entries[0].tokens.input == 7 && &*data.entries[0].session_id == "s-1");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn session_totals_follow_the_same_rules() {
         let dir = std::env::temp_dir().join(format!("tessera-usage-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -728,8 +808,8 @@ mod tests {
             record("resp_b", "2026-10-03T15:46:00Z"),
         ].join("\n")).unwrap();
         let entries = parse_codex_file(&path);
-        assert_eq!(entries.len(), 3, "records win over token_count events; the repeat is removed by the global key");
-        assert!(entries.iter().all(|e| e.provider == "codex" && e.model == "gpt-6-astra" && e.session_id == "01a10270-7a06-7c91-8d3a-fd0d4b372b7c" && e.project.ends_with("tessera")));
+        assert_eq!(entries.len(), 2, "records win over token_count events; the repeat counts once");
+        assert!(entries.iter().all(|e| &*e.provider == "codex" && &*e.model == "gpt-6-astra" && &*e.session_id == "01a10270-7a06-7c91-8d3a-fd0d4b372b7c" && e.project.ends_with("tessera")));
         assert_eq!((entries[0].tokens.input, entries[0].tokens.cache_read, entries[0].tokens.output, entries[0].tokens.unpriced), (2931, 12288, 302, 15521));
         let mut seen = HashSet::new();
         let unique: Vec<Entry> = entries.into_iter().filter(|e| e.key.as_ref().is_none_or(|k| seen.insert(k.clone()))).collect();
@@ -756,18 +836,18 @@ mod tests {
             json!({"timestamp":"2026-10-03T20:50:00Z","type":"session_meta","payload":{"session_id":"01a10270-7a06-7c91-8d3a-fd0d4b372b7c","id":"01a10270-7a06-7c91-8d3a-fd0d4b372b7c"}}).to_string(),
         ].join("
 ")).unwrap();
-        assert_eq!(parse_codex_file(&sub)[0].session_id, "01a10270-7a06-7c91-8d3a-fd0d4b372b7c");
+        assert_eq!(&*parse_codex_file(&sub)[0].session_id, "01a10270-7a06-7c91-8d3a-fd0d4b372b7c");
         let fork = dir.join("rollout-2026-10-03T23-50-00-ffffffff-1111-2222-3333-444444444444.jsonl");
         std::fs::write(&fork, [
             json!({"timestamp":"2026-10-03T20:50:00Z","type":"session_meta","payload":{"session_id":"ffffffff-1111-2222-3333-444444444444","id":"ffffffff-1111-2222-3333-444444444444","originator":"tessera"}}).to_string(),
             record("resp_fork", "2026-10-03T20:51:00Z"),
         ].join("
 ")).unwrap();
-        assert_eq!(parse_codex_file(&fork)[0].session_id, "ffffffff-1111-2222-3333-444444444444");
+        assert_eq!(&*parse_codex_file(&fork)[0].session_id, "ffffffff-1111-2222-3333-444444444444");
         let fallback = parse_codex_file(&old);
         assert_eq!(fallback.len(), 2);
         assert_eq!(fallback.iter().map(|e| e.tokens.total()).sum::<u64>(), 330);
-        assert_eq!(fallback[0].session_id, "eeeeeeeeeeee", "without session_meta the file name's last segment is the best id available");
+        assert_eq!(&*fallback[0].session_id, "eeeeeeeeeeee", "without session_meta the file name's last segment is the best id available");
         let parent = "01a10270-7a06-7c91-8d3a-fd0d4b372b7c".to_string();
         let requested = [parent.clone(), "eeeeeeeeeeee".into(), "empty".into()];
         let mut cache = HashMap::new();

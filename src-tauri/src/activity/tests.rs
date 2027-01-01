@@ -192,6 +192,66 @@ fn claude_partial_lines_retry_and_reimport_is_idempotent() {
     );
     std::fs::remove_file(path).unwrap();
 }
+#[test]
+fn a_new_question_ends_the_last_turn_and_old_open_turns_are_settled_once() {
+    let mut reader = claude::Transcript::default();
+    reader.consume(&user("u1", "first"), &actor(), "s");
+    let records = reader.consume(&user("u2", "second"), &actor(), "s");
+    assert_eq!(records.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(), ["interrupted", "running"]);
+    reader.consume(&reply("r1", "m1", "an answer", 1, 1), &actor(), "s");
+    assert_eq!(reader.consume(&user("u3", "third"), &actor(), "s")[0].status, "completed");
+
+    let conn = database();
+    let day = 24 * 60 * 60 * 1000;
+    for (id, at, status, response) in [("old", day, "running", "text"), ("silent", day, "running", ""), ("failed", day, "failed", ""), ("fresh", 9 * day, "running", "")] {
+        let mut record = Record::turn(id.into(), actor(), "s".into(), at);
+        (record.status, record.response) = (status.into(), response.into());
+        save(&conn, &record).unwrap();
+    }
+    assert_eq!(settle_old_turns(&conn, 5 * day), Ok(2));
+    assert_eq!(["old", "silent", "failed", "fresh"].map(|id| get(&conn, id).unwrap().unwrap().status), ["completed", "interrupted", "failed", "running"]);
+    assert_eq!(settle_old_turns(&conn, 5 * day), Ok(0));
+}
+
+#[test]
+fn reading_goes_on_after_a_restart_without_losing_or_repeating_usage() {
+    use std::io::Write;
+    let path = std::env::temp_dir().join(format!("tesaworks-position-{}.jsonl", uuid::Uuid::new_v4()));
+    let write = |lines: &[Value], new: bool| {
+        if new { std::fs::write(&path, "").unwrap(); }
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        for line in lines { writeln!(file, "{line}").unwrap(); }
+    };
+    let conn = database();
+    write(&[user("u1", "question"), reply("r1", "m1", "part one", 100, 10)], true);
+    let mut reader = saved_position(&conn, "s");
+    reader.read(&path, &actor(), "s").unwrap();
+    save_position(&conn, "s", &reader).unwrap();
+    write(&[reply("r2", "m2", "part two", 7, 3)], false);
+
+    let mut again = saved_position(&conn, "s");
+    assert!(again.position() > 0 && again.position() == reader.position());
+    let records = again.read(&path, &actor(), "s").unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].response, "part one\n\npart two");
+    assert_eq!(records[0].usage.as_ref().unwrap().output, 13);
+    // Another file under the same name is read from its start.
+    write(&[user("u9", &"another question ".repeat(100))], true);
+    let records = again.read(&path, &actor(), "s").unwrap();
+    assert!(records.iter().any(|r| r.id.ends_with("u9")));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn brief_records_leave_the_conversation_out() {
+    let mut record = Record::turn("a".into(), actor(), "s".into(), 1);
+    record.prompt = "ğ".repeat(500);
+    record.response = "long".into();
+    record.response_parts.push(("1".into(), "long".into()));
+    let brief = record.brief();
+    assert!(brief.prompt.chars().count() == 400 && brief.response.is_empty() && brief.response_parts.is_empty());
+}
+
 fn event(conn: &Connection, active: &mut HashMap<String, String>, method: &str, params: Value) {
     let mut actor = actor();
     actor.provider = "codex".into();

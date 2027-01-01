@@ -9,7 +9,7 @@ try {
   page.on('pageerror', error => { if (!error.message.includes('WebSocket closed')) errors.push(error.message); });
   await page.route('**/held-messages-test', route => route.fulfill({ contentType: 'text/html', body: `<div id="root"></div>
 <script type="module">import RefreshRuntime from '/@react-refresh'; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script>
-<script type="module">await import('/tools/panel-ui-fixture.jsx'); window.held = await import('/src/lib/heldMessages.ts'); window.clock = await import('/src/lib/panelActivityClock.ts');
+<script type="module">await import('/tools/panel-ui-fixture.jsx'); window.held = await import('/src/lib/heldMessages.ts'); window.sleep = await import('/src/lib/panelHibernation.ts');
 window.showMosaic(3); window.held.initHeldMessages(); window.ready = true;</script>` }));
   await page.goto(`${process.argv[2] ?? 'http://127.0.0.1:1420'}/held-messages-test`);
   await page.waitForFunction(() => window.ready && window.calls.some(c => c.command === 'pty_held'));
@@ -27,7 +27,7 @@ window.showMosaic(3); window.held.initHeldMessages(); window.ready = true;</scri
   expect(await notice.evaluate(el => getComputedStyle(el).visibility)).toBe('hidden');
   await expect(notice).toBeVisible();
   await expect(tile.locator('.held-messages')).toContainText('1 message is waiting for you to finish');
-  expect(await page.evaluate(id => window.clock.hasTerminalDraft(id), id)).toBe(true);
+  expect(await page.evaluate(id => window.sleep.hasOpenText(id), id)).toBe(true);
   await hold(2);
   await expect(notice).toContainText('2 messages are waiting');
   await page.waitForTimeout(300);

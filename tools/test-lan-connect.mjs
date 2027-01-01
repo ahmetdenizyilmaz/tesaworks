@@ -106,8 +106,11 @@ try {
   await expect(prompt).toHaveCount(0);
   console.log('PASS incoming requests stay visible over the wizard despite a stale reply; approval errors remain retryable');
 
+  // Its event is lost: whoever comes back to the window still sees the request.
   await page.evaluate(() => window.receiveRequest(true));
-  await expect(prompt).toBeVisible({ timeout: 6000 });
+  await expect(prompt).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(prompt).toBeVisible();
   await prompt.getByRole('button', { name: 'Decline' }).click();
   await expect(prompt).toHaveCount(0);
   const decisions = await page.evaluate(() => window.calls.filter(call => call.command === 'lan_respond_pair_request').map(call => call.args.accept));

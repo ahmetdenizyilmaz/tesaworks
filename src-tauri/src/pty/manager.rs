@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::util::claude_paths;
@@ -21,12 +22,16 @@ struct OutputBuffer {
     unsent: usize,
     /// Terminal modes (`ESC [ ? n h/l`) set in output that is no longer kept.
     modes: std::collections::BTreeMap<u16, bool>,
+    last: Option<Instant>,
+    /// The input box as it was read after that output, for one size.
+    shown: Option<(Option<Instant>, (u16, u16), PromptBox)>,
 }
 
 impl OutputBuffer {
     fn push(&mut self, text: &str) {
         self.bytes.extend_from_slice(text.as_bytes());
         self.unsent += text.len();
+        self.last = Some(Instant::now());
         // Drain if exceeds 1MB - keep last 512KB, from the start of a line so
         // that no escape sequence is cut in half.
         if self.bytes.len() > BUFFER_MAX {
@@ -69,6 +74,9 @@ pub struct PtyInstance {
     output_buffer: Arc<Mutex<OutputBuffer>>,
     kill_flag: Arc<Mutex<bool>>,
     suppress_events: Arc<AtomicBool>,
+    /// Nobody can see this terminal, so its output may arrive in fewer pieces.
+    hidden: Arc<AtomicBool>,
+    started: Instant,
     size: Option<PtySize>,
     // Revokes the hook credential and removes its settings on close/restart.
     _claude_session: Option<super::claude_session::Registration>,
@@ -125,6 +133,8 @@ pub struct PtyManager {
     pub claude_sessions: super::claude_session::ClaudeSessions,
     panel_gates: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     closing: Arc<AtomicBool>,
+    /// Background workers of closed terminals that Claude has not stopped yet.
+    unstopped: Arc<Mutex<Vec<claude_background::Owner>>>,
 }
 
 impl PtyManager {
@@ -134,6 +144,7 @@ impl PtyManager {
             claude_sessions: Default::default(),
             panel_gates: Default::default(),
             closing: Default::default(),
+            unstopped: Default::default(),
         }
     }
 
@@ -154,13 +165,47 @@ impl PtyManager {
     fn stop_panel(&self, id: &str) -> Result<(), String> {
         let instance = self.instances.lock().map_err(|e| e.to_string())?.remove(id);
         if let Some(mut instance) = instance {
-            if let Err(error) = claude_background::stop_owned(instance.claude_background.iter().cloned().collect()) {
-                self.instances.lock().map_err(|e| e.to_string())?.insert(id.into(), instance);
-                return Err(error);
-            }
+            let stopped = claude_background::stop_owned(instance.claude_background.iter().cloned().collect());
+            // The panel is gone for the person, so its program must go as well,
+            // also when Claude is too slow to answer about its worker.
             kill_instance(&mut instance);
+            if let (Err(error), Some(owner)) = (stopped, instance.claude_background.take()) {
+                eprintln!("[claude close] {error}");
+                self.stop_later(owner);
+            }
         }
         Ok(())
+    }
+
+    /// Stop a panel's terminal from another manager. Waits for its start or stop.
+    pub fn stop(&self, id: &str) -> Result<(), String> {
+        let gate = self.gate(id)?;
+        let _guard = gate.lock().map_err(|e| e.to_string())?;
+        self.stop_panel(id)
+    }
+
+    fn stop_later(&self, owner: claude_background::Owner) {
+        if let Ok(mut list) = self.unstopped.lock() { list.push(owner); }
+        let manager = self.clone();
+        std::thread::spawn(move || for wait in [10, 60] {
+            std::thread::sleep(Duration::from_secs(wait));
+            if manager.closing.load(Ordering::Acquire) || manager.retry_unstopped() { return; }
+        });
+    }
+
+    /// True when nothing is left to stop.
+    fn retry_unstopped(&self) -> bool {
+        let owners = self.unstopped.lock().map(|mut list| std::mem::take(&mut *list)).unwrap_or_default();
+        for owner in owners {
+            // Opened again meanwhile: the worker belongs to that panel now.
+            let ids = owner.ids.lock().map(|ids| ids.clone()).unwrap_or_default();
+            let used = self.instances.lock().is_ok_and(|instances| instances.values().filter_map(|i| i.claude_background.as_ref())
+                .any(|other| other.ids.lock().is_ok_and(|other| !other.is_disjoint(&ids))));
+            if !used && claude_background::stop_owned(vec![owner.clone()]).is_err() {
+                if let Ok(mut list) = self.unstopped.lock() { list.push(owner); }
+            }
+        }
+        self.unstopped.lock().map_or(true, |list| list.is_empty())
     }
 
     /// Attached workers are separate from their PTY clients. Keep ownership
@@ -170,7 +215,8 @@ impl PtyManager {
         let gates: Vec<_> = self.panel_gates.lock().map(|gates| gates.values().cloned().collect()).unwrap_or_default();
         let mut instances: Vec<_> = self.instances.lock()
             .map(|mut instances| instances.drain().map(|(_, instance)| instance).collect()).unwrap_or_default();
-        let owners = instances.iter().filter_map(|i| i.claude_background.clone()).collect();
+        let owners = instances.iter().filter_map(|i| i.claude_background.clone())
+            .chain(self.unstopped.lock().map(|mut list| std::mem::take(&mut *list)).unwrap_or_default()).collect();
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 if let Err(error) = claude_background::stop_owned(owners) {
@@ -232,7 +278,7 @@ mod background_tests {
         let manager = PtyManager::new();
         manager.instances.lock().unwrap().insert("panel".into(), PtyInstance {
             master: pair.master, child, input: input.clone(), output_buffer: output.clone(),
-            kill_flag: Default::default(), suppress_events: Default::default(), size: Some(size),
+            kill_flag: Default::default(), suppress_events: Default::default(), hidden: Default::default(), started: Instant::now(), size: Some(size),
             _claude_session: None, claude_background: None,
         });
         assert_eq!(prompt_box_of(&manager, "panel", &input), PromptBox::Unknown);
@@ -245,6 +291,9 @@ mod background_tests {
         let old = Arc::new(TerminalInput::new(Box::new(std::io::sink())));
         assert_eq!(prompt_box_of(&manager, "panel", &old), PromptBox::Unknown);
         assert_eq!(prompt_box_of(&manager, "closed", &input), PromptBox::Unknown);
+        let at_rest = rest(&manager, "panel").unwrap();
+        assert!(at_rest.shown == PromptBox::Empty && !at_rest.typed && at_rest.waiting == 0 && at_rest.quiet_for < Duration::from_secs(5));
+        assert!(rest(&manager, "closed").is_none());
         manager.stop_panel("panel").unwrap();
     }
 
@@ -256,14 +305,16 @@ mod background_tests {
         let exe = dir.join("claude.cmd");
         let log = dir.join("calls.log");
         let sid = "11111111-1111-4111-8111-111111111111";
-        std::fs::write(&exe, format!("@echo off\r\necho %*>>\"%TESSERA_FAKE_LOG%\"\r\nif \"%1\"==\"agents\" echo [{{\"kind\":\"background\",\"id\":\"11111111\",\"sessionId\":\"{sid}\"}}]\r\nexit /b 0\r\n")).unwrap();
         let env = Some(HashMap::from([("TESSERA_FAKE_LOG".into(), log.to_string_lossy().into_owned())]));
-        for app_exit in [false, true] {
+        for (app_exit, answers) in [(false, true), (true, true), (false, false)] {
+            // A Claude that cannot stop its worker must not keep the closed terminal running.
+            std::fs::write(&exe, format!("@echo off\r\necho %*>>\"%TESSERA_FAKE_LOG%\"\r\nif \"%1\"==\"agents\" echo [{{\"kind\":\"background\",\"id\":\"11111111\",\"sessionId\":\"{sid}\"}}]\r\nif \"%1\"==\"stop\" exit /b {}\r\nexit /b 0\r\n", i32::from(!answers))).unwrap();
             let manager = PtyManager::new();
             let pair = native_pty_system().openpty(PtySize { rows: 10, cols: 40, pixel_width: 0, pixel_height: 0 }).unwrap();
             let mut cmd = CommandBuilder::new("cmd.exe");
-            cmd.args(["/d", "/c", "exit 0"]);
+            if answers { cmd.args(["/d", "/c", "exit 0"]); } else { cmd.args(["/d", "/c", "ping -n 60 127.0.0.1"]); }
             let child = pair.slave.spawn_command(cmd).unwrap();
+            let pid = child.process_id().unwrap();
             drop(pair.slave);
             let input = Arc::new(TerminalInput::new(pair.master.take_writer().unwrap()));
             let owner = claude_background::Owner {
@@ -272,15 +323,25 @@ mod background_tests {
             };
             manager.instances.lock().unwrap().insert("test-panel".into(), PtyInstance {
                 master: pair.master, child, input, output_buffer: Default::default(),
-                kill_flag: Default::default(), suppress_events: Default::default(), size: None,
+                kill_flag: Default::default(), suppress_events: Default::default(), hidden: Default::default(), started: Instant::now(), size: None,
                 _claude_session: None, claude_background: Some(owner),
             });
             if app_exit { manager.kill_all(); } else { manager.stop_panel("test-panel").unwrap(); }
             assert!(manager.instances.lock().unwrap().is_empty());
             assert_eq!(manager.closing.load(Ordering::Acquire), app_exit);
+            if !answers {
+                let mut system = sysinfo::System::new();
+                let pid = sysinfo::Pid::from_u32(pid);
+                system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+                assert!(system.process(pid).is_none(), "the closed terminal still runs");
+                assert!(!manager.retry_unstopped());
+                assert_eq!(manager.unstopped.lock().unwrap().len(), 1);
+                std::fs::write(&exe, "@echo off\r\necho []\r\nexit /b 0\r\n").unwrap();
+                assert!(manager.retry_unstopped());
+            }
         }
         let calls = std::fs::read_to_string(&log).unwrap();
-        assert_eq!(calls.lines().filter(|line| *line == "stop 11111111").count(), 2);
+        assert_eq!(calls.lines().filter(|line| *line == "stop 11111111").count(), 4);
         std::fs::remove_file(exe).unwrap();
         std::fs::remove_file(log).unwrap();
         std::fs::remove_dir(dir).unwrap();
@@ -397,6 +458,7 @@ pub async fn pty_spawn(
     system_prompt: Option<String>,
     claude_session_id: Option<String>,
     mcp_config_path: Option<String>,
+    claude_tools: Option<Vec<String>>,
     env: Option<std::collections::HashMap<String, String>>,
     app: AppHandle,
     state: tauri::State<'_, PtyManager>,
@@ -420,15 +482,6 @@ pub async fn pty_spawn(
                 pixel_height: 0,
             })
             .map_err(|e| format!("Failed to open PTY: {}", e))?;
-
-        // Auto-generate MCP config from database if not explicitly provided
-        let effective_mcp_config = if mcp_config_path.is_some() {
-            mcp_config_path
-        } else {
-            // Try to generate from DB - if the Database state is available
-            // This is a best-effort; if DB is not available, we proceed without MCP
-            None
-        };
 
         // Resolve the working directory BEFORE building args — the resume guard
         // below needs it to locate the session file.
@@ -467,9 +520,10 @@ pub async fn pty_spawn(
             &allowed_tools,
             &system_prompt,
             &session_arg,
-            &effective_mcp_config,
+            &mcp_config_path,
             &crate::panelbus::spawn_config::write_for_panel(&app, &id, &work_dir,
-                attachment.is_none() && crate::fastsh::claude_access(dangerously_skip_permissions.unwrap_or(false),permission_mode.as_deref())),
+                attachment.is_none() && crate::fastsh::claude_access(dangerously_skip_permissions.unwrap_or(false),permission_mode.as_deref()),
+                &claude_tools.unwrap_or_default()),
         );
 
         let port = app.state::<crate::panelbus::PanelBus>().port
@@ -554,6 +608,7 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
     let output_buffer: Arc<Mutex<OutputBuffer>> = Default::default();
     let kill_flag: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
     let suppress_events: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let hidden: Arc<AtomicBool> = Default::default();
 
     let size = pair.master.get_size().ok();
     let input = Arc::new(if quiet_goal_resume { TerminalInput::with_quiet_goal_resume(writer,
@@ -566,6 +621,8 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
         output_buffer: output_buffer.clone(),
         kill_flag: kill_flag.clone(),
         suppress_events: suppress_events.clone(),
+        hidden: hidden.clone(),
+        started: Instant::now(),
         size,
         _claude_session: claude_session,
         claude_background,
@@ -582,7 +639,8 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
         instances.insert(id.clone(), instance);
     }
 
-    // Emitter thread: coalesces decoded chunks (5ms window / 64KB cap) into
+    // Emitter thread: coalesces decoded chunks (5ms window, 100ms while nobody
+    // sees the terminal / 64KB cap) into
     // pty-data events. A Claude TUI redraw storm produces hundreds of small
     // reads per second — one Tauri event per read floods the WebView2 IPC.
     let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -592,7 +650,8 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
         let emitter_suppress = suppress_events.clone();
         let emitter_buffer = output_buffer.clone();
         std::thread::spawn(move || {
-            const COALESCE_MS: u64 = 5;
+            const SHOWN: Duration = Duration::from_millis(5);
+            const HIDDEN: Duration = Duration::from_millis(100);
             const BATCH_MAX_BYTES: usize = 64 * 1024;
             loop {
                 let first = match rx.recv() {
@@ -600,10 +659,9 @@ fn install_pair(id: String, pair: portable_pty::PtyPair, child: Box<dyn portable
                     Err(_) => break,
                 };
                 let mut batch = first;
-                let deadline = std::time::Instant::now()
-                    + std::time::Duration::from_millis(COALESCE_MS);
+                let deadline = Instant::now() + if hidden.load(Ordering::Relaxed) { HIDDEN } else { SHOWN };
                 while batch.len() < BATCH_MAX_BYTES {
-                    let now = std::time::Instant::now();
+                    let now = Instant::now();
                     if now >= deadline {
                         break;
                     }
@@ -763,10 +821,48 @@ fn prompt_box_of(state: &PtyManager, id: &str, input: &Arc<TerminalInput>) -> Pr
         let instance = instances.get(id).filter(|instance| Arc::ptr_eq(&instance.input, input))?;
         Some((instance.size?, instance.output_buffer.clone()))
     }) else { return PromptBox::Unknown };
-    let Ok(output) = output.lock().map(|buffer| buffer.bytes.clone()) else { return PromptBox::Unknown };
+    let (bytes, last) = {
+        let Ok(buffer) = output.lock() else { return PromptBox::Unknown };
+        // A held message asks again and again while nothing happens on the screen.
+        if let Some((at, read_size, shown)) = buffer.shown { if at == buffer.last && read_size == (size.rows, size.cols) { return shown; } }
+        (buffer.bytes.clone(), buffer.last)
+    };
     let mut terminal = vt100::Parser::new(size.rows, size.cols, 0);
-    terminal.process(&output);
-    super::prompt_box::read(terminal.screen())
+    terminal.process(&bytes);
+    let shown = super::prompt_box::read(terminal.screen());
+    if let Ok(mut buffer) = output.lock() { if buffer.last == last { buffer.shown = Some((last, (size.rows, size.cols), shown)); } }
+    shown
+}
+
+/// A terminal while nothing happens in it.
+pub(crate) struct Rest {
+    pub shown: PromptBox,
+    /// Keys were pressed that may have left unsent text.
+    pub typed: bool,
+    /// Messages from other panels that wait for the person.
+    pub waiting: usize,
+    pub quiet_for: Duration,
+    pub running_for: Duration,
+}
+
+pub(crate) fn rest(state: &PtyManager, id: &str) -> Option<Rest> {
+    let (input, output, started) = {
+        let mut instances = state.instances.lock().ok()?;
+        let instance = instances.get_mut(id)?;
+        // A program that ended has nothing left to protect.
+        if !cfg!(test) && !matches!(instance.child.try_wait(), Ok(None)) { return None; }
+        (instance.input.clone(), instance.output_buffer.clone(), instance.started)
+    };
+    let last = output.lock().ok()?.last;
+    Some(Rest { shown: prompt_box_of(state, id, &input), typed: input.typed(), waiting: input.waiting(),
+        quiet_for: last.unwrap_or(started).elapsed(), running_for: started.elapsed() })
+}
+
+/// The page tells which terminals can be seen, here or on another computer.
+#[tauri::command]
+pub fn pty_hidden(id: String, hidden: bool, state: tauri::State<'_, PtyManager>) -> Result<(), String> {
+    if let Some(instance) = state.instances.lock().map_err(|e| e.to_string())?.get(&id) { instance.hidden.store(hidden, Ordering::Relaxed); }
+    Ok(())
 }
 
 /// Messages a terminal has not received yet.
@@ -842,11 +938,7 @@ pub async fn pty_kill(
 ) -> Result<(), String> {
     let manager = state.inner().clone();
     let panel_id = id.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let gate = manager.gate(&panel_id)?;
-        let _guard = gate.lock().map_err(|e| e.to_string())?;
-        manager.stop_panel(&panel_id)
-    }).await.map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || manager.stop(&panel_id)).await.map_err(|e| e.to_string())??;
     if let Some(bus) = app.try_state::<crate::panelbus::PanelBus>() {
         bus.forget_panel(&id);
     }

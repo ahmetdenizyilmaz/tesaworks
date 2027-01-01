@@ -1,7 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LoaderCircle, Moon, X } from 'lucide-react';
-import { hibernateUnusedPanels, idlePanelIds, UNUSED_PANEL_MINUTES } from '../../lib/panelHibernation';
+import { hibernateUnusedPanels, panelRest, UNUSED_PANEL_MINUTES, type AwakeReason } from '../../lib/panelHibernation';
+import { useInstanceStore } from '../../store/instanceStore';
+
+const REASONS: [AwakeReason, string][] = [
+  ['working', 'working'], ['question', 'with an open question'], ['draft', 'with unsent text'],
+  ['message', 'with a waiting message'], ['planned', 'waiting for a planned task'], ['server', 'with a running server'],
+  ['program', 'with a running program'], ['unclear', 'not clear if finished'], ['recent', 'used recently'],
+];
+/** Looking at all programs of the panels is not free. */
+const REFRESH_MS = 5000;
 
 export function MemoryPanelMenu({ anchor, memoryLabel, onClose }: {
   anchor: HTMLButtonElement; memoryLabel: string; onClose: () => void;
@@ -9,7 +18,8 @@ export function MemoryPanelMenu({ anchor, memoryLabel, onClose }: {
   const titleId = useId();
   const menu = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
-  const [count, setCount] = useState(() => idlePanelIds().length);
+  const [rest, setRest] = useState<Awaited<ReturnType<typeof panelRest>>>();
+  const count = rest?.ready.length ?? 0;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [failed, setFailed] = useState(false);
@@ -43,11 +53,19 @@ export function MemoryPanelMenu({ anchor, memoryLabel, onClose }: {
       event.preventDefault(); event.stopPropagation();
       onClose(); anchor.focus();
     };
-    const timer = ownerWindow.setInterval(() => setCount(idlePanelIds().length), 1000);
+    let open = true, timer = 0;
+    const look = async () => {
+      const found = await panelRest().catch(() => undefined);
+      if (!open) return;
+      if (found) setRest(found);
+      timer = ownerWindow.setTimeout(() => void look(), REFRESH_MS);
+    };
+    void look();
     ownerDocument.addEventListener('pointerdown', dismiss);
     ownerDocument.addEventListener('keydown', escape, true);
     return () => {
-      ownerWindow.clearInterval(timer);
+      open = false;
+      ownerWindow.clearTimeout(timer);
       ownerDocument.removeEventListener('pointerdown', dismiss);
       ownerDocument.removeEventListener('keydown', escape, true);
     };
@@ -67,9 +85,14 @@ export function MemoryPanelMenu({ anchor, memoryLabel, onClose }: {
     } catch {
       setMessage('Could not hibernate unused panels. Please try again.'); setFailed(true);
     } finally {
-      pending.current = false; setBusy(false); setCount(idlePanelIds().length);
+      const found = await panelRest().catch(() => undefined);
+      if (found) setRest(found);
+      pending.current = false; setBusy(false);
     }
   };
+  const awake = REASONS.map(([reason, label]) => ({ reason, label,
+    names: Object.keys(rest?.awake ?? {}).filter(id => rest!.awake[id] === reason)
+      .map(id => useInstanceStore.getState().instances.get(id)?.name ?? 'Panel') })).filter(group => group.names.length);
 
   return createPortal(<div ref={menu} className="memory-panel-menu" role="dialog" tabIndex={-1}
     aria-labelledby={titleId} style={position}>
@@ -84,8 +107,12 @@ export function MemoryPanelMenu({ anchor, memoryLabel, onClose }: {
       <span>{busy ? 'Hibernating…' : 'Hibernate unused panels'}</span>
       {!busy && count > 0 && <span className="memory-panel-count">{count}</span>}
     </button>
-    <p>{count > 0 ? `${count} panel${count === 1 ? '' : 's'} idle for ${UNUSED_PANEL_MINUTES}+ minutes.`
-      : `No panels idle for ${UNUSED_PANEL_MINUTES}+ minutes.`} Active tasks, drafts and focused panels stay awake.</p>
+    <p>{!rest ? 'Looking at your panels…' : count > 0 ? `${count} panel${count === 1 ? '' : 's'} unused for ${UNUSED_PANEL_MINUTES}+ minutes.`
+      : `No panels to hibernate after ${UNUSED_PANEL_MINUTES}+ minutes without use.`}</p>
+    {awake.length > 0 && <div className="memory-panel-awake">
+      <span>Staying awake:</span>
+      <ul>{awake.map(group => <li key={group.reason} title={group.names.join('\n')}><strong>{group.names.length}</strong> {group.label}</li>)}</ul>
+    </div>}
     <p className="memory-panel-menu-hint">Only time while TesaWorks is open counts.</p>
     {message && <div className={`memory-panel-result${failed ? ' is-error' : ''}`} role={failed ? 'alert' : 'status'}>{message}</div>}
   </div>, ownerDocument.body);

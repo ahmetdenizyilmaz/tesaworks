@@ -45,8 +45,17 @@ pub(crate) fn read(screen: &vt100::Screen) -> PromptBox {
         ["esc to cancel", "esc to close", "enter to confirm", "enter to select"].iter().any(|hint| line.contains(hint))
     });
     if choice && hint { return PromptBox::Menu; }
-    // Antigravity: a bare `>` is an empty box. Anything else is not certain.
+    // Antigravity marks the answer with the same `>` as its input box.
+    let moves = lines.iter().rev().filter(|line| !line.is_empty()).take(4).any(|line| line.trim_start().starts_with("↑/↓ navigate"));
+    if moves && lines.iter().any(|line| line.trim_start().starts_with("> ")) { return PromptBox::Menu; }
+    // Antigravity: a bare `>` is an empty box, and so is one with its grey hint.
+    // Anything else is not certain.
     let last = lines.iter().rposition(|line| line.trim_start().starts_with('>'));
+    if let Some(row) = last.filter(|row| lines[*row].starts_with('>') && lines.get(row + 1).is_some_and(|next| next.starts_with('─'))) {
+        let hint = (1..cols).filter_map(|col| screen.cell(row as u16, col)).filter(|c| !c.contents().trim().is_empty())
+            .all(|c| c.dim() || c.fgcolor() == vt100::Color::Idx(8));
+        if hint { return PromptBox::Empty; }
+    }
     if last.is_some_and(|row| lines[row].trim() == ">" && lines.get(row + 1).is_none_or(|next| next.is_empty() || next.trim_start().starts_with('─'))) {
         return PromptBox::Empty;
     }
@@ -86,6 +95,15 @@ mod tests {
         let rule = "─".repeat(60);
         assert_eq!(screen(&format!("{rule}\r\n Trust this folder?\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel")), PromptBox::Menu);
         assert_eq!(screen("Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend"), PromptBox::Menu);
+        // Antigravity 1.6.7: its hint is grey, what someone types is not.
+        let typed = |text: &str| screen(&format!("> earlier\n\n────\n\x1b[94m>\x1b[0m {text}\n────\n? for shortcuts"));
+        assert_eq!(typed("\x1b[90mAuto mode: edits & safe commands auto-approved\x1b[0m"), PromptBox::Empty);
+        assert_eq!(typed(""), PromptBox::Empty);
+        assert_eq!(typed("a draft"), PromptBox::Unknown);
+        assert_eq!(typed("/he\x1b[90mlp\x1b[0m"), PromptBox::Unknown);
+        // Antigravity, in a folder it does not know yet.
+        assert_eq!(screen("Do you trust the contents of this project?\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ navigate · enter confirm\n            auto · Gemini"), PromptBox::Menu);
+        assert_eq!(screen("> how do I navigate? press enter to go\n────"), PromptBox::Unknown);
         assert_eq!(screen("› Working (esc to cancel)\n\n> next words\n\n esc to cancel"), PromptBox::Unknown);
         assert_eq!(screen("⣾ Working\n────\n>\n────\nesc to cancel"), PromptBox::Empty);
         assert_eq!(screen(">\n  second line"), PromptBox::Unknown);

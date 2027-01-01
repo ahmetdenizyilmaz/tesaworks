@@ -21,7 +21,7 @@ it('requires fresh proof of Claude terminal idleness and keeps quiet busy work p
   const id = panel('claude');
   expect(panelWorkState(id).knownIdle).toBe(false);
   recordPanelWorkState(id, 'idle', performance.now());
-  expect(panelWorkState(id)).toEqual({ busy: false, knownIdle: true });
+  expect(panelWorkState(id)).toEqual({ busy: false, knownIdle: true, terminal: true });
   recordPanelWorkState(id, 'idle', performance.now() - 60_000);
   expect(panelWorkState(id).knownIdle).toBe(false);
   recordPanelWorkState(id, 'running_command', performance.now() - 60_000);

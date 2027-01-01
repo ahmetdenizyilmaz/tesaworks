@@ -9,7 +9,7 @@ import { useGroupStore } from '../../store/groupStore';
 import { useLayoutStore } from '../../store/layoutStore';
 import { useInstanceStore } from '../../store/instanceStore';
 import { usePluginStore } from '../../store/pluginStore';
-import { detachedViews, ensureDetachedView, closeDetachedWorkspace, copyWindowStyles, beginWindowPanelDrag, endWindowPanelDrag, finishWindowTabDrag, detachPanel, movePanelToWindow, windowLabel, isExitingWindows } from '../../lib/workspaceWindows';
+import { detachedViews, ensureDetachedView, closeDetachedWorkspace, copyWindowStyles, onDetachedPage, beginWindowPanelDrag, endWindowPanelDrag, finishWindowTabDrag, detachPanel, movePanelToWindow, windowLabel, isExitingWindows } from '../../lib/workspaceWindows';
 import { useWindowDragStore } from '../../store/windowDragStore';
 import { closePanel } from '../../lib/panelCleanup';
 import { focusPanelInput } from '../../lib/goToPanel';
@@ -77,13 +77,17 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
   // The page may have loaded again since the window was opened. Websites and
   // previews follow this label into the right window.
   useLayoutEffect(() => {
-    if (child.document.documentElement.dataset.workspaceWindow === label) return;
+    // A page that is just being replaced has no root element.
+    const page = child.document.documentElement;
+    if (!page || page.dataset.workspaceWindow === label) return;
     copyWindowStyles(child.document);
-    child.document.documentElement.dataset.workspaceWindow = label;
+    page.dataset.workspaceWindow = label;
   }, [child, label]);
   useEffect(() => {
-    child.document.documentElement.dataset.workspaceGroup = groupId;
-    return () => { delete child.document.documentElement.dataset.workspaceGroup; };
+    const page = child.document.documentElement;
+    if (!page) return;
+    page.dataset.workspaceGroup = groupId;
+    return () => { delete page.dataset.workspaceGroup; };
   }, [child, groupId]);
   useEffect(() => {
     const focus = (event: Event) => {
@@ -194,6 +198,7 @@ export function DetachedWindows() {
   const groups = useGroupStore(s => s.groups);
   const [, refresh] = useState(0);
   const previousIds = useRef(new Set<string>());
+  useEffect(() => onDetachedPage(() => refresh(n => n + 1)), []);
   useEffect(() => {
     if (isExitingWindows()) return;
     let cancelled = false;

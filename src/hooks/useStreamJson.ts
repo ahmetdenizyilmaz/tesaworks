@@ -15,6 +15,7 @@ interface SpawnOptions {
   systemPrompt?: string;
   sessionId?: string;
   mcpConfigPath?: string;
+  claudeTools?: string[];
   permissionMode?: string;
   allowedTools?: string[];
   dangerouslySkipPermissions?: boolean;
@@ -66,6 +67,7 @@ export function useStreamJson(instanceId: string): UseStreamJsonReturn {
       systemPrompt: options?.systemPrompt || null,
       sessionId: options?.sessionId || null,
       mcpConfigPath: options?.mcpConfigPath || null,
+      claudeTools: options?.claudeTools ?? null,
       permissionMode: options?.permissionMode || null,
       allowedTools: options?.allowedTools && options.allowedTools.length > 0 ? options.allowedTools : null,
       dangerouslySkipPermissions: options?.dangerouslySkipPermissions ?? false,

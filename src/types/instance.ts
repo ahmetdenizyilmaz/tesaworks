@@ -61,6 +61,8 @@ export interface InstanceConfig {
   dangerouslySkipPermissions: boolean;
   permissionMode: string;
   allowedTools: string[];
+  /** Names of limited tool servers that this Claude panel gets (Settings → Claude tools). */
+  claudeTools?: string[];
   maxBudget: number;
   systemPrompt: string;
   agentMode: boolean;

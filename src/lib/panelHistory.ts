@@ -21,9 +21,7 @@ import { usePanelLockStore } from '../store/panelLockStore';
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 const flatten = (panel: RememberedPanel): RememberedPanel[] => [panel, ...(panel.children ?? []).flatMap(flatten)];
 
-export function captureClosedPanel(id: string): ClosedPanel | null {
-  const snapshot = captureGroupSnapshot();
-  const locations = getPanelLocations(snapshot);
+export function captureClosedPanel(id: string, snapshot = captureGroupSnapshot(), locations = getPanelLocations(snapshot)): ClosedPanel | null {
   const windowRoot = useWorkspaceWindowStore.getState().windows.find(w => w.groupId === id);
   if (!locations.has(id) && !windowRoot) return null;
   const layout = useLayoutStore.getState();
@@ -222,10 +220,13 @@ export function installRecentPanelTracking() {
   const touched = new Set<string>();
   const flush = () => {
     clearTimeout(timer);
-    for (const id of getPanelLocations().keys()) {
-      const saved = captureClosedPanel(id);
-      if (saved) useRecentPanelStore.getState().remember(saved, touched.has(id));
+    const snapshot = captureGroupSnapshot(), locations = getPanelLocations(snapshot);
+    const panels = [];
+    for (const id of locations.keys()) {
+      const saved = captureClosedPanel(id, snapshot, locations);
+      if (saved) panels.push({ saved, touch: touched.has(id) });
     }
+    useRecentPanelStore.getState().rememberAll(panels);
     touched.clear();
   };
   const schedule = (id?: string | null) => {

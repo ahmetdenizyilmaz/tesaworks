@@ -28,6 +28,7 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(90);
+const CLOSED: &str = "This panel was closed while Antigravity was starting.";
 const BUSY: &str = "Antigravity is still working on the previous message. Wait for it to finish or stop the turn first.";
 const SIGN_IN: &str = "Antigravity is not signed in. Open an Antigravity terminal panel (or run agy in any terminal), complete the browser sign-in, then retry.";
 
@@ -177,6 +178,8 @@ pub struct Session {
     sink: Sink,
     /// Extra environment for this panel's agy processes (its panel-bus address and token).
     env: Vec<(String, String)>,
+    /// The panel is gone. Nothing may be started for it any more.
+    closed: std::sync::atomic::AtomicBool,
 }
 
 impl Session {
@@ -207,6 +210,7 @@ impl Session {
             store,
             sink,
             env,
+            closed: Default::default(),
         })
     }
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -267,6 +271,7 @@ impl Session {
 
     fn spawn(self: &Arc<Self>, config: &Config) -> Result<(), String> {
         let mut inner = self.lock();
+        if self.closed.load(Ordering::SeqCst) { return Err(CLOSED.into()); }
         let mut command = inner.executable.command();
         command
             .args(config.stream_args(inner.conversation_id.as_deref()))
@@ -996,9 +1001,13 @@ pub async fn antigravity_close(id: String, app: AppHandle, state: tauri::State<'
     crate::fastsh::forget(&app,&id);
     let session = state.sessions.lock().unwrap().remove(&id);
     if let Some(session) = session {
+        session.closed.store(true, Ordering::SeqCst);
         // Keep the session alive until its reader settles an active turn.
         session.interrupt();
         session.wait_stopped(Duration::from_secs(5)).await;
+        // Its terminal may have come up after the panel stopped its terminals.
+        let (pty, id) = (app.state::<crate::pty::manager::PtyManager>().inner().clone(), id.clone());
+        tauri::async_runtime::spawn_blocking(move || pty.stop(&id)).await.map_err(|e| e.to_string())??;
     }
     Ok(())
 }
@@ -1036,7 +1045,15 @@ pub async fn antigravity_terminal_spawn(
     for key in ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CODEX_THREAD_ID"] {
         command.env_remove(key);
     }
-    crate::pty::manager::spawn_prepared(id, command, cols, rows, &app, &pty, false)?;
+    let closed = || session.closed.load(Ordering::SeqCst);
+    if closed() { return Err(CLOSED.into()); }
+    crate::pty::manager::spawn_prepared(id.clone(), command, cols, rows, &app, &pty, false)?;
+    // Closing sets the mark first and stops the terminal after it. Whichever
+    // side comes second sees the other, so no agent is left running.
+    if closed() {
+        pty.stop(&id)?;
+        return Err(CLOSED.into());
+    }
     {
         let mut inner = session.lock();
         inner.error = warning.clone();
@@ -1412,6 +1429,100 @@ mod tests {
             session.stop_process();
             session.wait_stopped(Duration::from_secs(10)).await;
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The native terminal of one conversation, as a panel runs it.
+    struct Tui { screen: Arc<Mutex<vt100::Parser>>, last: Arc<Mutex<Instant>>, writer: Arc<Mutex<Box<dyn std::io::Write + Send>>>, child: Box<dyn portable_pty::Child + Send + Sync>, _master: Box<dyn portable_pty::MasterPty + Send> }
+    impl Drop for Tui { fn drop(&mut self) { if let Some(pid) = self.child.process_id() { crate::util::proc::kill_tree(pid); } let _ = self.child.kill(); let _ = self.child.wait(); } }
+    impl Tui {
+        fn start(session: &Session, conversation: &str) -> Self {
+            use std::io::Read;
+            let pair = portable_pty::native_pty_system().openpty(portable_pty::PtySize { rows: 40, cols: 120, pixel_width: 0, pixel_height: 0 }).unwrap();
+            let (executable, config) = { let inner = session.lock(); (inner.executable.clone(), inner.config.clone()) };
+            let mut command = portable_pty::CommandBuilder::new(&executable.program);
+            command.args(config.flags(Some(conversation)));
+            command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+            terminal::configure(&mut command);
+            command.cwd(&config.cwd);
+            let child = pair.slave.spawn_command(command).unwrap();
+            let writer = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+            let mut reader = pair.master.try_clone_reader().unwrap();
+            let (screen, last) = (Arc::new(Mutex::new(vt100::Parser::new(40, 120, 0))), Arc::new(Mutex::new(Instant::now())));
+            let (seen, at, answers) = (screen.clone(), last.clone(), writer.clone());
+            std::thread::spawn(move || {
+                let mut bytes = [0u8; 16384];
+                while let Ok(n @ 1..) = reader.read(&mut bytes) {
+                    seen.lock().unwrap().process(&bytes[..n]);
+                    *at.lock().unwrap() = Instant::now();
+                    let text = String::from_utf8_lossy(&bytes[..n]);
+                    for (query, answer) in [("\x1b[6n", "\x1b[1;1R"), ("\x1b[c", "\x1b[?1;2c")] {
+                        if text.contains(query) { let mut writer = answers.lock().unwrap(); let _ = writer.write_all(answer.as_bytes()); let _ = writer.flush(); }
+                    }
+                }
+            });
+            Self { screen, last, writer, child, _master: pair.master }
+        }
+        fn text(&self) -> String { self.screen.lock().unwrap().screen().contents() }
+        fn shown(&self) -> crate::pty::PromptBox { crate::pty::read_prompt_box(self.screen.lock().unwrap().screen()) }
+        /// The input box as it is drawn: colours tell a hint from text.
+        fn looks(&self) -> String {
+            let parser = self.screen.lock().unwrap();
+            let screen = parser.screen();
+            let Some(row) = (0..40).rev().find(|row| screen.cell(*row, 0).is_some_and(|c| c.contents() == ">")) else { return String::new() };
+            (0..14).filter_map(|col| screen.cell(row, col)).map(|c| format!("{:?} {:?}{}{}{}\n", c.contents(), c.fgcolor(), if c.dim() { " dim" } else { "" }, if c.inverse() { " inverse" } else { "" }, if c.italic() { " italic" } else { "" })).collect::<String>() + &format!("cursor {:?} row {row}", screen.cursor_position())
+        }
+        fn press(&self, keys: &str) { let mut writer = self.writer.lock().unwrap(); writer.write_all(keys.as_bytes()).unwrap(); writer.flush().unwrap(); }
+        async fn until(&self, what: &str, ready: impl Fn(&Self) -> bool) {
+            for _ in 0..450 { if ready(self) { return; } tokio::time::sleep(Duration::from_millis(100)).await; }
+            panic!("{what}: {:?}\n{}", self.shown(), self.text());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "Uses the installed signed-in agy CLI, a new test conversation and two tiny model turns"]
+    async fn live_an_idle_terminal_may_sleep_and_wakes_as_the_same_conversation() {
+        use crate::pty::PromptBox;
+        let path = std::env::var("TESSERA_ANTIGRAVITY_TEST_EXECUTABLE").expect("Set TESSERA_ANTIGRAVITY_TEST_EXECUTABLE to agy");
+        // agy asks about each new folder and remembers the answer in the user's own settings.
+        let trusted = std::env::var("TESSERA_ANTIGRAVITY_TEST_FOLDER").expect("Set TESSERA_ANTIGRAVITY_TEST_FOLDER to a folder that agy already trusts");
+        let root = std::env::temp_dir().join(format!("tesaworks-agy-sleep-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let mut c = config(std::path::Path::new(&trusted));
+        c.model = std::env::var("TESSERA_ANTIGRAVITY_TEST_MODEL").unwrap_or_default();
+        let session = Session::open(c, executable::resolve(&path).unwrap(), None, root.join("panel.json"),
+            collecting_sink().0, vec![("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into())]);
+        async fn ask(session: &Arc<Session>, text: &str) -> String {
+            session.send(text.into()).await.unwrap();
+            for _ in 0..900 { if !session.lock().transcript.busy() { break; } tokio::time::sleep(Duration::from_millis(100)).await; }
+            session.lock().transcript.messages(1)[0]["content"].as_str().unwrap().to_lowercase()
+        }
+        assert!(ask(&session, "Remember the code word kestrel. Reply with exactly: stored. Do not use tools.").await.contains("stored"));
+        let conversation = session.lock().conversation_id.clone().unwrap();
+        session.stop_process();
+        assert!(session.wait_stopped(Duration::from_secs(10)).await);
+
+        let tui = Tui::start(&session, &conversation);
+        tui.until("the conversation is shown with an empty box", |t| t.text().contains("kestrel") && t.shown() == PromptBox::Empty).await;
+        // It must fall silent, or the time until sleep never passes.
+        tui.until("silence", |t| t.last.lock().unwrap().elapsed() > Duration::from_secs(8)).await;
+        assert_eq!(tui.shown(), PromptBox::Empty, "{}", tui.looks());
+        tui.press("a draft");
+        tui.until("unsent text is seen", |t| t.text().contains("a draft") && t.shown() != PromptBox::Empty).await;
+        assert_ne!(tui.shown(), PromptBox::Empty, "{}", tui.looks());
+        tui.press(&"\x7f".repeat(7));
+        tui.until("an emptied box is empty", |t| t.shown() == PromptBox::Empty).await;
+        drop(tui); // asleep
+
+        let (id, problem) = session.terminal_conversation(false).await.unwrap();
+        assert_eq!((id.as_deref(), problem), (Some(conversation.as_str()), None));
+        let tui = Tui::start(&session, &conversation);
+        tui.until("the same conversation after waking", |t| t.text().contains("kestrel") && t.shown() == PromptBox::Empty).await;
+        drop(tui);
+        assert!(ask(&session, "What is the code word? Reply with just the word.").await.contains("kestrel"));
+        assert_eq!(session.lock().conversation_id.as_deref(), Some(conversation.as_str()));
+        session.stop_process();
+        session.wait_stopped(Duration::from_secs(10)).await;
         let _ = std::fs::remove_dir_all(root);
     }
 

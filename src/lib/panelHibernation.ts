@@ -9,7 +9,8 @@ import { usePanelHibernationStore, isPanelSuspended, type PanelPreview } from '.
 import { readTerminalPreview } from './terminalSharing';
 import { panelWorkState } from './panelWorkState';
 import { hasPanelDraft } from '../hooks/usePanelDraft';
-import { hasTerminalDraft, isPanelViewed, panelActivityRevision, touchPanel } from './panelActivityClock';
+import { heldMessages } from './heldMessages';
+import { idleTime, isPanelViewed, panelActivityRevision, setIdleTime, touchPanel } from './panelActivityClock';
 import { canAutoHibernate, normalizeHibernation, supportsHibernation } from './panelHibernationPolicy';
 
 const operations = new Map<string, Promise<void>>();
@@ -17,20 +18,51 @@ export const UNUSED_PANEL_MINUTES = 30;
 export interface HibernateUnusedResult { hibernated: number; skipped: number; failed: number }
 let unusedOperation: Promise<HibernateUnusedResult> | undefined;
 
-function isIdleCandidate(id: string, minutes: number): boolean {
+/** An agent panel of this computer that runs and is able to sleep. */
+export function canEverSleep(id: string): boolean {
   const inst = useInstanceStore.getState().instances.get(id);
-  const type = useLayoutStore.getState().panelTypes[id];
-  if (!inst || !supportsHibernation(inst) || inst.config.fork?.openingMessage
-    || ['remote', 'computer', 'widget', 'plugin', 'group'].includes(type)
-    || usePanelHibernationStore.getState().phases[id]) return false;
-  const saved = normalizeHibernation(inst.hibernation);
-  return canAutoHibernate({ enabledMinutes: minutes, idleMs: saved.idleMs,
-    focused: isPanelViewed(id), hasDraft: hasPanelDraft(id) || hasTerminalDraft(id),
-    ...panelWorkState(id), starting: inst.status === 'starting', sleeping: saved.sleeping });
+  return !!inst && supportsHibernation(inst) && !inst.config.fork?.openingMessage && !normalizeHibernation(inst.hibernation).sleeping
+    && !['remote', 'computer', 'widget', 'plugin', 'group'].includes(useLayoutStore.getState().panelTypes[id])
+    // Waking must lead back to the same conversation.
+    && !(inst.config.agentProvider === 'antigravity' && inst.config.panelView === 'terminal' && !inst.antigravityConversationId);
 }
 
+/** Unsent text in a chat panel, or a message from another panel that waits. */
+export function hasOpenText(id: string) { return hasPanelDraft(id) || heldMessages(id) > 0; }
+
+function isIdleCandidate(id: string, minutes: number): boolean {
+  if (!canEverSleep(id) || usePanelHibernationStore.getState().phases[id]) return false;
+  return canAutoHibernate({ enabledMinutes: minutes, idleMs: idleTime(id),
+    focused: isPanelViewed(id), hasDraft: hasOpenText(id), ...panelWorkState(id),
+    starting: useInstanceStore.getState().instances.get(id)!.status === 'starting', sleeping: false });
+}
+
+/** Unused long enough, as far as the page can tell. */
 export function idlePanelIds(minutes = UNUSED_PANEL_MINUTES): string[] {
   return [...useInstanceStore.getState().instances.keys()].filter(id => isIdleCandidate(id, minutes));
+}
+
+/** Rust names these (`Awake` in hibernation.rs); `recent` is added here. */
+export type AwakeReason = 'working' | 'question' | 'draft' | 'message' | 'planned' | 'server' | 'program' | 'unclear' | 'recent';
+
+/** Which of these quiet panels must stay awake. Rust looks at what their
+ * terminals show and at the programs that would end with them. */
+export async function keepingAwake(ids: string[], minutes: number): Promise<Record<string, AwakeReason>> {
+  if (!ids.length) return {};
+  const found = await invoke<Record<string, AwakeReason> | null>('panels_keeping_awake', { ids, minutes }) ?? {};
+  // A screen that says nothing is fine if the agent itself reports that it rests.
+  for (const id of ids) if (found[id] === 'unclear' && panelWorkState(id).knownIdle) delete found[id];
+  return found;
+}
+
+/** All running agent panels: those that could sleep now, and why the others do not. */
+export async function panelRest(minutes = UNUSED_PANEL_MINUTES): Promise<{ ready: string[]; awake: Record<string, AwakeReason> }> {
+  const quiet = idlePanelIds(minutes), awake = await keepingAwake(quiet, minutes);
+  for (const id of useInstanceStore.getState().instances.keys()) {
+    if (!canEverSleep(id) || quiet.includes(id)) continue;
+    awake[id] = panelWorkState(id).busy ? 'working' : heldMessages(id) > 0 ? 'message' : hasPanelDraft(id) ? 'draft' : 'recent';
+  }
+  return { ready: quiet.filter(id => !awake[id]), awake };
 }
 
 /** One-off cleanup, independent of the automatic hibernation setting. */
@@ -38,7 +70,7 @@ export function hibernateUnusedPanels(): Promise<HibernateUnusedResult> {
   if (unusedOperation) return unusedOperation;
   unusedOperation = Promise.resolve().then(async () => {
     const result: HibernateUnusedResult = { hibernated: 0, skipped: 0, failed: 0 };
-    for (const id of idlePanelIds()) {
+    for (const id of (await panelRest()).ready) {
       try {
         // Recheck each panel at execution time: a turn, draft or focus change
         // can happen while another panel's preview is being saved.
@@ -85,9 +117,9 @@ export function hibernatePanel(id: string, automatic = false, minimumIdleMinutes
     if (!inst || isPanelSuspended(id) || !supportsHibernation(inst)) return;
     if (minimumIdleMinutes !== undefined && !isIdleCandidate(id, minimumIdleMinutes)) return;
     const work = panelWorkState(id);
-    if (inst.status === 'starting' || inst.config.fork?.openingMessage || work.busy || hasPanelDraft(id) || hasTerminalDraft(id))
+    if (inst.status === 'starting' || inst.config.fork?.openingMessage || work.busy || hasOpenText(id))
       throw new Error('Finish the current turn or draft before hibernating this panel.');
-    if (automatic && (!work.knownIdle || isPanelViewed(id))) return;
+    if (automatic && (!(work.knownIdle || work.terminal) || isPanelViewed(id))) return;
     const revision = panelActivityRevision(id);
     const preview = capturePreview(id);
     if (panelActivityRevision(id) !== revision) return;
@@ -98,7 +130,7 @@ export function hibernatePanel(id: string, automatic = false, minimumIdleMinutes
     if (!useInstanceStore.getState().instances.has(id)) return;
     usePanelHibernationStore.setState(s => ({ previews: { ...s.previews, [id]: preview } }));
     useInstanceStore.getState().updateInstance(id, { status: 'stopped', hibernation: {
-      idleMs: inst.hibernation?.idleMs ?? 0, sleeping: true, previewId,
+      idleMs: idleTime(id), sleeping: true, previewId,
     } });
     const [{ cleanupPty, markFreshMount }, { clearTerminalState }, { stopOpenCodeWatch }, { stopAntigravityWatch }] = await Promise.all([
       import('../hooks/usePty'), import('../components/terminal/XTermView'), import('./opencodeBridge'), import('./antigravityBridge'),

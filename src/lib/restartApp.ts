@@ -26,7 +26,7 @@ export function restartWarning(): string | null {
 
 /** Close the ordinary way (saved sessions, agents stopped) and open again. */
 export async function restartApp(): Promise<void> {
-  saveNow(true);
+  saveNow('restart');
   await invoke('restart_when_closed');
   await getCurrentWindow().close();
 }

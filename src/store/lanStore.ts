@@ -97,6 +97,9 @@ export function splitRemotePanelId(id: string): { deviceId: string; panelId: str
   return { deviceId: id.slice(4, second), panelId: id.slice(second + 1) };
 }
 
+const sameStatus = (a: LanStatus, b: LanStatus) =>
+  JSON.stringify({ ...a, revision: 0 }) === JSON.stringify({ ...b, revision: 0 });
+
 let decideFound: (agreed: boolean) => void = () => {};
 
 export const useLanStore = create<LanStoreState>()(
@@ -124,7 +127,10 @@ export const useLanStore = create<LanStoreState>()(
             ? { ...peer, panels: cached?.panels ?? [] } : peer;
         });
         const status = { ...incoming, peers };
-        set({ status });
+        // The same answer again must not draw every tab and write it to disk.
+        const current = get().status;
+        if (current && sameStatus(current, status)) current.revision = status.revision;
+        else set({ status });
         scheduleWorkspaceSync();
       },
       setError: (error) => set({ error }),
@@ -344,6 +350,7 @@ export function forgetRemoteGroup(deviceId: string) {
   removeRemoteGroup(deviceId);
 }
 
+const LAN_CHECK_MS = 60_000;
 export async function initLanBridge() {
   const unsubscribers = [
     useLayoutStore.subscribe(() => scheduleWorkspaceSync()),
@@ -351,16 +358,22 @@ export async function initLanBridge() {
   ];
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // Events give immediate updates; polling recovers a lost event/startup
-  // listener failure. Completion-based polling never stacks status requests.
+  // Events give immediate updates; asking now and then, and when someone comes
+  // back to the window, recovers a lost one. Without events it is the only way.
+  let every = LAN_CHECK_MS;
+  let asking = false; // requests never stack
   const refresh = async () => {
+    if (asking || stopped) return;
+    asking = true;
+    clearTimeout(timer);
     try {
       const status = await invoke<LanStatus>('lan_status');
       if (!stopped) useLanStore.getState().setStatus(status);
     } catch (error) {
       if (!stopped) useLanStore.getState().setError(String(error));
     } finally {
-      if (!stopped) timer = setTimeout(() => void refresh(), 3000);
+      asking = false;
+      if (!stopped) timer = setTimeout(() => void refresh(), every);
     }
   };
   const listeners = await Promise.allSettled([
@@ -371,8 +384,15 @@ export async function initLanBridge() {
   ]);
   for (const result of listeners) {
     if (result.status === 'fulfilled' && result.value) unsubscribers.push(result.value);
-    else if (result.status === 'rejected') console.warn('[lan] Event listener unavailable; using status refresh.', result.reason);
+    else if (result.status === 'rejected') {
+      console.warn('[lan] Event listener unavailable; using status refresh.', result.reason);
+      every = 3000;
+    }
   }
+  if (every !== LAN_CHECK_MS && !stopped) { clearTimeout(timer); timer = setTimeout(() => void refresh(), every); }
+  const back = () => void refresh();
+  globalThis.window?.addEventListener?.('focus', back);
+  unsubscribers.push(() => globalThis.window?.removeEventListener?.('focus', back));
   return () => { stopped = true; clearTimeout(timer); unsubscribers.forEach(stop => stop()); };
 }
 

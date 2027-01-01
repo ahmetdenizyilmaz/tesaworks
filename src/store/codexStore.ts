@@ -24,11 +24,11 @@ export const useCodexStore = create<{
         state.sessions[event.id] ?? emptyCodexState(event.generation);
       // A disconnected generation can be superseded only by an explicit configure/hydrate.
       const next = reduceCodex(current, event);
+      const sessions = { ...state.sessions, [event.id]: next };
+      // Kept only for a snapshot that is still on its way.
+      if (state.hydrated[event.id] === event.generation) return { sessions };
       const events = [...(state.events[event.id] ?? []), event].slice(-4096);
-      return {
-        sessions: { ...state.sessions, [event.id]: next },
-        events: { ...state.events, [event.id]: events },
-      };
+      return { sessions, events: { ...state.events, [event.id]: events } };
     }),
   hydrate: (id, snapshot) =>
     set((state) => {
@@ -93,7 +93,7 @@ export const useCodexStore = create<{
       }
       return {
         sessions: { ...state.sessions, [id]: next },
-        events: { ...state.events, [id]: events.slice(-4096) },
+        events: { ...state.events, [id]: [] },
         hydrated: { ...state.hydrated, [id]: snapshot.generation },
       };
     }),

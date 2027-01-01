@@ -1,0 +1,10 @@
+.claude-tools { display: flex; flex-direction: column; gap: 12px; }
+.claude-tools p { margin: 0; }
+.claude-tool { margin: 0; padding: 8px 12px 12px; border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; }
+.claude-tool legend { padding: 0 6px; font-weight: 600; color: var(--text-primary); }
+.claude-tool label { display: flex; align-items: center; gap: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.claude-tool input { flex-shrink: 0; margin: 0; }
+.claude-tool-target { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.claude-tool-panels { margin: 2px 0 0 22px; max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.claude-tool-panels small { color: var(--text-muted); }
+.claude-tools-error { color: var(--error, #ff6b6b); font-size: 12px; overflow-wrap: anywhere; }

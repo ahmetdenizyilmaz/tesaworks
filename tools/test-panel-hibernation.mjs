@@ -59,13 +59,28 @@ try {
   }, id);
   await page.clock.fastForward(16000);
   await expect(old.locator('.xterm')).toBeVisible();
+  // Quiet, but its dev server would end with it. Asked about once, not every time.
+  const asked = async () => (await calls('panels_keeping_awake')).length;
+  const askedBefore = await asked();
   await page.evaluate(id => {
     window.codex.setState(s => ({ sessions: { ...s.sessions, [id]: { ...s.sessions[id], busy: false } } }));
+    window.awake = { [id]: 'server' };
     window.markOld(id);
   }, id);
   await page.clock.fastForward(16000);
+  await page.clock.fastForward(16000);
+  await expect(old.locator('.xterm')).toBeVisible();
+  expect(await asked()).toBe(askedBefore + 1);
+  // Moving the mouse over a terminal is not use: the time goes on.
+  await page.evaluate(id => { for (const x of [10, 20, 30]) window.noteTerminalInput(id, `\x1b[<35;${x};5M`); }, id);
+  const stored = await page.evaluate(() => JSON.stringify([...window.instances.getState().instances.values()].map(i => i.hibernation)));
+  await page.evaluate(() => { window.awake = {}; });
+  await page.clock.fastForward(5 * 60_000);
+  await page.clock.fastForward(16000);
   await expect(old.getByRole('button', { name: 'Wake panel', exact: true })).toBeVisible();
   await expect(current.getByLabel('Message Codex')).toBeEnabled();
+  expect(stored).not.toContain('"idleMs":36');
+  console.log('PASS a panel with a running server stays awake until the server ends; resting time is not written to the store');
   console.log('PASS automatic timeout sleeps the old idle panel while protecting the focused panel and quiet busy work');
   expect(errors).toEqual([]);
 } finally { await browser.close(); }

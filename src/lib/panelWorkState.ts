@@ -3,6 +3,7 @@ import { useCodexStore } from '../store/codexStore';
 import { useOpenCodeStore } from '../store/opencodeStore';
 import { useAntigravityStore } from '../store/antigravityStore';
 import { useChatStore } from '../store/chatStore';
+import type { ClaudeInstance } from '../types/instance';
 import type { WorkerActivity } from '../types/office';
 
 // Fresh observations only. The office's persisted animation state is not proof
@@ -12,9 +13,14 @@ export function recordPanelWorkState(id: string, activity: WorkerActivity, check
   recorded.set(id, { activity, checkedAt });
 }
 export function forgetPanelWorkState(id: string) { recorded.delete(id); }
-export function panelWorkState(id: string): { busy: boolean; knownIdle: boolean } {
+/** `knownIdle`: its agent reports that it rests. `terminal`: if it does not,
+ * the screen of its terminal can tell (see `panels_keeping_awake` in Rust). */
+export function panelWorkState(id: string): { busy: boolean; knownIdle: boolean; terminal: boolean } {
   const inst = useInstanceStore.getState().instances.get(id);
-  if (!inst) return { busy: false, knownIdle: false };
+  if (!inst) return { busy: false, knownIdle: false, terminal: false };
+  return { ...reported(id, inst), terminal: inst.config.panelView === 'terminal' };
+}
+function reported(id: string, inst: ClaudeInstance): { busy: boolean; knownIdle: boolean } {
   const provider = inst.config.agentProvider ?? 'claude';
   if (provider === 'codex') {
     const s = useCodexStore.getState().sessions[id];

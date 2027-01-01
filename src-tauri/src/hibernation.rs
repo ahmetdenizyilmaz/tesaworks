@@ -1,12 +1,97 @@
 //! Panel-owned process suspension. Transcripts and session identities are retained.
-use std::{collections::HashSet, path::PathBuf, sync::{Mutex, atomic::Ordering}};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::{Arc, Mutex, atomic::Ordering}, time::Duration};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+use crate::pty::{claude_waits, manager::{PtyManager, Rest}, PromptBox};
+use crate::system::processes::{self, Kind};
 
 #[derive(Default)]
 pub struct HibernationState {
     sleeping: Mutex<HashSet<String>>,
-    gate: tokio::sync::Mutex<()>,
+    /// One per panel: a slow agent must not hold up the others.
+    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+impl HibernationState {
+    fn gate(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> { self.gates.lock().unwrap().entry(id.into()).or_default().clone() }
+}
+
+/// Why a panel stays awake although nobody has used it for a while.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Awake {
+    Working,
+    /// A question or menu is open in its terminal.
+    Question,
+    /// Unsent text.
+    Draft,
+    /// A message from another panel waits there.
+    Message,
+    /// It planned to go on by itself later.
+    Planned,
+    Server,
+    Program,
+    /// Its screen does not tell. Only other proof of rest may let it sleep.
+    Unclear,
+}
+impl Awake {
+    fn explain(self) -> &'static str {
+        match self {
+            Awake::Question => "A question is open in this panel. Answer it before hibernating.",
+            Awake::Draft => "This panel may hold unsent text. Send or clear it (Ctrl+C) before hibernating.",
+            Awake::Message => "A message from another panel is waiting here. Let it in before hibernating.",
+            _ => "This panel is working or waiting for an answer. Finish or stop its turn before hibernating.",
+        }
+    }
+}
+
+/// `quiet_for`: how long the terminal must have been silent.
+fn terminal_says(rest: &Rest, quiet_for: Duration) -> Option<Awake> {
+    match rest.shown {
+        _ if rest.waiting > 0 => Some(Awake::Message),
+        PromptBox::Text => Some(Awake::Draft),
+        PromptBox::Menu => Some(Awake::Question),
+        PromptBox::Unknown if rest.typed => Some(Awake::Draft),
+        _ if rest.quiet_for < quiet_for => Some(Awake::Working),
+        PromptBox::Unknown => Some(Awake::Unclear),
+        PromptBox::Empty => None,
+    }
+}
+
+/// Which of these panels should stay awake, and why. The others may sleep.
+fn keeping_awake(app: &AppHandle, ids: &[String], quiet_for: Duration) -> HashMap<String, Awake> {
+    let terminals = app.state::<PtyManager>();
+    let mut found = HashMap::new();
+    for id in ids {
+        let rest = crate::pty::manager::rest(&terminals, id);
+        let mut reason = if ensure_idle(app, id).is_err() { Some(Awake::Working) } else { rest.as_ref().and_then(|rest| terminal_says(rest, quiet_for)) };
+        if matches!(reason, None | Some(Awake::Unclear)) {
+            let session = app.try_state::<crate::panelbus::PanelBus>().and_then(|bus| bus.with_registry(|r| r.get(id)
+                .filter(|p| p.provider.as_deref().unwrap_or("claude") == "claude").and_then(|p| Some((p.cwd.clone(), p.session_id.clone()?)))));
+            if let Some((cwd, session)) = session {
+                let transcript = crate::util::claude_paths::session_file_path(&cwd, &session);
+                let now = crate::activity::model::now();
+                let since = rest.map_or(0, |rest| now - rest.running_for.as_millis() as i64);
+                if claude_waits::agents_at_work(&transcript, quiet_for) { reason = Some(Awake::Working); }
+                else if claude_waits::planned(&transcript, since, now) { reason = Some(Awake::Planned); }
+            }
+        }
+        if let Some(reason) = reason { found.insert(id.clone(), reason); }
+    }
+    // One look at all processes, and only if a panel could sleep otherwise.
+    if ids.iter().any(|id| matches!(found.get(id), None | Some(Awake::Unclear))) {
+        for (id, kind) in processes::ending_with_panels(app) {
+            if ids.contains(&id) && matches!(found.get(&id), None | Some(Awake::Unclear)) {
+                found.insert(id, if kind == Kind::Server { Awake::Server } else { Awake::Program });
+            }
+        }
+    }
+    found
+}
+
+#[tauri::command]
+pub async fn panels_keeping_awake(ids: Vec<String>, minutes: f64, app: AppHandle) -> Result<HashMap<String, Awake>, String> {
+    let quiet_for = Duration::from_secs_f64(minutes.clamp(0., 60. * 24. * 30.) * 60.);
+    tauri::async_runtime::spawn_blocking(move || keeping_awake(&app, &ids, quiet_for)).await.map_err(|e| e.to_string())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -45,7 +130,7 @@ fn ensure_idle(app: &AppHandle, id: &str) -> Result<(), String> {
         client.busy.load(Ordering::Acquire) || !client.requests.lock().unwrap().is_empty());
     let fastsh_busy = app.try_state::<crate::fastsh::Fastsh>().is_some_and(|s| s.busy(id));
     if reported_busy || codex_busy || fastsh_busy || app.state::<crate::stream::manager::StreamJsonManager>().has_pending_turn(id) {
-        return Err("This panel is working or waiting for an answer. Finish or stop its turn before hibernating.".into());
+        return Err(Awake::Working.explain().into());
     }
     Ok(())
 }
@@ -55,8 +140,13 @@ pub async fn panel_hibernate(id: String, preview_id: String, preview: PanelPrevi
     state: tauri::State<'_, HibernationState>) -> Result<(), String> {
     validate_preview(&preview)?;
     let path = preview_path(&preview_id)?;
-    let _guard = state.gate.lock().await;
+    let gate = state.gate(&id);
+    let _guard = gate.lock().await;
     ensure_idle(&app, &id)?;
+    // The last look, right before the program ends: text typed a moment ago counts.
+    if let Some(reason) = crate::pty::manager::rest(&app.state(), &id).and_then(|rest| terminal_says(&rest, Duration::ZERO)).filter(|r| *r != Awake::Unclear) {
+        return Err(reason.explain().into());
+    }
     // Persist first: a write failure must leave a live panel untouched.
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&path, serde_json::to_vec(&preview).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -65,10 +155,20 @@ pub async fn panel_hibernate(id: String, preview_id: String, preview: PanelPrevi
         // Each manager owns its child tree, including per-panel MCP children.
         // Closing an app-server alone would leave its terminal client alive.
         crate::pty::manager::pty_kill(id.clone(), app.clone(), app.state()).await?;
-        crate::stream::manager::stream_kill(id.clone(), app.clone(), app.state()).await?;
-        crate::codex::codex_close(id.clone(), app.clone(), app.state()).await?;
-        crate::opencode::opencode_close(id.clone(), app.clone(), app.state()).await?;
-        crate::antigravity::antigravity_close(id.clone(), app.clone(), app.state()).await?;
+        // Ask only the manager that runs this panel. The others could be busy
+        // starting a slow agent of another panel.
+        if app.state::<crate::stream::manager::StreamJsonManager>().panel_ids().contains(&id) {
+            crate::stream::manager::stream_kill(id.clone(), app.clone(), app.state()).await?;
+        }
+        if app.state::<crate::codex::CodexManager>().panel_ids().contains(&id) {
+            crate::codex::codex_close(id.clone(), app.clone(), app.state()).await?;
+        }
+        if app.state::<crate::opencode::OpenCodeManager>().panel_ids().contains(&id) {
+            crate::opencode::opencode_close(id.clone(), app.clone(), app.state()).await?;
+        }
+        if app.state::<crate::antigravity::AntigravityManager>().panel_ids().contains(&id) {
+            crate::antigravity::antigravity_close(id.clone(), app.clone(), app.state()).await?;
+        }
         Ok::<(), String>(())
     }.await;
     if result.is_err() { state.sleeping.lock().unwrap().remove(&id); }
@@ -77,7 +177,8 @@ pub async fn panel_hibernate(id: String, preview_id: String, preview: PanelPrevi
 
 #[tauri::command]
 pub async fn panel_wake(id: String, state: tauri::State<'_, HibernationState>) -> Result<(), String> {
-    let _guard = state.gate.lock().await;
+    let gate = state.gate(&id);
+    let _guard = gate.lock().await;
     state.sleeping.lock().unwrap().remove(&id);
     // The renderer reconnects using the saved provider session ID. No prompt is sent.
     Ok(())
@@ -106,6 +207,21 @@ mod tests {
         for id in ["../settings", "C:\\Users\\ady\\file", "", "abcd.json"] { assert!(preview_path(id).is_err()); }
         assert!(preview_path(&uuid::Uuid::new_v4().to_string()).unwrap().starts_with(crate::app_paths::data_dir().join("panel-previews")));
     }
+    #[test]
+    fn a_terminal_rests_only_with_an_empty_box_and_after_enough_silence() {
+        let hour = Duration::from_secs(3600);
+        let rest = |shown, typed, waiting, minutes: u64| Rest { shown, typed, waiting, quiet_for: Duration::from_secs(minutes * 60), running_for: hour * 9 };
+        assert_eq!(terminal_says(&rest(PromptBox::Empty, false, 0, 61), hour), None);
+        // Text that was typed and removed again leaves an empty box.
+        assert_eq!(terminal_says(&rest(PromptBox::Empty, true, 0, 61), hour), None);
+        assert_eq!(terminal_says(&rest(PromptBox::Empty, false, 0, 59), hour), Some(Awake::Working));
+        assert_eq!(terminal_says(&rest(PromptBox::Text, false, 0, 61), hour), Some(Awake::Draft));
+        assert_eq!(terminal_says(&rest(PromptBox::Menu, false, 0, 61), hour), Some(Awake::Question));
+        assert_eq!(terminal_says(&rest(PromptBox::Unknown, true, 0, 61), hour), Some(Awake::Draft));
+        assert_eq!(terminal_says(&rest(PromptBox::Unknown, false, 0, 61), hour), Some(Awake::Unclear));
+        assert_eq!(terminal_says(&rest(PromptBox::Empty, false, 1, 61), hour), Some(Awake::Message));
+    }
+
     #[test]
     fn previews_are_bounded_and_plain_data() {
         let mut preview = PanelPreview { text: "A conversation".into(), terminal: true, font_size: Some(14.), font_family: None };

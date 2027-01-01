@@ -1,0 +1,29 @@
+.preview-brand { flex: none; color: var(--accent); }
+.preview-panel button.preview-on { color: var(--accent); }
+.preview-controls { display: flex; align-items: center; gap: 3px; padding: 4px 8px; flex-shrink: 0; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+.preview-controls button, .preview-find button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 3px; min-width: 24px; height: 24px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); font: inherit; font-size: 11px; cursor: pointer; }
+.preview-controls button:hover:not(:disabled), .preview-find button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.preview-controls button:disabled { opacity: .35; cursor: default; }
+.preview-controls button[aria-pressed="true"] { color: var(--accent); }
+.preview-controls button:focus-visible, .preview-find button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.preview-controls form { flex: 1; min-width: 60px; }
+.preview-controls input, .preview-find input { width: 100%; height: 24px; box-sizing: border-box; padding: 0 9px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-primary); color: var(--text-primary); font: inherit; font-size: 12px; outline: none; }
+.preview-controls input:focus, .preview-find input:focus { border-color: var(--accent); }
+.preview-controls select { flex: none; height: 24px; max-width: 92px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-primary); color: var(--text-secondary); font: inherit; font-size: 11px; }
+.preview-zoom { display: inline-flex; align-items: center; }
+.preview-find { display: flex; align-items: center; gap: 4px; padding: 4px 8px; flex-shrink: 0; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+.preview-notice { display: flex; align-items: center; gap: 10px; padding: 6px 12px; flex-shrink: 0; background: var(--bg-surface); border-bottom: 1px solid var(--border); color: var(--text-secondary); font-size: 12px; }
+.preview-notice button { margin-left: auto; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.preview-stage { flex: 1; min-height: 0; display: flex; justify-content: center; background: #101117; }
+.preview-stage .browser-surface { width: 100%; background: var(--bg-primary); }
+.preview-stage .browser-placeholder { color: var(--text-muted); line-height: 1.6; }
+.preview-stage .browser-placeholder strong { color: var(--text-primary); }
+@container (max-width: 560px) { .preview-controls .preview-wide { display: none; } }
+
+/* Near the top: an agent's input line and its held messages stay free. */
+.preview-card { position: absolute; z-index: 13; top: 78px; left: 12px; right: 12px; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; display: flex; align-items: center; gap: 8px; box-sizing: border-box; padding: 5px 6px 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font: 12px/1.4 var(--font-ui, system-ui, sans-serif); }
+.preview-card svg { flex: none; color: var(--accent); }
+.preview-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.preview-card button { flex: none; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.preview-card button:hover { background: var(--bg-hover); }
+.preview-card .preview-card-dismiss { border-color: transparent; color: var(--text-muted); }

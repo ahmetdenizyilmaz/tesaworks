@@ -29,7 +29,7 @@ fn authorize(caller: &Webview) -> Result<(), String> {
     if caller.label() == "main" { Ok(()) } else { Err("Only the TesaWorks UI can control browser panels".into()) }
 }
 
-fn label(id: &str) -> Result<String, String> {
+pub(crate) fn label(id: &str) -> Result<String, String> {
     if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err("Invalid browser panel ID".into());
     }
@@ -58,7 +58,7 @@ fn saved_url(url: &tauri::Url, policy: &SitePolicy) -> String {
 /// Website keyboard events cannot bubble to the host UI. Handle F11 on the
 /// native controller without exposing any TesaWorks commands to the website.
 #[cfg(windows)]
-fn install_panel_shortcut(view: &Webview, app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub(crate) fn install_panel_shortcut(view: &Webview, app: tauri::AppHandle, id: String) -> Result<(), String> {
     use tauri::Emitter;
     use webview2_com::{AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS}};
     #[link(name = "user32")]
@@ -175,10 +175,15 @@ pub async fn browser_panel_bounds(caller: Webview, app: tauri::AppHandle, id: St
                 position: tauri::PhysicalPosition::new((b.x * b.scale).round() as i32, (b.y * b.scale).round() as i32).into(),
                 size: tauri::PhysicalSize::new((b.width * b.scale).round() as u32, (b.height * b.scale).round() as u32).into(),
             }).map_err(|e| e.to_string())?;
-            view.show().map_err(|e| e.to_string())
+            view.show().map_err(|e| e.to_string())?;
+            crate::preview::placed(&app, view.label(), true);
         }
-        _ => view.hide().map_err(|e| e.to_string()),
+        _ => {
+            view.hide().map_err(|e| e.to_string())?;
+            crate::preview::placed(&app, view.label(), false);
+        }
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -221,6 +226,7 @@ pub async fn browser_panel_close(caller: Webview, app: tauri::AppHandle, state: 
     profiles.remove(&label(&id)?);
     state.1.lock().unwrap_or_else(|e|e.into_inner()).remove(&label(&id)?);
     crate::html_plugins::closed(&app,&id);
+    crate::preview::closed(&app, &label(&id)?);
     Ok(())
 }
 

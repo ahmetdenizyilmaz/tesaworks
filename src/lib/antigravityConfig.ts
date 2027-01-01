@@ -1,7 +1,7 @@
 import type { AntigravityItem, AntigravityOptions, AntigravityPermission, AntigravitySnapshot, AntigravityUsage } from '../types/antigravity';
 import type { ForkMessage } from '../types/instance';
 
-export const DEFAULT_ANTIGRAVITY_OPTIONS: AntigravityOptions = { model: '', effort: '', permission: 'review', sandbox: false, executablePath: '' };
+export const DEFAULT_ANTIGRAVITY_OPTIONS: AntigravityOptions = { model: '', effort: '', permission: 'skip', sandbox: false, executablePath: '' };
 
 export const ANTIGRAVITY_INSTALL_URL = 'https://www.antigravity.google/docs/cli/install/';
 export const ANTIGRAVITY_INSTALL_COMMAND = 'irm https://antigravity.google/cli/install.ps1 | iex';

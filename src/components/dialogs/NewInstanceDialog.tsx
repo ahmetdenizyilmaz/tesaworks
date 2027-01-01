@@ -401,7 +401,8 @@ export const NewInstanceDialog: React.FC<NewInstanceDialogProps> = ({ isOpen, on
             <label className="form-checkbox-label">
               <input
                 type="checkbox"
-                checked={skipPermissions}
+                checked={skipPermissions || permissionMode === 'bypassPermissions'}
+                disabled={permissionMode === 'bypassPermissions'}
                 onChange={() => setSkipPermissions(!skipPermissions)}
               />
               Skip Permissions

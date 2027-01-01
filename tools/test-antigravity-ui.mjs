@@ -27,6 +27,10 @@ try {
   await expect(cli).toContainText('CLI found · agy 1.2.15');
   await expect(cli).toContainText('Signed in');
   await expect(page.getByLabel('Antigravity model').locator('option')).toHaveText(["agy's saved default model", 'Gemini 3.8 Flash (High)', 'Gemini 3.8 Flash (Low)', 'Claude Sonnet 4.6 (Thinking)']);
+  // New panels allow everything; the rest of this test uses agy's own default.
+  await expect(page.getByLabel(/^Permissions/)).toHaveValue('skip');
+  await expect(page.getByText('Every tool request is approved automatically', { exact: false })).toBeVisible();
+  await page.getByLabel(/^Permissions/).selectOption('review');
   await expect(page.getByText('cannot show approval prompts', { exact: false })).toBeVisible();
   await page.screenshot({ path: `${shots}/setup.png`, fullPage: true });
 
@@ -230,6 +234,8 @@ try {
   // Terminal: the native TUI through Antigravity's own spawn path.
   await page.getByRole('button', { name: 'New panel', exact: true }).click();
   await pick('terminal');
+  await expect(page.getByLabel(/^Permissions/)).toHaveValue('skip');
+  await page.getByLabel(/^Permissions/).selectOption('review');
   await expect(page.getByText('The native terminal asks you before actions', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Open Antigravity terminal', exact: true }).click();
   await expect(page.locator('.xterm')).toBeVisible();

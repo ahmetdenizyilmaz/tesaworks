@@ -78,6 +78,7 @@ pub fn definitions(app: &AppHandle) -> Vec<Value> {
     if let Ok(tags) = crate::board::live_tags(app) {
         definitions.extend(crate::board::tools(&tags));
     }
+    definitions.extend(crate::preview::definitions());
     definitions.extend(crate::computer::desk::definitions(app));
     definitions
 }
@@ -128,6 +129,12 @@ pub async fn call(
                 .ok_or("Agent Board requires a local MCP-connected agent panel.")?;
             if name == "list_board_tags" { Ok(json!({"tags":crate::board::live_tags(app)?})) }
             else { crate::board::publish(app.clone(),panel,args).await }
+        }
+        "open_preview" => {
+            let cwd = bus.with_registry(|r| r.get(caller_id).cloned())
+                .filter(|p| p.remote_device_id.is_none() && matches!(p.kind.as_str(), "terminal" | "chat"))
+                .ok_or("Previews need an open agent panel on this computer.")?.cwd;
+            crate::preview::offer(app, caller_id, Some(cwd).filter(|c| !c.is_empty()), args).await
         }
         other => Err(format!("unknown tool: {}", other)),
     }

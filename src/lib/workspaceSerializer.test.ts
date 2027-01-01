@@ -167,6 +167,18 @@ it('restores independent detached tabs and bounds, and recovers an invalid windo
   expect(useWorkspaceWindowStore.getState().windows).toEqual([]);
   expect(useLayoutStore.getState().tabOrder).toContain(root);
 });
+it('restores what a Preview panel showed and that it is kept', () => {
+  registerBuiltins();
+  const [kept, other] = [usePluginStore.getState().createInstance('preview'), usePluginStore.getState().createInstance('preview')];
+  usePluginStore.getState().setBrowserUrl(kept, 'C:\\work\\report.html');
+  usePluginStore.getState().setKept(kept, true);
+  for (const id of [kept, other]) useLayoutStore.getState().addPanel(id, 'plugin');
+  const saved = JSON.parse(JSON.stringify(serializeWorkspace()));
+  usePluginStore.setState({ instances: new Map() });
+  deserializeWorkspace(saved);
+  expect(usePluginStore.getState().instances.get(kept)).toMatchObject({ pluginName: 'preview', browserUrl: 'C:\\work\\report.html', kept: true });
+  expect(usePluginStore.getState().instances.get(other)?.kept).toBeFalsy();
+});
 it('restores a Lichess panel, saved page, and group after a complete restart', () => {
   registerBuiltins();
   const id = usePluginStore.getState().createInstance('lichess');

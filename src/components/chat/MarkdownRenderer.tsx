@@ -5,7 +5,7 @@ import rehypeHighlight from 'rehype-highlight';
 import AnsiToHtml from 'ansi-to-html';
 import { open } from '@tauri-apps/plugin-shell';
 import type { Components } from 'react-markdown';
-import { looksLikePath, openPath, resolvePath, PATH_SCHEME, remarkPaths, useChatCwd, type OpenedPath } from '../../lib/openPath';
+import { looksLikePath, openPath, pathHint, resolvePath, PATH_SCHEME, remarkPaths, useChatCwd, type OpenedPath } from '../../lib/openPath';
 
 const ansiConverter = new AnsiToHtml({
   fg: '#e0e0e0',
@@ -44,10 +44,10 @@ function LocalPathLink({ path, cwd, inline, children }: {
   const Tag = inline ? 'code' : 'span';
   return <Tag className={`${inline ? 'md-inline-code' : ''}${target ? ' md-link md-path' : ''}`}
     role={target ? 'link' : undefined} tabIndex={target ? 0 : undefined}
-    title={target ? `${target.isDir ? 'Open folder' : 'Show file in folder'}: ${target.path}` : undefined}
+    title={target ? pathHint(target) : undefined}
     data-path={target ? path : undefined}
-    onClick={target && cwd !== null ? () => void openPath(path, cwd) : undefined}
-    onKeyDown={target && cwd !== null ? e => { if (e.key === 'Enter') { e.preventDefault(); void openPath(path, cwd); } } : undefined}>
+    onClick={target && cwd !== null ? e => void openPath(path, cwd, e) : undefined}
+    onKeyDown={target && cwd !== null ? e => { if (e.key === 'Enter') { e.preventDefault(); void openPath(path, cwd, e); } } : undefined}>
     {children}
   </Tag>;
 }

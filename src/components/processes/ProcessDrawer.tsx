@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
-import { ChevronLeft, ChevronRight, ExternalLink, PanelTop, RotateCw, Square, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, MonitorPlay, PanelTop, RotateCw, Square, X } from 'lucide-react';
 import { focusShortcutPanel } from '../../lib/panelShortcuts';
+import { openPreview } from '../../lib/preview';
 import {
   formatAge, formatMemory, groupProcesses, idleServers, processKey, processTitle, serverUrl, stopProcesses, useProcessStore,
   IDLE_SERVER_MINUTES, type ProcessInfo,
@@ -144,6 +145,7 @@ function Drawer({ onShowPanels }: { onShowPanels: () => void }) {
             <strong>{processTitle(current)}</strong>
             <span className="process-spacer" />
             {url && <button type="button" className="process-icon" aria-label="Reload preview" onClick={() => setPreviewRun(n => n + 1)}><RotateCw size={14} /></button>}
+            {url && <button type="button" onClick={() => { onShowPanels(); if (openPreview(url)) setOpen(false); }}><MonitorPlay size={13} />Open in Preview</button>}
             {url && <button type="button" onClick={() => void openExternal(url).catch(e => setFailures([String(e)]))}><ExternalLink size={13} />Open in browser</button>}
             {currentPanel?.panelId && <button type="button" onClick={() => goToPanel(currentPanel.panelId!)}><PanelTop size={13} />Go to panel</button>}
             {current.kind !== 'agent' && <button type="button" className="process-danger" disabled={stopping.has(selected!)} onClick={() => requestStop(current)}>

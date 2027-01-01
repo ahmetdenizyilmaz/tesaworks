@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-const PANEL_TOOLS: [&str; 5] = ["list_panels", "send_to_panel", "read_panel", "list_board_tags", "post_to_board"];
+const PANEL_TOOLS: [&str; 6] = ["list_panels", "send_to_panel", "read_panel", "list_board_tags", "post_to_board", "open_preview"];
 
 /// Stable and Preview register separately, each pointing at its own executable.
 pub fn panel_server_name() -> &'static str {

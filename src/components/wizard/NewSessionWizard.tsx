@@ -586,7 +586,7 @@ export default function NewSessionWizard({ instanceId }: NewSessionWizardProps) 
                 </select>
               </div>
               <label className="form-checkbox-label">
-                <input type="checkbox" checked={s.skipPermissions} onChange={() => s.set({ skipPermissions: !s.skipPermissions })} />
+                <input type="checkbox" checked={s.skipPermissions || s.permissionMode === 'bypassPermissions'} disabled={s.permissionMode === 'bypassPermissions'} onChange={() => s.set({ skipPermissions: !s.skipPermissions })} />
                 Skip Permissions
               </label>
               <div className="form-group">

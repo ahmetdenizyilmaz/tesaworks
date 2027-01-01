@@ -91,6 +91,10 @@ export interface AppSettings {
   fontSize: number;
   fontFamily: string;
   gpuTerminals: boolean;
+  /** Where a clicked file path opens. Ctrl+click always shows it in its folder. */
+  openPathsIn: 'preview' | 'folder';
+  /** Whether agents may offer previews: a card first, straight away, or not at all. */
+  agentPreviews: 'ask' | 'open' | 'off';
   autoSave: boolean;
   autoUpdateClis: boolean;
   /** Zero disables automatic panel hibernation. Counts only TesaWorks running time. */

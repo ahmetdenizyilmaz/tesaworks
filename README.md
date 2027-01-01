@@ -173,6 +173,10 @@ agents, credentials, model discovery, permissions, and session storage.
   to change its color.
 - **Panel hibernation** — put idle panels to sleep to free their agent and MCP processes. Wake a
   panel to resume it. See [panel hibernation](docs/panel-hibernation.md).
+- **Preview** — see web pages, HTML files, video, sound, pictures, PDF and text in a panel with the engine
+  of Edge and Chrome. Click a file path in a chat or terminal, or add it with **+ → Preview**. One panel is
+  used again until you pin it. Agents can offer a preview with a small card; **Settings → General** has the
+  choices. Pages from your PC can only read their own folder, and never hidden files.
 - **Servers and background processes** — select **Servers** in the status bar to see what each panel
   left running, preview local sites one by one, and stop what you no longer need. **Stop idle servers…**
   shows its list first. **All processes** adds agents and their tools; agents stop by closing their panel.
@@ -184,7 +188,8 @@ agents, credentials, model discovery, permissions, and session storage.
   command counts, benchmark against Windows PowerShell or check for updates.
   [Setup, permissions and troubleshooting](docs/fastsh.md).
 - **Permission controls** — see coding-agent questions and approvals in the app and configure
-  per-panel permissions, with separate Claude and Codex defaults.
+  per-panel permissions, with separate Claude, Codex and Antigravity defaults. New panels allow everything
+  until you choose a stricter default; agents then run commands and change files without asking.
 - **Usage dashboard, workspaces & plugins** — `ccusage`-style daily/monthly/session/model token
   reports across Claude Code, Codex and Antigravity (Claude and Codex read from their own session
   files, Antigravity from TesaWorks's Activity records; list-price costs for Claude models), save/reload
@@ -292,6 +297,9 @@ does this automatically. See [renderer build instructions](patches/codex-termina
 
 Run `python tools/build-computer-engine.py` once before building to include the desktop controller; without it the app works,
 but computer control needs your own copy.
+
+`node tools/test-preview-native.mjs` checks the Preview panel in real WebView2 views outside the screen; its first lines say
+what to start first.
 
 Use `npm run build:preview` to build **TesaWorks Preview**, which has its own app identity and state
 directory. See [Preview build and installation](docs/codex-provider.md) for details.

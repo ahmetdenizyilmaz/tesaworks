@@ -66,7 +66,7 @@ fn main() {
         workspace_windows::workspace_drop_target,workspace_windows::workspace_window_place,workspace_windows::workspace_window_destroy]);
     let report: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![validation_report]);
     tauri::Builder::default().plugin(tauri_plugin_shell::init()).plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_dialog::init())
-        .manage(Reports::default()).manage(browser::BrowserPanels::default()).manage(html_plugins::HtmlPlugins::default())
+        .manage(Reports::default()).manage(tesaworks_lib::pty::manager::PtyManager::new()).manage(browser::BrowserPanels::default()).manage(html_plugins::HtmlPlugins::default())
         .manage(media_fixture::State::default())
         .manage(html_plugins::vocabulary::History::from_home(
             std::env::var_os("CONTEXTLE_TEST_HOME").map(std::path::PathBuf::from)

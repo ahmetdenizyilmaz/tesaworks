@@ -39,6 +39,7 @@ try {
   const frame = page.frameLocator('.process-detail iframe');
   await expect(frame.locator('h1')).toHaveText('Preview works');
   await expect(frame.locator('#o')).toHaveText('isolated');
+  await expect(drawer.getByRole('button', { name: 'Open in Preview' })).toBeVisible();
   await mkdir('.tmp/processes', { recursive: true });
   await page.screenshot({ path: '.tmp/processes/servers.png' });
   console.log('PASS servers are grouped by panel and a click shows an isolated live preview');

@@ -21,16 +21,35 @@ it('new and reset settings do not send a fork opening message', () => {
   expect(useSettingsStore.getState().settings.forkOpeningMessage).toBe('');
 });
 
+it('new Claude, Codex and Antigravity panels allow everything', () => {
+  expect(useSettingsStore.getState().settings).toMatchObject({ defaultPermissionMode: 'bypassPermissions',
+    defaultCodexPermissionMode: 'danger-full-access', antigravityDefaults: { permission: 'skip' } });
+});
+
+it('changes saved defaults to allow everything once, and keeps a later choice', async () => {
+  const antigravity = { model: 'gemini-3.8-flash', effort: 'high', permission: 'review', sandbox: true, executablePath: 'C:/agy.exe' };
+  storage.setItem('tessera-settings', JSON.stringify({ version: 2, state: { settings: {
+    defaultPermissionMode: 'auto', defaultSkipPermissions: false, defaultCodexPermissionMode: 'workspace-write', fontSize: 17,
+    antigravityDefaults: antigravity, lastSessionPreset: { kind: 'antigravity', antigravity, cwd: 'C:/p' },
+  } } }));
+  await useSettingsStore.persist.rehydrate();
+  expect(useSettingsStore.getState().settings).toMatchObject({ defaultPermissionMode: 'bypassPermissions', defaultCodexPermissionMode: 'danger-full-access',
+    fontSize: 17, antigravityDefaults: { ...antigravity, permission: 'skip' },
+    lastSessionPreset: { kind: 'antigravity', antigravity: { ...antigravity, permission: 'skip' }, cwd: 'C:/p' } });
+  useSettingsStore.getState().updateSettings({ defaultPermissionMode: 'plan' });
+  await useSettingsStore.persist.rehydrate();
+  expect(useSettingsStore.getState().settings.defaultPermissionMode).toBe('plan');
+});
+
 it('migrates the previous canned summary prompt without changing other saved preferences', async () => {
   storage.setItem('tessera-settings', JSON.stringify({ version: 1, state: { settings: {
     forkOpeningMessage: ` ${legacyOpener} `, fontSize: 18, defaultModel: 'sonnet',
-    defaultPermissionMode: 'manual', defaultSkipPermissions: true,
   } } }));
   await useSettingsStore.persist.rehydrate();
   expect(useSettingsStore.getState().settings).toMatchObject({ forkOpeningMessage: '', fontSize: 18,
-    defaultModel: 'sonnet', defaultPermissionMode: 'manual', defaultSkipPermissions: true });
+    defaultModel: 'sonnet' });
   const saved = JSON.parse(storage.getItem('tessera-settings')!);
-  expect(saved.version).toBe(2);
+  expect(saved.version).toBe(3);
   expect(saved.state.settings.forkOpeningMessage).toBe('');
 });
 
@@ -46,7 +65,7 @@ it('still applies the older settings migration when upgrading directly from v0',
   } } }));
   await useSettingsStore.persist.rehydrate();
   expect(useSettingsStore.getState().settings).toMatchObject({ forkOpeningMessage: '', defaultModel: 'opus',
-    defaultPermissionMode: 'auto', defaultSkipPermissions: false });
+    defaultPermissionMode: 'bypassPermissions', defaultSkipPermissions: false });
 });
 
 it('fills an absent opener with the empty default', async () => {

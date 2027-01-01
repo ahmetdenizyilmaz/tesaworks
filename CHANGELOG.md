@@ -2,6 +2,15 @@
 
 What changed in TesaWorks, newest first. The app shows this after an update and in **Help → About TesaWorks**.
 
+## 0.7.0 - 2027-01-01
+
+- **New Preview panel.** Web pages, HTML files, video, sound, pictures, PDF and text open inside TesaWorks in the same browser engine as Edge and Chrome. Add it with **+ → Preview**, or click a file path in a chat or terminal. Ctrl+click still shows the file in its folder.
+- **Full controls.** Address bar, back, zoom, find, phone and tablet width, developer tools, and reload when a file is saved. The player has speed, loop, frame step, subtitles and pop out; pictures have zoom, rotate and next/previous.
+- **One panel, used again.** The next preview replaces the last one unless you pin it. A hidden preview without sound goes to sleep, and closing the last one frees its memory.
+- **Agents can offer a preview.** A small card appears in the agent's panel and nothing opens until you click it. Change this in **Settings → General**.
+- **New panels allow everything.** New Claude, Codex and Antigravity panels work without asking for permission, and your saved defaults were changed to match. Open panels keep their own setting. To be asked again, change the defaults in **Settings → General** and **Settings → Antigravity**.
+- **Local pages stay in their folder.** A page cannot read files outside its own folder unless you allow the project, and never hidden files such as `.env`.
+
 ## 0.6.0 - 2027-01-01
 
 - **Computer control needs no setup.** The desktop controller now comes with TesaWorks. Turn it on in **Settings → Computer**; your own copy still works too.

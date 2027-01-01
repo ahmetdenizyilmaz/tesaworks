@@ -86,6 +86,7 @@ export interface SavedPlugin {
   pluginName: string;
   title?: string;
   browserUrl?: string;
+  kept?: boolean;
   webApp?: PluginManifest;
 }
 
@@ -187,6 +188,7 @@ export function serializeWorkspace(): WorkspaceSnapshotV3 {
     plugins: Array.from(pluginInstances.values()).map((p) => ({
       webApp:usePluginStore.getState().registry.get(p.pluginName)?.customWebApp?usePluginStore.getState().registry.get(p.pluginName):undefined,
       browserUrl: p.browserUrl,
+      kept: p.kept || undefined,
       id: p.id,
       pluginName: p.pluginName,
       title: p.title,
@@ -443,6 +445,7 @@ function installWorkspace(snapshot: NormalizedSnapshot) {
     }
     const ok = usePluginStore.getState().restoreInstance(plugin.pluginName, plugin.id, plugin.title);
     if (ok && plugin.browserUrl) usePluginStore.getState().setBrowserUrl(plugin.id, plugin.browserUrl);
+    if (ok && plugin.kept) usePluginStore.getState().setKept(plugin.id, true);
     if (!ok) deadIds.add(plugin.id);
   }
 

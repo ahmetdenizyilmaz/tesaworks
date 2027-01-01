@@ -32,6 +32,7 @@ import { SessionHistoryDialog } from './components/dialogs/SessionHistoryDialog'
 import { ClaudeMdDialog } from './components/dialogs/ClaudeMdDialog';
 import { LanPairRequestDialog } from './components/lan/LanPairRequestDialog';
 import { ComputerControlDialog } from './components/computer/ComputerControlDialog';
+import { watchPreviews } from './lib/preview';
 import { WhatsNewDialog } from './components/menubar/WhatsNewDialog';
 import { useInstanceStore } from './store/instanceStore';
 import { useLayoutStore, canAddPanel, notifyPanelLimit } from './store/layoutStore';
@@ -135,6 +136,7 @@ export default function App() {
 
   // Global keyboard shortcuts
   useEffect(() => installRecentPanelTracking(), []);
+  useEffect(watchPreviews, []);
   useEffect(() => installWorkspaceHistoryShortcuts(window, () => showSplash || viewMode !== 'panels'), [showSplash, viewMode]);
   useEffect(() => installPanelShortcuts({
     isBlocked: () => showSplash || showNewInstance || showSettings || !!showSaveLoad || showClaudeMd ||

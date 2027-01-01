@@ -3,7 +3,7 @@ import type { ILinkProvider, Terminal } from '@xterm/xterm';
 import { openPath, resolvePath } from './openPath';
 import { installTerminalPathLinks, localTerminalLinkHandler, terminalSelectionForCopy } from './terminalPaths';
 
-vi.mock('./openPath', () => ({ openPath: vi.fn(), resolvePath: vi.fn() }));
+vi.mock('./openPath', () => ({ openPath: vi.fn(), resolvePath: vi.fn(), pathHint: vi.fn(() => 'Open') }));
 vi.mock('./terminalLinks', () => ({ activateTerminalLink: vi.fn() }));
 
 /** Rows separated by real line breaks, as an agent TUI writes them. */
@@ -30,7 +30,7 @@ describe('terminal filesystem links', () => {
     expect(links![0].text).toBe(raw);
     expect(links![0].range).toEqual({ start: { x: 9, y: 1 }, end: { x: 8 + raw.length, y: 1 } });
     links![0].activate({ preventDefault() {} } as MouseEvent, raw);
-    expect(openPath).toHaveBeenCalledWith(raw, 'C:/project');
+    expect(openPath).toHaveBeenCalledWith(raw, 'C:/project', expect.anything());
     subscription.dispose();
   });
 
@@ -47,10 +47,10 @@ describe('terminal filesystem links', () => {
     await f.links();
     expect(resolvePath).toHaveBeenCalledTimes(2);
     first![0].activate({ preventDefault() {} } as MouseEvent, 'src/assets');
-    expect(openPath).toHaveBeenCalledWith('src/assets', 'C:/first');
+    expect(openPath).toHaveBeenCalledWith('src/assets', 'C:/first', expect.anything());
     cwd = 'C:/second';
     (await f.links())![0].activate({ preventDefault() {} } as MouseEvent, 'src/assets');
-    expect(openPath).toHaveBeenLastCalledWith('src/assets', 'C:/second');
+    expect(openPath).toHaveBeenLastCalledWith('src/assets', 'C:/second', expect.anything());
     expect(resolvePath).toHaveBeenCalledTimes(4);
     f.terminal.buffer.active.getLine = () => undefined;
     first![0].activate({ preventDefault() {} } as MouseEvent, 'src/assets');
@@ -88,7 +88,7 @@ describe('terminal filesystem links', () => {
     expect(first![0].range).toEqual({ start: { x: 17, y: 1 }, end: { x: 47, y: 1 } });
     expect(second![0].range).toEqual({ start: { x: 3, y: 2 }, end: { x: 24, y: 2 } });
     second![0].activate({ preventDefault() {} } as MouseEvent, full);
-    expect(openPath).toHaveBeenCalledWith(full, 'C:/project');
+    expect(openPath).toHaveBeenCalledWith(full, 'C:/project', expect.anything());
     links.dispose();
   });
 
@@ -127,7 +127,7 @@ describe('terminal filesystem links', () => {
     vi.mocked(openPath).mockReset();
     const handler = localTerminalLinkHandler(() => 'C:/project');
     handler({ preventDefault() {} } as MouseEvent, 'file:///C:/My%20Files');
-    expect(openPath).toHaveBeenCalledWith('file:///C:/My%20Files', 'C:/project');
+    expect(openPath).toHaveBeenCalledWith('file:///C:/My%20Files', 'C:/project', expect.anything());
     handler({ preventDefault() {} } as MouseEvent, 'javascript:alert(1)');
     expect(openPath).toHaveBeenCalledTimes(1);
   });

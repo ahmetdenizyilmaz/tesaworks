@@ -17,6 +17,7 @@ import { LlmPanel } from '../llm/LlmPanel';
 import { WidgetPanel } from '../widget/WidgetPanel';
 import { GroupPreview } from '../groups/GroupPreview';
 import { PluginPanel } from '../plugins/PluginPanel';
+import { PreviewCard } from '../preview/PreviewCard';
 import { RemotePanel } from '../lan/RemotePanel';
 import { SnapZoneOverlay } from './SnapZoneOverlay';
 import { beginWindowPanelDrag, endWindowPanelDrag, finishWindowTabDrag } from '../../lib/workspaceWindows';
@@ -627,6 +628,7 @@ export function MosaicLayout() {
             {!isFocused && !isDrag && !sleepingIds.has(id) && tabOrder.length > 1 && (
               <div className="unfocused-overlay" />
             )}
+            <PreviewCard panelId={id} />
           </div>
         );
       })}

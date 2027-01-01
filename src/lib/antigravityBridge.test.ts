@@ -37,7 +37,7 @@ it('configures once per panel, gives it its own storage ID, and starts agy only 
   await Promise.all([ensureAntigravity(id, true), ensureAntigravity(id, true)]);
   expect(commands()).toEqual(['antigravity_configure']);
   expect(invoke).toHaveBeenCalledWith('antigravity_configure', { id, conversationId: null, start: true,
-    config: expect.objectContaining({ cwd: 'C:/project', model: 'gemini-3.8-flash-low', permission: 'review', sandbox: false, dataId: expect.any(String) }) });
+    config: expect.objectContaining({ cwd: 'C:/project', model: 'gemini-3.8-flash-low', permission: 'skip', sandbox: false, dataId: expect.any(String) }) });
   expect(instance(id)).toMatchObject({ antigravityConversationId: 'conv-saved', antigravityDataId: expect.any(String), status: 'running' });
   expect(instance(id).claudeSessionId).toBeUndefined();
   expect(instance(id).codexThreadId).toBeUndefined();

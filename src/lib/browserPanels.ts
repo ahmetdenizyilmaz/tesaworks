@@ -37,6 +37,8 @@ export function measureBrowserSurface(element: HTMLElement, preference?: Browser
   const view = document.defaultView;
   if (!view) return null;
   const { innerWidth, innerHeight, devicePixelRatio } = view;
+  // A video in fullscreen: the window is fullscreen too, and the view fills it.
+  if (element.hasAttribute('data-fullscreen')) return { x: 0, y: 0, width: innerWidth, height: innerHeight, scale: devicePixelRatio };
   const tile = element.closest<HTMLElement>('[data-panel-id]');
   const keepPinnedView = !!tile?.hasAttribute('data-panel-locked') && !tile.hasAttribute('data-panel-resizing') && !tile.hasAttribute('data-panel-preview-moving')
     && !tile.classList.contains('mosaic-tile-dragging') && useWindowDragStore.getState().drag?.panelId !== tile.dataset.panelId;

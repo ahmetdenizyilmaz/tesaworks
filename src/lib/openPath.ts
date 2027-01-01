@@ -9,7 +9,9 @@
 import { createContext, useContext } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { Nodes, Parents, Root } from 'mdast';
+import { openPreview } from './preview';
 import { notify } from './toast';
+import { useSettingsStore } from '../store/settingsStore';
 import { findPathReferences, trimPath } from './pathDetection';
 export { looksLikePath } from './pathDetection';
 
@@ -65,10 +67,22 @@ export async function resolvePath(raw: string, cwd?: string): Promise<OpenedPath
   return invoke<OpenedPath | null>('resolve_path_smart', { path: raw, cwd: cwd ?? null }).catch(() => null);
 }
 
-/** Open the first existing match in the file manager; say so when nothing matched. */
-export async function openPath(raw: string, cwd?: string): Promise<OpenedPath | null> {
+/** What a click on a path does, for its tooltip. */
+export function pathHint(target: OpenedPath): string {
+  if (target.isDir) return `Open folder: ${target.path}`;
+  return useSettingsStore.getState().settings.openPathsIn === 'preview'
+    ? `Open: ${target.path} (Ctrl+click: show in folder)` : `Show file in folder: ${target.path}`;
+}
+
+/** Show the first existing match in the Preview panel, or in the file manager:
+ * for folders and other files, with Ctrl, or if the setting says so. */
+export async function openPath(raw: string, cwd?: string, keys?: { ctrlKey: boolean; metaKey: boolean }): Promise<OpenedPath | null> {
   const path = trimPath(raw);
   try {
+    if (useSettingsStore.getState().settings.openPathsIn === 'preview' && !keys?.ctrlKey && !keys?.metaKey) {
+      const found = await invoke<{ path: string; isDir: boolean; previewable: boolean } | null>('preview_find', { path, cwd: cwd ?? null });
+      if (found?.previewable && openPreview(found.path)) return { path: found.path, isDir: false, base: 'preview' };
+    }
     const opened = await invoke<OpenedPath | null>('open_path_smart', { path, cwd: cwd ?? null });
     if (!opened) notify(`Nothing at "${path}" — looked in the panel folder, Desktop, home and each drive.`);
     return opened;

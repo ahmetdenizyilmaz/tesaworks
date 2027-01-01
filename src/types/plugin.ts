@@ -61,6 +61,8 @@ export interface PluginInstance {
   accentColor: string | null;    // Plugin's default color
   userColor: string | null;      // User override color (highest priority)
   browserUrl?: string;
+  /** Preview panel: the next preview must not replace this one. */
+  kept?: boolean;
 }
 
 // ─── Instance Discovery (exposed to plugins via SDK) ─────────────────────────

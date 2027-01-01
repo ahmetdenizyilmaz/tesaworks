@@ -19,6 +19,7 @@ pub mod launch;
 pub mod llm;
 pub mod mcp;
 pub mod panelbus;
+pub mod preview;
 pub mod pty;
 pub mod relay;
 pub mod sessions;
@@ -70,6 +71,7 @@ pub fn run() {
         .manage(launch::LaunchQueue::default())
         .manage(app_update::AppUpdate::default())
         .manage(browser::BrowserPanels::default())
+        .manage(preview::Previews::default())
         .manage(html_plugins::HtmlPlugins::default())
         .manage(html_plugins::vocabulary::History::local())
         .manage(hibernation::HibernationState::default())
@@ -164,7 +166,15 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("tessera-plugin", |ctx, request, responder| {
             html_plugins::serve(ctx.app_handle().clone(), ctx.webview_label().to_string(), request, responder);
         })
+        .register_asynchronous_uri_scheme_protocol(preview::SCHEME, |ctx, request, responder| {
+            preview::serve(ctx.app_handle().clone(), ctx.webview_label().to_string(), request, responder);
+        })
         .invoke_handler(main_view_commands(tauri::generate_handler![
+            preview::preview_open,
+            preview::preview_status,
+            preview::preview_action,
+            preview::preview_find,
+            preview::preview_agents,
             app_update::pending_app_update,
             app_update::download_app_update,
             app_update::restart_when_closed,

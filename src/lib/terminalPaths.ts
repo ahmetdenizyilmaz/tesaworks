@@ -1,6 +1,6 @@
 import type { IBufferCellPosition, ILink, Terminal } from '@xterm/xterm';
 import { findPathReferences, looksLikePath, type PathReference } from './pathDetection';
-import { openPath, resolvePath, type OpenedPath } from './openPath';
+import { openPath, pathHint, resolvePath, type OpenedPath } from './openPath';
 import { activateTerminalLink } from './terminalLinks';
 
 /** Only a selection consisting of one escaped, existing path is normalized.
@@ -20,7 +20,7 @@ export function localTerminalLinkHandler(cwd: () => string | undefined) {
   return (event: MouseEvent, uri: string) => {
     if (looksLikePath(uri, true)) {
       event.preventDefault();
-      void openPath(uri, cwd());
+      void openPath(uri, cwd(), event);
     } else activateTerminalLink(event, uri);
   };
 }
@@ -143,12 +143,12 @@ export function installTerminalPathLinks(terminal: Terminal, getCwd: () => strin
           const whole = found.filter(({ ref, target }) => target && joined.includes(ref)).map(({ ref }) => ref);
           return found.filter(({ ref, target }) => target && (whole.includes(ref) ||
             !whole.some(w => w.start < ref.end && ref.start < w.end))).map(({ ref, target }) => {
-            const title = `${target!.isDir ? 'Open folder' : 'Show file in folder'}: ${target!.path}`;
+            const title = pathHint(target!);
             const leave = () => { if (terminal.element?.title === title) terminal.element.removeAttribute('title'); };
             const { start, end } = part(ref);
             const link: ILink = {
               text: ref.path, range: { start: line.starts[start], end: line.ends[end - 1] },
-              activate(event) { event.preventDefault(); if (stillCurrent()) void openPath(ref.path, cwd); },
+              activate(event) { event.preventDefault(); if (stillCurrent()) void openPath(ref.path, cwd, event); },
               hover() { if (stillCurrent() && terminal.element) terminal.element.title = title; },
               leave, dispose: leave,
             };

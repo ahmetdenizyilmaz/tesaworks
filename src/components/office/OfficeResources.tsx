@@ -42,7 +42,7 @@ function ResourceGrid({ items, cwd, onChoose }: { items: unknown[]; cwd: string;
     {loading && <p className="office-resource-empty" role="status">Checking local files…</p>}
     {!loading && !paths.length && !candidates.urls.length && <p className="office-resource-empty">No existing files, folders or web links in recent messages.</p>}
     <ul className="office-resource-grid">
-      {paths.map(({ raw, target }) => <li key={target.path}><button title={target.path} onClick={() => { void openPath(raw, cwd); onChoose(); }}>
+      {paths.map(({ raw, target }) => <li key={target.path}><button title={target.path} onClick={e => { void openPath(raw, cwd, e); onChoose(); }}>
         {target.isDir ? <Folder size={20} /> : <FileText size={20} />}<span>{name(target.path)}</span><small>{target.isDir ? 'Folder' : 'File'}</small>
       </button></li>)}
       {candidates.urls.map(url => <li key={url}><button title={url} onClick={() => { void openExternal(url).catch(() => {}); onChoose(); }}>

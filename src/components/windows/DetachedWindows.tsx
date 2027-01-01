@@ -73,6 +73,13 @@ function DetachedWorkspaceView({ workspace, child }: { workspace: DetachedWorksp
     else current.setFocused(id);
   };
   useEffect(() => installWorkspaceHistoryShortcuts(child), [child]);
+  // The page may have loaded again since the window was opened. Websites and
+  // previews follow this label into the right window.
+  useLayoutEffect(() => {
+    if (child.document.documentElement.dataset.workspaceWindow === label) return;
+    copyWindowStyles(child.document);
+    child.document.documentElement.dataset.workspaceWindow = label;
+  }, [child, label]);
   useEffect(() => {
     child.document.documentElement.dataset.workspaceGroup = groupId;
     return () => { delete child.document.documentElement.dataset.workspaceGroup; };

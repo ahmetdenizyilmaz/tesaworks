@@ -200,12 +200,12 @@ try {
   // their own permissions until explicitly changed from the panel menu.
   await page.evaluate(() => window.showPermissionSettings());
   const defaults = page.getByLabel("Default Codex permissions", { exact: true });
-  await expect(defaults).toHaveValue("workspace-write");
+  await expect(defaults).toHaveValue("danger-full-access");
   await defaults.selectOption("auto-review");
   expect(await page.evaluate(() =>
     JSON.parse(localStorage.getItem("tessera-settings")).state.settings.defaultCodexPermissionMode,
   )).toBe("auto-review");
-  expect(await page.evaluate(() => window.settingsStore.getState().settings.defaultPermissionMode)).toBe("auto");
+  expect(await page.evaluate(() => window.settingsStore.getState().settings.defaultPermissionMode)).toBe("bypassPermissions");
   expect(await page.evaluate(() => window.instanceStore.getState().instances.get("codex-ui").config.codex.approvalsReviewer)).toBeUndefined();
 
   for (const panelView of ["chat", "terminal"]) {

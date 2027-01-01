@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ExternalLink, Home, Maximize2, Minimize2, RefreshCw, X } from 'lucide-react';
 import { PluginIcon } from '../icons/PluginIcon';
-import { browserCommand, browserNeedsFocus, measureBrowserSurface } from '../../lib/browserPanels';
+import { browserCommand } from '../../lib/browserPanels';
+import { useNativeView } from '../../hooks/useNativeView';
 import { usePluginStore } from '../../store/pluginStore';
 import { MovePanelButton } from '../groups/GroupPanelPicker';
 import { PanelShortcutBadge } from '../layout/PanelShortcutBadge';
@@ -11,7 +12,6 @@ import { closePanel } from '../../lib/panelCleanup';
 import { listen } from '@tauri-apps/api/event';
 import { PANEL_MAXIMIZE_EVENT } from '../../lib/panelMaximize';
 import { BrowserViewSettings } from './BrowserViewSettings';
-import { useBrowserViewStore } from '../../store/browserViewStore';
 import { PanelLockButton } from '../layout/PanelLockButton';
 import { migrateLegacyNotes } from '../../lib/htmlPlugins';
 import { NOTES_APP } from '../../lib/bundledApps';
@@ -32,7 +32,6 @@ export function BrowserPanel({ instanceId, site }: { instanceId: string; site: s
   const [error, setError] = useState('');
   const [syncError, setSyncError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [clickToFocus, setClickToFocus] = useState(false);
   const [permissions, setPermissions] = useState(false);
   const shownError = error || syncError;
   const background = usePanelBackground(instanceId), backgroundImage = useBackgroundImage(background);
@@ -66,53 +65,28 @@ export function BrowserPanel({ instanceId, site }: { instanceId: string; site: s
   }, [instanceId, htmlPlugin]);
 
   useEffect(() => {
-    const view = surface.current?.ownerDocument.defaultView ?? window;
-    let disposed = false, frame = 0, busy = false, lastBounds = '', nextStatus = 0;
+    let disposed = false;
     setReady(false);
     setError('');
     setSyncError('');
-    const tick = async () => {
-      if (disposed) return;
-      frame = view.requestAnimationFrame(() => void tick());
-      if (busy || !surface.current) return;
-      const preference = useBrowserViewStore.getState().preferences[site];
-      setClickToFocus(browserNeedsFocus(surface.current, preference));
-      const bounds = measureBrowserSurface(surface.current, preference);
-      const key = JSON.stringify(bounds);
-      busy = true;
-      try {
-        if (key !== lastBounds) {
-          await browserCommand(instanceId, 'browser_panel_bounds', { bounds, windowLabel: surface.current.ownerDocument.documentElement.dataset.workspaceWindow ?? 'main' });
-          lastBounds = key;
-        }
-        if (Date.now() >= nextStatus) {
-          nextStatus = Date.now() + 1500;
-          const status = await browserCommand<{ url: string }>(instanceId, 'browser_panel_status');
-          if (!disposed) {
-            if (!htmlPlugin) usePluginStore.getState().setBrowserUrl(instanceId, status.url);
-            setSyncError('');
-          }
-        }
-      } catch (e) {
-        if (!disposed) setSyncError(String(e));
-      } finally { busy = false; }
-    };
     (site === NOTES_APP ? migrateLegacyNotes() : Promise.resolve()).then(() => {
       if (disposed) return;
       return browserCommand(instanceId, 'browser_panel_create', {
       site, homeUrl:homeUrl??null, url: usePluginStore.getState().instances.get(instanceId)?.browserUrl ?? null,
       });
     }).then(() => {
-      if (disposed) return;
-      setReady(true);
-      void tick();
+      if (!disposed) setReady(true);
     }).catch(e => { if (!disposed) setError(String(e)); });
-    return () => {
-      disposed = true;
-      view.cancelAnimationFrame(frame);
-      void browserCommand(instanceId, 'browser_panel_bounds', { bounds: null }).catch(() => {});
-    };
+    return () => { disposed = true; };
   }, [instanceId, site, homeUrl, attempt, htmlPlugin]);
+
+  const clickToFocus = useNativeView({
+    id: instanceId, site, surface, ready, every: 1500, onError: setSyncError,
+    poll: async () => {
+      const status = await browserCommand<{ url: string }>(instanceId, 'browser_panel_status');
+      if (!htmlPlugin) usePluginStore.getState().setBrowserUrl(instanceId, status.url);
+    },
+  });
 
   const action = (action: string) => {
     setError('');

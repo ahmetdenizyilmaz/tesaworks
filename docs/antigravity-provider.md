@@ -122,19 +122,20 @@ it is what makes save/restore deterministic. Limits of the installed version:
 
 ## Permissions
 
-TesaWorks passes your choice to agy and reports what agy actually does. Nothing is approved on
-your behalf, and agy's settings file is never edited.
+TesaWorks passes your choice to agy and reports what agy actually does. New panels allow everything:
+commands, file changes and network access run without asking. Choose a stricter default in
+**Settings → Antigravity**. agy's settings file is never edited.
 
 | Choice | Flag | Chat (headless) | Terminal |
 | --- | --- | --- | --- |
-| Request review (default) | none | Tools that need approval are **auto-denied** and listed in the chat; the turn continues without them | agy asks you |
+| Request review (agy's default) | none | Tools that need approval are **auto-denied** and listed in the chat; the turn continues without them | agy asks you |
 | Accept edits | `--mode accept-edits` | File edits accepted; other approvals still auto-denied | File edits accepted; agy asks for the rest |
 | Plan first | `--mode plan` | Plans before changing anything | Plans, and asks |
-| Allow everything | `--dangerously-skip-permissions` | Every tool request is approved | Every tool request is approved |
+| Allow everything (default for new panels) | `--dangerously-skip-permissions` | Every tool request is approved | Every tool request is approved |
 
 `--sandbox` is a separate checkbox. Headless mode cannot show an approval prompt, so chat has
 no "allow once" button: that is a limit of the CLI's interface, not a TesaWorks setting. With
-agy 1.2.15 a shell command under the default mode is refused, and a file written inside the
+agy 1.2.15 a shell command under **Request review** is refused, and a file written inside the
 project is allowed. To allow specific commands in chat, add rules under `permissions.allow` in
 `~/.gemini/antigravity-cli/settings.json` (for example `command(git)`), choose a broader mode,
 or use a terminal panel. Model and permissions can be changed later from the panel menu while

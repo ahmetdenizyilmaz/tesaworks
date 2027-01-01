@@ -52,6 +52,7 @@ interface PluginState {
   /** Update the title of a plugin instance */
   setInstanceTitle: (id: string, title: string) => void;
   setBrowserUrl: (id: string, url: string) => void;
+  setKept: (id: string, kept: boolean) => void;
 
   /** Update the icon of a plugin instance */
   setInstanceIcon: (id: string, icon: string) => void;
@@ -251,6 +252,11 @@ export const usePluginStore = create<PluginState>((set, get) => ({
       return { instances };
     });
   },
+
+  setKept: (id, kept) => set(state => {
+    const instance = state.instances.get(id);
+    return instance ? { instances: new Map(state.instances).set(id, { ...instance, kept }) } : state;
+  }),
 
   setInstanceTitle: (id: string, title: string) => {
     set((state) => {

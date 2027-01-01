@@ -16,14 +16,13 @@ const DEFAULT_SETTINGS: AppSettings = {
   openCodeDefaults: { ...DEFAULT_OPENCODE_OPTIONS },
   antigravityDefaults: { ...DEFAULT_ANTIGRAVITY_OPTIONS },
   defaultModel: 'opus',
-  // 'auto' is a real CLI permission mode (choices: acceptEdits, auto,
-  // bypassPermissions, manual, dontAsk, plan). Previously this was 'default'
-  // plus dangerouslySkipPermissions, i.e. every new instance bypassed every
-  // permission check.
-  defaultPermissionMode: 'auto',
+  // New Claude, Codex and Antigravity panels work without asking: the owner's
+  // choice. One of the CLI's own modes, so that picking another one for a panel
+  // really restricts it; the separate skip switch would stay on beside it.
+  defaultPermissionMode: 'bypassPermissions',
   defaultSkipPermissions: false,
   defaultAgentMode: false,
-  defaultCodexPermissionMode: 'workspace-write',
+  defaultCodexPermissionMode: 'danger-full-access',
   lastModel: '',
   lastPanelView: 'chat',
   lastCwd: '',
@@ -31,6 +30,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 14,
   fontFamily: "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace",
   gpuTerminals: true,
+  openPathsIn: 'preview',
+  agentPreviews: 'ask',
   autoSave: true,
   autoUpdateClis: true,
   panelHibernationMinutes: 60,
@@ -63,7 +64,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'tessera-settings',
-      version: 2,
+      version: 3,
       // v0 → v1: new instances defaulted to sonnet with permissions bypassed.
       // Persisted settings shadow the defaults above, so without this the new
       // values would never reach anyone who has used the app before.
@@ -80,6 +81,16 @@ export const useSettingsStore = create<SettingsState>()(
         // a summary. Clear the old stock prompt, but keep user-written openers.
         if (version < 2 && settings.forkOpeningMessage?.trim() === LEGACY_FORK_OPENING_MESSAGE) {
           settings.forkOpeningMessage = '';
+        }
+        // v2 → v3: new panels allow everything. Panels that exist keep what they have.
+        if (version < 3) {
+          settings.defaultPermissionMode = DEFAULT_SETTINGS.defaultPermissionMode;
+          settings.defaultSkipPermissions = DEFAULT_SETTINGS.defaultSkipPermissions;
+          settings.defaultCodexPermissionMode = DEFAULT_SETTINGS.defaultCodexPermissionMode;
+          const { permission } = DEFAULT_ANTIGRAVITY_OPTIONS;
+          settings.antigravityDefaults = { ...DEFAULT_ANTIGRAVITY_OPTIONS, ...settings.antigravityDefaults, permission };
+          const last = settings.lastSessionPreset;
+          if (last?.antigravity) settings.lastSessionPreset = { ...last, antigravity: { ...last.antigravity, permission } };
         }
         return {
           ...state,

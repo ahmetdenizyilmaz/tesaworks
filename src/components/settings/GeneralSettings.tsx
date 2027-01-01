@@ -68,15 +68,17 @@ export function GeneralSettings() {
           <option value="plan">Plan</option>
           <option value="manual">Manual</option>
           <option value="dontAsk">Don't Ask</option>
-          <option value="bypassPermissions">Bypass Permissions</option>
+          <option value="bypassPermissions">Allow everything (bypass permissions)</option>
         </select>
+        <span className="form-hint">Used for new Claude panels. Change an open panel in its own controls.</span>
       </div>
 
       <div className="form-group">
         <label className="form-checkbox-label">
           <input
             type="checkbox"
-            checked={settings.defaultSkipPermissions}
+            checked={settings.defaultSkipPermissions || settings.defaultPermissionMode === 'bypassPermissions'}
+            disabled={settings.defaultPermissionMode === 'bypassPermissions'}
             onChange={(e) => updateSettings({ defaultSkipPermissions: e.target.checked })}
           />
           Skip Claude permissions by default
@@ -124,6 +126,27 @@ export function GeneralSettings() {
           value={settings.fontFamily}
           onChange={(e) => updateSettings({ fontFamily: e.target.value })}
         />
+      </div>
+
+      <div className="form-group">
+        <label className="form-label" htmlFor="open-paths-in">Clicking a file path in a chat or terminal</label>
+        <select id="open-paths-in" className="form-select" value={settings.openPathsIn}
+          onChange={e => updateSettings({ openPathsIn: e.target.value as typeof settings.openPathsIn })}>
+          <option value="preview">Opens it in the Preview panel</option>
+          <option value="folder">Shows it in its folder</option>
+        </select>
+        <span className="form-hint">Pages, pictures, video, sound, PDF and text can be previewed. Other files and folders open in Explorer. Ctrl+click always shows the file in its folder.</span>
+      </div>
+
+      <div className="form-group">
+        <label className="form-label" htmlFor="agent-previews">When an agent wants to show you something</label>
+        <select id="agent-previews" className="form-select" value={settings.agentPreviews}
+          onChange={e => updateSettings({ agentPreviews: e.target.value as typeof settings.agentPreviews })}>
+          <option value="ask">Ask first with a small card</option>
+          <option value="open">Open it directly</option>
+          <option value="off">Off</option>
+        </select>
+        <span className="form-hint">Agents are told to use this only for a finished result or when you ask. For Antigravity chat panels, press Apply once in Settings → Antigravity → Panel messaging.</span>
       </div>
 
       <div className="form-group">
